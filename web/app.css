@@ -145,15 +145,20 @@ body.files-pin .files-panel{transform:none}
 #content li+li{margin-top:.25em}
 #content blockquote{margin:0 0 1em;padding:.5em 1em;border-left:4px solid var(--blockquote-border);color:var(--fg-muted)}
 #content blockquote>*:last-child{margin-bottom:0}
-/* a long table scrolls inside its own box so its header row can stay pinned at the top;
-   separate borders, because collapsed ones don't travel with a sticky cell */
-#content table{width:max-content;max-width:100%;border-collapse:separate;border-spacing:0;margin:0 0 1em;font-size:.9em;display:block;
-  overflow:auto;max-height:75vh;border:1px solid var(--table-border);border-radius:6px;
-  scrollbar-width:thin;scrollbar-color:var(--scroll-thumb) transparent}
+/* tables flow with the page, so the header row sticks under the page's own
+   sticky header (--sticky-top, set by app.js) as the page scrolls; separate
+   borders, because collapsed ones don't travel with a sticky cell. A table
+   too wide to fit even with wrapped cells scrolls sideways in its own box
+   instead (.table-scroll), which costs it the sticky header */
+#content table{border-collapse:separate;border-spacing:0;margin:0 0 1em;font-size:.9em;max-width:100%;
+  border:1px solid var(--table-border);border-radius:6px}
+#content table.table-scroll{display:block;overflow-x:auto;scrollbar-width:thin;scrollbar-color:var(--scroll-thumb) transparent}
 #content :is(th,td){padding:.5em .8em;border:0 solid var(--table-border);border-width:0 1px 1px 0}
 #content tr>:last-child{border-right:0}
 #content tbody tr:last-child>*{border-bottom:0}
-#content th{position:sticky;top:0;z-index:1;background:var(--panel);font-weight:700;color:var(--color-h5)}
+#content th{position:sticky;top:var(--sticky-top,3.2rem);z-index:2;background:var(--panel);font-weight:700;color:var(--color-h5)}
+#content thead tr:first-child>th:first-child{border-top-left-radius:5px}
+#content thead tr:first-child>th:last-child{border-top-right-radius:5px}
 #content tr:nth-child(even){background:var(--table-row-alt)}
 #content code{background:var(--code-bg);color:var(--inline-code,inherit);padding:.15em .35em;border-radius:4px;
   font-size:.88em;font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace}

@@ -602,6 +602,29 @@
     block.appendChild(box);
   }
 
+  // A table's header row sticks just under whatever is pinned at the top of
+  // the page: the header, and the file bar while a file is open.
+  function stickyTop() {
+    const bar = contentEl.querySelector('.file-bar');
+    const top = bar
+      ? parseFloat(getComputedStyle(bar).top) + bar.offsetHeight
+      : document.querySelector('header').offsetHeight;
+    document.documentElement.style.setProperty('--sticky-top', `${top}px`);
+  }
+  // A table that can't fit the page even with its cells wrapped scrolls
+  // sideways in its own box (and so loses the sticky header row).
+  function fitTables(root) {
+    stickyTop();
+    for (const t of root.querySelectorAll('table')) {
+      if (!t.offsetParent) continue; // hidden in a closed <details>: fit when opened
+      t.classList.remove('table-scroll');
+      if (t.offsetWidth > t.parentElement.clientWidth + 1) t.classList.add('table-scroll');
+    }
+  }
+  // the window or the content width setting changed
+  new ResizeObserver(() => fitTables(contentEl)).observe(contentEl);
+  document.addEventListener('toggle', e => { if (e.target.open) fitTables(e.target); }, true);
+
   function addAnchors(root) {
     const used = new Map();
     root.querySelectorAll('h1,h2,h3,h4').forEach(h => {
@@ -967,6 +990,7 @@
     fillFilesPanel();
     addAnchors(body);
     collapsePrompts(body);
+    fitTables(body);
 
     if (!$('searchBar').hidden && $('searchInput').value) runSearch($('searchInput').value, hitIdx);
     renderMermaid(body).then(() => {
@@ -1195,6 +1219,7 @@
     body.querySelectorAll('a[href^="http"]').forEach(a => { a.target = '_blank'; a.rel = 'noopener noreferrer'; });
     contentEl.replaceChildren(bar, body);
     addAnchors(body);
+    fitTables(body);
     if (!$('searchBar').hidden && $('searchInput').value) runSearch($('searchInput').value, hitIdx);
     renderMermaid(body).then(updateNav);
     scrollTo({ top: first ? 0 : y });
