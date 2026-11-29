@@ -156,7 +156,13 @@ body.files-pin .files-panel{transform:none}
 #content :is(th,td){padding:.5em .8em;border:0 solid var(--table-border);border-width:0 1px 1px 0}
 #content tr>:last-child{border-right:0}
 #content tbody tr:last-child>*{border-bottom:0}
-#content th{position:sticky;top:var(--sticky-top,3.2rem);z-index:2;background:var(--panel);font-weight:700;color:var(--color-h5)}
+#content th{position:sticky;top:calc(var(--sticky-top,3.2rem) + .4rem);z-index:2;background:var(--panel);font-weight:700;color:var(--color-h5);
+  container-type:scroll-state}
+/* while pinned, fill the small gap above the header row with the page's
+   background, so rows scrolling under it don't show through */
+@container scroll-state(stuck: top){
+  #content th::before{content:"";position:absolute;left:-1px;right:-1px;bottom:100%;height:calc(.4rem + 1px);background:var(--bg)}
+}
 #content thead tr:first-child>th:first-child{border-top-left-radius:5px}
 #content thead tr:first-child>th:last-child{border-top-right-radius:5px}
 #content tr:nth-child(even){background:var(--table-row-alt)}
