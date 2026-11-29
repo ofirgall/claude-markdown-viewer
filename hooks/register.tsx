@@ -192,29 +192,65 @@ async function customCss($: EngineInterface): Promise<string> {
   }
 }
 
-// Copy the page's files into the served folder when they changed (edits to
-// web/ alone do not reload the module), along with theme.css from the mod's
-// settings and the user's custom.css, stamping index.html's links with the
-// version so the browser cannot keep a stale copy. data.js carries the
-// version too, so an open page reloads itself when it changes.
+// The page's own files (index.html, app.css, app.js) live once, in
+// ~/.claude/markdown-preview/_assets/, shared by every conversation's page:
+// a session's folder holds only a stub index.html that sends the browser to
+// ../_assets/index.html?s=<session>, plus that session's theme.css,
+// custom.css, data.js and file copies. So whichever session is running
+// updates the page for every open preview, including ones whose session has
+// ended. version.js names the files' version and the plugin version that
+// wrote them; a page reloads when it changes, and a session never replaces
+// files written by a newer plugin version (another profile may run one).
+const SHARED = '_assets'
+const stub = (id: string) => `<!DOCTYPE html>
+<meta charset="UTF-8">
+<title>Markdown Preview</title>
+<script>location.replace('../${SHARED}/index.html?s=${encodeURIComponent(id)}' + location.hash)</script>
+`
+
+// The session's own files: the stub, theme.css from the mod's settings and
+// the user's custom.css. data.js carries their version, so an open page
+// reloads when they change.
 let assetsVersion = ''
 async function syncAssets($: EngineInterface, target: string) {
-  const root = await newestRoot($)
-  const files = await Promise.all(ASSETS.map(name => $.fs.read(`${root}/web/${name}`)))
-  const extra: Record<string, string> = {
+  const id = target.split('/').at(-1)!
+  const files: Record<string, string> = {
+    'index.html': stub(id),
     'theme.css': themeCss(settings),
     'custom.css': await customCss($),
   }
-  const version = hashOf([...files, ...Object.values(extra)].join('\0')).toString(36)
+  const version = hashOf(Object.values(files).join('\0')).toString(36)
   if (version === assetsVersion) return
-  for (const [i, name] of ASSETS.entries()) {
-    const text = name === 'index.html'
-      ? files[i]!.replace(/(href|src)="((?:app|theme|custom)\.(?:css|js))"/g, `$1="$2?v=${version}"`)
-      : files[i]!
-    await $.fs.write(`${target}/${name}`, text)
-  }
-  for (const [name, text] of Object.entries(extra)) await $.fs.write(`${target}/${name}`, text)
+  for (const [name, text] of Object.entries(files)) await $.fs.write(`${target}/${name}`, text)
   assetsVersion = version
+}
+
+// The shared files, from the newest installed plugin version; edits to web/
+// alone do not reload the module, so this runs on a timer too. index.html's
+// links carry the version so the browser cannot keep a stale copy.
+let sharedVersion = ''
+async function syncShared($: EngineInterface) {
+  const root = await newestRoot($)
+  const files = await Promise.all(ASSETS.map(name => $.fs.read(`${root}/web/${name}`)))
+  const plugin = await $.fs.read(`${root}/.claude-plugin/plugin.json`)
+    .then(t => String(JSON.parse(t).version ?? ''), () => '')
+  const version = hashOf(files.join('\0')).toString(36)
+  if (version === sharedVersion) return
+  const dir = `${home}/.claude/markdown-preview/${SHARED}`
+  const there = await $.fs.read(`${dir}/version.js`).then(t => {
+    const m = /__mdpAssets\((.*)\)/.exec(t)
+    return m ? JSON.parse(m[1]!) as { version?: string; plugin?: string } : {}
+  }, () => ({} as { version?: string; plugin?: string }))
+  if (there.version !== version && !(there.plugin && SEMVER.test(there.plugin) && SEMVER.test(plugin) && newer(there.plugin, plugin))) {
+    for (const [i, name] of ASSETS.entries()) {
+      const text = name === 'index.html'
+        ? files[i]!.replace(/(href|src)="((?:app)\.(?:css|js))"/g, `$1="$2?v=${version}"`)
+        : files[i]!
+      await $.fs.write(`${dir}/${name}`, text)
+    }
+    await $.fs.write(`${dir}/version.js`, `window.__mdpAssets && window.__mdpAssets(${JSON.stringify({ version, plugin })});\n`)
+  }
+  sharedVersion = version
 }
 
 // The page's files come from the newest version of the plugin installed next
@@ -363,15 +399,18 @@ export const register: Register = (on, options) => {
     lastMd = ''
     copied.clear()
     assetsVersion = ''
+    sharedVersion = ''
     url = `file://${dir.split('/').map(encodeURIComponent).join('/')}/index.html`
 
-    await syncAssets($, dir)
+    await Promise.all([syncAssets($, dir), syncShared($).catch(() => {})])
     void refresh($)
-    // pick up a newer installed version (or edits to web/) while idle; the
-    // page reloads itself when data.js names new files
+    // pick up a newer installed version (or edits to web/, theme or
+    // custom.css) while idle; the page reloads itself when version.js or
+    // data.js names new files
     pollTimer?.cancel()
     pollTimer = $.clock.every(5000, () => {
       const before = assetsVersion
+      void syncShared($).catch(() => {})
       void syncAssets($, dir!).then(() => { if (assetsVersion !== before) void refresh($) }, () => {})
     })
 

@@ -6,8 +6,17 @@
   <title>Markdown Preview</title>
   <link id="hljs-theme" rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
   <link rel="stylesheet" href="app.css">
-  <link rel="stylesheet" href="theme.css">
-  <link rel="stylesheet" href="custom.css">
+  <script>
+    // this page is shared by every conversation (../_assets/); ?s= names the
+    // conversation's folder, which holds its theme, custom.css and data
+    (function () {
+      var s = new URLSearchParams(location.search).get('s') || '';
+      window.__mdpBase = /^[\w-]+$/.test(s) ? '../' + s + '/' : '';
+      ['theme', 'custom'].forEach(function (n) {
+        document.write('<link rel="stylesheet" href="' + window.__mdpBase + n + '.css?t=' + Date.now() + '">');
+      });
+    })();
+  </script>
 </head>
 <body>
   <header>

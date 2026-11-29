@@ -1006,13 +1006,15 @@
 
   $('refreshBtn').onclick = () => location.reload();
 
-  // data.js carries the version of the page's own files: when the mod
-  // rewrites them, reload to pick them up
-  let pageVersion = null;
-  function checkVersion(v) {
-    if (pageVersion === null) pageVersion = v;
-    else if (v && v !== pageVersion) location.reload();
+  // version.js (the shared page files) and data.js (this conversation's
+  // theme and custom.css) each carry a version: when the mod rewrites those
+  // files, reload to pick them up
+  const seenVersion = {};
+  function checkVersion(key, v) {
+    if (!(key in seenVersion)) seenVersion[key] = v;
+    else if (v && v !== seenVersion[key]) location.reload();
   }
+  window.__mdpAssets = d => checkVersion('shared', d.version);
 
   // ---- the conversation's details (meta.json, written by the mod)
   const ICON = {
@@ -1210,22 +1212,24 @@
   // load scripts: the mod writes data.js (the conversation), and each poll
   // loads it again.
   window.__mdpData = d => {
-    checkVersion(d.version);
+    checkVersion('session', d.version);
     showMeta(d.meta);
     showFiles(d.files || [], d.home || '');
     if (d.md !== lastText) { lastText = d.md; applyText(d.md); }
   };
-  function load(name) {
+  // the conversation's files sit in its own folder (window.__mdpBase), the
+  // shared version.js next to this page
+  function load(name, base = window.__mdpBase || '') {
     return new Promise(resolve => {
       const el = document.createElement('script');
-      el.src = `${name}?t=${Date.now()}`;
+      el.src = `${base}${name}?t=${Date.now()}`;
       el.onload = () => { el.remove(); resolve(true); };
       el.onerror = () => { el.remove(); resolve(false); };
       document.head.append(el);
     });
   }
   async function poll() {
-    await Promise.all([load('data.js'), viewing?.copy ? load(viewing.copy) : null]);
+    await Promise.all([load('data.js'), load('version.js', ''), viewing?.copy ? load(viewing.copy) : null]);
     setTimeout(poll, POLL_MS);
   }
   poll();

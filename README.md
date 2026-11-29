@@ -57,7 +57,7 @@ Set in `/plugin` (Configure), or in `settings.json`:
 
 ## How it works
 
-On every tool call and turn end, the mod writes the conversation to `~/.claude/markdown-preview/<session-id>/data.js`, and copies the Markdown files Claude edited next to it. The page is opened from that folder as a `file://` page, with no server, and reloads `data.js` every second.
+On every tool call and turn end, the mod writes the conversation to `~/.claude/markdown-preview/<session-id>/data.js`, and copies the Markdown files Claude edited next to it. The page is opened as a `file://` page, with no server, and reloads `data.js` every second. Its own files (`index.html`, `app.css`, `app.js`) live once in `~/.claude/markdown-preview/_assets/`, shared by every conversation, so any running session that has a newer plugin version updates every open preview, including ones whose session has ended.
 
 ## Develop
 
