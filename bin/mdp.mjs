@@ -182,7 +182,8 @@ function inHerdr() {
 /** Opens a page: a herdr-app web pane when inside herdr-app, else the browser. */
 function open(url, { browser = false, down = false } = {}) {
   if (!browser && inHerdr()) {
-    const args = JSON.stringify({ direction: down ? 'down' : 'right', mod: '@web', props: { url } })
+    // beside you: the keyboard stays in the pane you ran it from
+    const args = JSON.stringify({ direction: down ? 'down' : 'right', mod: '@web', props: { url }, focus: false })
     const r = spawnSync('herdr-app', ['do', 'pane.split', args], { encoding: 'utf8' })
     if (r.status === 0 && !/error|no mod/i.test(r.stdout + r.stderr)) return 'herdr'
   }
