@@ -12,7 +12,7 @@ A Claude Code mod that shows the current conversation as a live Markdown page in
 
 Or from a shell: `claude plugin install markdown-preview --marketplace ofirgall/claude-markdown-viewer`. In the desktop app: **+** → **Plugins** → **Add marketplace** `ofirgall/claude-markdown-viewer` → **Add plugin**.
 
-`/markdown` opens the browser with macOS `open`; elsewhere, open the address it prints. The page loads its libraries (marked, DOMPurify, highlight.js, mermaid) from CDNs. After you update the plugin, open pages switch to the new version within a few seconds, without restarting the session.
+`/markdown` opens the page through `mdv` (a herdr-app web pane inside herdr-app, else the browser), falling back to macOS `open`; elsewhere, open the address it prints. The page loads its libraries (marked, DOMPurify, highlight.js, mermaid) from CDNs. After you update the plugin, open pages switch to the new version within a few seconds, without restarting the session.
 
 ## Use
 
@@ -35,6 +35,24 @@ The page shows one turn (a prompt and its answer) at a time, live as it grows. I
 | `w` | Content width 50 / 70 / 95% |
 | `F` | Pin the edited-files panel |
 | `r` | Refresh |
+
+## Any Markdown file: `mdv`
+
+`bin/mdv.mjs` shows any Markdown file on the same page, with the same look, live as the file changes. Link it onto your PATH:
+
+```sh
+ln -s "$PWD/bin/mdv.mjs" ~/.local/bin/mdv
+```
+
+```sh
+mdv notes.md             # open it (a herdr-app web pane inside herdr-app, else the browser)
+mdv notes.md --browser   # the browser, even inside herdr-app
+mdv notes.md --down      # in herdr-app: split below, not to the right
+mdv url notes.md         # print the page's address
+mdv open <url|path>      # open any page the same way
+```
+
+`mdv` writes the file into `~/.claude/markdown-preview/f-<hash>/` and starts a background watcher that keeps it current; the watcher quits when the file is gone or a day after its last change. The page lists the file's headings in its sidebar (`t`). `/markdown` opens the conversation through `mdv open` too, so inside herdr-app it lands in a pane. Needs Node 18 or newer.
 
 ## Options
 

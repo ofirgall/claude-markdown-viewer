@@ -420,6 +420,12 @@ export const register: Register = (on, options) => {
   on('command.run', { command: COMMAND }, async $ => {
     if (!url) return { text: 'The preview is not set up yet: try again in a moment.' }
     await refresh($)
+    // mdv opens it in a herdr-app web pane when Claude runs inside
+    // herdr-app, else in the browser; plain `open` if node is missing
+    const root = await newestRoot($)
+    const viaCli = await $.process.run(['node', `${root}/bin/mdv.mjs`, 'open', url])
+      .then(r => r.exitCode === 0 ? r.stdout.trim() : null, () => null)
+    if (viaCli) return { text: viaCli }
     const opened = await $.process.run(['open', url]).then(r => r.exitCode === 0, () => false)
     return { text: opened ? `Opened ${url}` : `Open ${url} in your browser.` }
   })

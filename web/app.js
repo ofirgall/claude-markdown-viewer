@@ -1194,8 +1194,39 @@
     viewing.md = d.md;
     showFile(first);
   };
+  // Relative links and images in a file point beside the file: rewrite them
+  // to absolute paths, which work both as file:// and in herdr-app's
+  // herdrfile:// web pane.
+  function rebase(root, path) {
+    const dir = `file://${path.split('/').slice(0, -1).map(encodeURIComponent).join('/')}/`;
+    for (const [sel, attr] of [['img[src]', 'src'], ['a[href]', 'href'], ['source[src]', 'src'], ['video[src]', 'src']]) {
+      root.querySelectorAll(sel).forEach(el => {
+        const v = el.getAttribute(attr);
+        if (!v || /^([a-z][\w+.-]*:|#|\/)/i.test(v)) return;
+        try { el.setAttribute(attr, new URL(v, dir).pathname); } catch { /* leave it */ }
+      });
+    }
+  }
+  // In a file's own page (doc mode) the turn list lists the file's headings.
+  function docToc(body) {
+    const toc = $('toc');
+    const heads = [...body.querySelectorAll('h1,h2,h3')];
+    tocKey = null;
+    toc.innerHTML = heads.length ? '' : '<div class="toc-empty">No headings</div>';
+    for (const h of heads) {
+      const a = document.createElement('a');
+      a.href = `#${h.id}`;
+      a.textContent = h.textContent.replace(/#$/, '');
+      a.title = a.textContent;
+      a.className = `toc-${h.tagName.toLowerCase()}`;
+      a.onclick = e => { e.preventDefault(); h.scrollIntoView(); };
+      toc.appendChild(a);
+    }
+  }
   function showFile(first) {
     const y = scrollY;
+    $('loadingSkeleton').style.display = 'none';
+    contentEl.style.display = '';
     const bar = document.createElement('div');
     bar.className = 'file-bar';
     const back = document.createElement('button');
@@ -1214,11 +1245,13 @@
     const body = document.createElement('div');
     body.className = 'file-body';
     body.innerHTML = DOMPurify.sanitize(marked.parse(viewing.md, { gfm: true, breaks: false }));
+    rebase(body, viewing.path);
     transformAlerts(body);
     enhanceCode(body);
     body.querySelectorAll('a[href^="http"]').forEach(a => { a.target = '_blank'; a.rel = 'noopener noreferrer'; });
     contentEl.replaceChildren(bar, body);
     addAnchors(body);
+    if (docMode) docToc(body);
     fitTables(body);
     if (!$('searchBar').hidden && $('searchInput').value) runSearch($('searchInput').value, hitIdx);
     renderMermaid(body).then(updateNav);
@@ -1226,7 +1259,7 @@
     updateNav();
   }
   function closeFile() {
-    if (!viewing) return;
+    if (!viewing || docMode) return;
     viewing = null;
     fillFilesPanel();
     renderTurn({ force: true });
@@ -1236,8 +1269,31 @@
   // The page is opened as a file:// page, which can't fetch() files but can
   // load scripts: the mod writes data.js (the conversation), and each poll
   // loads it again.
+  // A file's own page (written by mdv): the file alone, kept live, with no
+  // conversation around it.
+  let docMode = false;
+  function showDoc(d) {
+    if (!docMode) {
+      docMode = true;
+      document.body.classList.add('doc-mode');
+      setFollow(false, { noJump: true });
+    }
+    homeDir = d.home || homeDir;
+    const name = baseName(d.path);
+    if (document.title !== name) { document.title = name; $('title').textContent = name; }
+    $('updated').textContent = `updated ${new Date().toLocaleTimeString()}`;
+    const first = !viewing;
+    viewing = { path: d.path, copy: null, md: d.md };
+    showFile(first);
+  }
+
   window.__mdpData = d => {
     checkVersion('session', d.version);
+    if (d.mode === 'file') {
+      showMeta(d.meta);
+      if (d.md !== lastText) { lastText = d.md; showDoc(d); }
+      return;
+    }
     showMeta(d.meta);
     showFiles(d.files || [], d.home || '');
     if (d.md !== lastText) { lastText = d.md; applyText(d.md); }
