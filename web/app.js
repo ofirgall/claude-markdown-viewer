@@ -1269,7 +1269,7 @@
   // The page is opened as a file:// page, which can't fetch() files but can
   // load scripts: the mod writes data.js (the conversation), and each poll
   // loads it again.
-  // A file's own page (written by mdv): the file alone, kept live, with no
+  // A file's own page (written by mdp): the file alone, kept live, with no
   // conversation around it.
   let docMode = false;
   function showDoc(d) {

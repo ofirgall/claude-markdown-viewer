@@ -1,18 +1,19 @@
 #!/usr/bin/env node
-// mdv: a live preview of any Markdown file, on the same page as the
+// mdp: a live preview of any Markdown file, on the same page as the
 // conversation preview (web/), with the same look.
 //
-//   mdv <file.md>        write the file's page, keep it live, open it
-//   mdv open <url|path>  open a page: a herdr-app web pane when run inside
+//   mdp <file.md>        write the file's page, keep it live, open it
+//   mdp open <url|path>  open a page: a herdr-app web pane when run inside
 //                           herdr-app, else the browser (the plugin's
 //                           /markdown command uses this)
-//   mdv url <file.md>    print the file's page URL
+//   mdp url <file.md>    print the file's page URL
+//   ... | mdp [-]        show what is piped in (a snapshot, not watched)
 //
 // Options: --browser (skip herdr-app), --no-open, --fg (watch in the
 // foreground instead of a background watcher), --down (split below, not right).
 //
 // A file:// page can load scripts but not read files, so, as the plugin does
-// for a conversation, mdv writes the file into a script (data.js) the page
+// for a conversation, mdp writes the file into a script (data.js) the page
 // reloads every second: ~/.claude/markdown-preview/f-<hash>/. A background
 // watcher rewrites it when the file changes, and quits a day after the last
 // change or when the file is gone.
@@ -194,10 +195,20 @@ function open(url, { browser = false, down = false } = {}) {
 
 function main(argv) {
   const flags = new Set(argv.filter(a => a.startsWith('--')))
+  flags.delete('--full') // gh markdown-preview's flag: the page is always full
   const rest = argv.filter(a => !a.startsWith('--'))
   const opts = { browser: flags.has('--browser'), down: flags.has('--down') }
+  // piped text: kept as a file of its own, shown once
+  if ((rest[0] === '-' || !rest.length) && !process.stdin.isTTY && !flags.has('--help')) {
+    const text = fs.readFileSync(0, 'utf8')
+    const file = path.join(BASE, '_stdin', `${new Date().toISOString().replace(/[:.]/g, '-')}.md`)
+    write(file, text)
+    writePage(file)
+    console.log(flags.has('--no-open') ? pageOf(file).url : `opened in ${open(pageOf(file).url, opts)}: ${pageOf(file).url}`)
+    return 0
+  }
   if (!rest.length || flags.has('--help')) {
-    console.log('usage: mdv <file.md> [--browser] [--no-open] [--fg] [--down]\n       mdv open <url|path> [--browser]\n       mdv url <file.md>')
+    console.log('usage: mdp <file.md> [--browser] [--no-open] [--fg] [--down]\n       ... | mdp [-]\n       mdp open <url|path> [--browser]\n       mdp url <file.md>')
     return rest.length ? 0 : 1
   }
   if (rest[0] === 'open' && rest[1]) {
@@ -212,7 +223,7 @@ function main(argv) {
   }
   const url = rest[0] === 'url'
   const file = path.resolve(url ? rest[1] ?? '' : rest[0])
-  if (!fs.existsSync(file)) { console.error(`mdv: no file ${file}`); return 1 }
+  if (!fs.existsSync(file)) { console.error(`mdp: no file ${file}`); return 1 }
   const version = writePage(file)
   const page = pageOf(file).url
   if (url) { console.log(page); return 0 }

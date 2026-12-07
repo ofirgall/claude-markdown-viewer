@@ -398,7 +398,7 @@ mark.search-hit.current{background:rgba(250,204,21,.85);color:#000}
 @media print{header,#toc,#searchBar,#navBar,.copy-btn,.anchor-link{display:none!important}
   html,body{background:#fff!important}#content{max-width:none;margin:0;padding:0}}
 
-/* a file's own page (mdv): no conversation controls, no way back to one */
+/* a file's own page (mdp): no conversation controls, no way back to one */
 .doc-mode #toolsBtn,.doc-mode #followBtn,.doc-mode #filesCtl,.doc-mode #filesEdge,.doc-mode #filesPanel,
 .doc-mode .file-back,.doc-mode #navBar .nav-group[data-kind="turn"]{display:none!important}
 .doc-mode #toc a.toc-h2{padding-left:1.4rem}
