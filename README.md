@@ -2,7 +2,7 @@
 
 <img width="1287" height="998" alt="file-8cead5d4d476b97936fed3e944743bd7" src="https://github.com/user-attachments/assets/470890b2-50dd-494c-96f5-665753d4afe2" />
 
-A Claude Code mod that shows the current conversation as a live Markdown page in your browser, styled after [nvim-md-preview](https://github.com/ywsrock/nvim-md-preview). Run `/markdown` to open it.
+A Claude Code mod that shows the current conversation as a live Markdown page in your browser, styled after [nvim-md-preview](https://github.com/ywsrock/nvim-md-preview). Run `/mdp` to open it.
 
 ## Install
 
@@ -12,7 +12,7 @@ A Claude Code mod that shows the current conversation as a live Markdown page in
 
 Or from a shell: `claude plugin install markdown-preview --marketplace ofirgall/claude-markdown-viewer`. In the desktop app: **+** → **Plugins** → **Add marketplace** `ofirgall/claude-markdown-viewer` → **Add plugin**.
 
-`/markdown` opens the page through `mdp` (a herdr-app web pane inside herdr-app, else the browser), falling back to macOS `open`; elsewhere, open the address it prints. The page loads its libraries (marked, DOMPurify, highlight.js, mermaid) from CDNs. After you update the plugin, open pages switch to the new version within a few seconds, without restarting the session.
+`/mdp` opens the page through `mdp` (a herdr-app web pane inside herdr-app, else the browser), falling back to macOS `open`; elsewhere, open the address it prints. The page loads its libraries (marked, DOMPurify, highlight.js, mermaid) from CDNs. After you update the plugin, open pages switch to the new version within a few seconds, without restarting the session.
 
 ## Use
 
@@ -53,7 +53,7 @@ mdp open <url|path>      # open any page the same way
 some-cmd | mdp           # show piped Markdown (a snapshot)
 ```
 
-`mdp` writes the file into `~/.claude/markdown-preview/f-<hash>/` and starts a background watcher that keeps it current; the watcher quits when the file is gone or a day after its last change. The page lists the file's headings in its sidebar (`t`). `/markdown` opens the conversation through `mdp open` too, so inside herdr-app it lands in a pane. Needs Node 18 or newer.
+`mdp` writes the file into `~/.claude/markdown-preview/f-<hash>/` and starts a background watcher that keeps it current; the watcher quits when the file is gone or a day after its last change. The page lists the file's headings in its sidebar (`t`). `/mdp` opens the conversation through `mdp open` too, so inside herdr-app it lands in a pane. Needs Node 18 or newer.
 
 ## Options
 

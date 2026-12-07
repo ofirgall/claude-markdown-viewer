@@ -7,7 +7,7 @@ import { themeCss } from './themes'
 // second and re-renders. A file:// page can't fetch() files but can load
 // scripts, so no server is needed.
 
-const COMMAND = 'markdown'
+const COMMAND = 'mdp'
 const ASSETS = ['index.html', 'app.css', 'app.js']
 const TOOL_TEXT_MAX = 4000
 const INPUT_MAX = 2000
