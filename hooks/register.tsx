@@ -386,7 +386,7 @@ export const register: Register = (on, options) => {
 
     await $.command.register({
       name: COMMAND,
-      description: 'Open the live Markdown preview of this conversation in the browser',
+      description: 'Open the live Markdown preview of this conversation (in herdr-app, else the browser; --browser: the browser)',
     })
 
     const [{ stdout }, id] = await Promise.all([
@@ -417,13 +417,15 @@ export const register: Register = (on, options) => {
     return started
   })
 
-  on('command.run', { command: COMMAND }, async $ => {
+  on('command.run', { command: COMMAND }, async ($, e) => {
     if (!url) return { text: 'The preview is not set up yet: try again in a moment.' }
+    // `/mdp --browser` (or `browser`) skips the herdr-app pane
+    const browser = (e.args ?? '').trim().split(/\s+/).some(w => w === '--browser' || w === 'browser' || w === '-b')
     await refresh($)
     // mdp opens it in a herdr-app web pane when Claude runs inside
     // herdr-app, else in the browser; plain `open` if node is missing
     const root = await newestRoot($)
-    const viaCli = await $.process.run(['node', `${root}/bin/mdp.mjs`, 'open', url])
+    const viaCli = await $.process.run(['node', `${root}/bin/mdp.mjs`, 'open', url, ...(browser ? ['--browser'] : [])])
       .then(r => r.exitCode === 0 ? r.stdout.trim() : null, () => null)
     if (viaCli) return { text: viaCli }
     const opened = await $.process.run(['open', url]).then(r => r.exitCode === 0, () => false)
