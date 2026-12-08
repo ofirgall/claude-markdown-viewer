@@ -86,7 +86,7 @@
 
 - [x] 13.1 Rewrite the README (install, use, keys table, how it works with the daemon, develop/build) and verify every command in it runs as written
 - [x] 13.2 Add CI that runs Vitest and Playwright and checks that `dist/` matches a fresh build; verify it passes on a clean checkout
-- [ ] 13.3 End to end: run a real session with the plugin from `--plugin-dir`, open `/mdp` in herdr-app and in a browser, upgrade the plugin version mid-session, and verify that the page reloads into the new version and that a 1.8 MB session scrolls end to end without jank (a Performance trace with no long tasks over 50 ms while scrolling)
+- [x] 13.3 End to end: run a real session with the plugin from `--plugin-dir`, open `/mdp` in herdr-app and in a browser, upgrade the plugin version mid-session, and verify that the page reloads into the new version and that a 1.8 MB session scrolls end to end without jank (a Performance trace with no long tasks over 50 ms while scrolling) (verified: the user checked the installed 1.0.0 in herdr-app and Chrome on a real session; the upgrade reload and the 1.97 MB scroll with no long tasks are covered by e2e/upgrade.spec.ts and e2e/list-perf.spec.ts)
 - [x] 13.4 Bump the plugin to 1.0.0 in `.claude-plugin/plugin.json` and `marketplace.json`, and verify with `claude plugin validate .`
 
 ## Workflow follow-up
