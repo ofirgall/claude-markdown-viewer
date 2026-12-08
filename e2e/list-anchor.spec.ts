@@ -35,8 +35,16 @@ async function openRecording(page: Page, turns: number, hash: string, n: number,
       w.__list.ctrl.onLayout(() => { if (w.__list.ctrl.started()) w.__tops.push(el.getBoundingClientRect().top) })
     }, 0)
   }, [n, standIns] as const)
+  // Hold the stand-ins' bodies until the list has opened, so they always render (and grow) while the test records,
+  // however fast or slow the machine is: on a slow runner they could otherwise land before the first recorded layout.
+  let opened!: () => void
+  const ready = new Promise<void>(r => { opened = r })
+  const held = new RegExp(`/api/s/${SESSION}/t/(${standIns.join('|')})(\\?|$)`)
+  await page.route(u => held.test(u.pathname + u.search), async route => { await ready; await route.continue() })
   await page.goto(c.d.url(SESSION, hash))
   await page.waitForFunction(() => !!(window as any).__list?.ctrl.started())
+  await page.waitForTimeout(150)
+  opened()
 }
 const tops = (page: Page) => page.evaluate(() => (window as any).__tops as number[])
 
