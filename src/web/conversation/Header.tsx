@@ -3,7 +3,7 @@ import type { Session } from './data/session'
 import { toggleFollow } from './nav'
 import { cycleWidth, setWidth, theme, toggleTheme, width } from './prefs'
 import {
-  filesOpen, follow, searchOpen, setFilesOpen, setSearchOpen, setToolsOpen, setTurnsOpen, toolsOpen, turnsOpen,
+  filesOpen, follow, searchOpen, setFilesOpen, setSearchOpen, setTurnsOpen, toggleAllTools, toolsOpen, turnsOpen,
 } from './ui'
 import {
   BranchIcon, FilesIcon, FollowIcon, IdIcon, MoonIcon, PrIcon, SearchIcon, SunIcon, TurnsIcon, WidthIcon, WsIcon,
@@ -58,7 +58,7 @@ export function Header(p: { session: Session }) {
       <Show when={p.session.state.status === 'offline' || p.session.state.status === 'connecting'}>
         <span class="updated" data-testid="conn">{p.session.state.status === 'offline' ? 'offline, reconnecting…' : ''}</span>
       </Show>
-      <button class="btn btn-text" classList={{ active: toolsOpen() }} title="Expand / collapse all tool calls (e)" data-testid="tools-btn" onClick={() => setToolsOpen(!toolsOpen())}>Tools</button>
+      <button class="btn btn-text" classList={{ active: toolsOpen() }} title="Expand / collapse all tool calls (e)" data-testid="tools-btn" onClick={toggleAllTools}>Tools</button>
       <div class="width-ctl">
         <button class="btn btn-text" classList={{ active: width() > 50 }} title="Content width: click for 50 / 70 / 95% (w), hover for a slider" data-testid="width-btn" onClick={cycleWidth}>
           <WidthIcon />

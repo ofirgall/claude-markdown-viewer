@@ -121,5 +121,21 @@ details.tool-group{margin:.35em 0 .8em;border:1px solid var(--stroke);border-rad
   background:color-mix(in srgb,var(--panel) 60%,transparent);font-size:.85em}
 details.tool-group>summary{cursor:pointer;padding:.35em .8em;color:var(--fg-muted);
   font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.85em;list-style:none}
-details.tool-group ul{margin:.3em 0 .6em;padding:0 .8em 0 1.6em;color:var(--fg-muted)}
-details.tool-group .call-failed{color:var(--err-fg)}
+details.tool-group>summary::-webkit-details-marker{display:none}
+details.tool-group .tg-failed{color:var(--err-fg)}
+details.tool-group .tg-running{color:var(--accent)}
+details.tool-group .tool-calls{padding:.2em .5em .5em}
+details.tool-call{margin:.15em 0;border-radius:6px}
+details.tool-call>summary{cursor:pointer;padding:.15em .4em;color:var(--fg-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.85em}
+details.tool-call>summary:hover{background:var(--badge-bg)}
+details.tool-call .call-label{opacity:.85}
+details.tool-call .call-status{margin-left:.6em;font-size:.8em;padding:0 .4em;border-radius:4px;background:var(--badge-bg)}
+details.tool-call.call-failed>summary{color:var(--err-fg)}
+details.tool-call.call-running .call-status{color:var(--accent)}
+.call-body{padding:.2em .4em .4em 1em}
+.call-part-title{font-size:.72rem;text-transform:uppercase;letter-spacing:.04em;color:var(--fg-muted);margin:.4em 0 .1em}
+.call-loading,.call-truncated{font-size:.8rem;color:var(--fg-muted);padding:.2em 0}
+.call-body .md .code-wrap{margin:.2em 0;max-height:24rem;overflow:auto}
+.call-full{font:inherit;color:var(--link);background:none;border:0;padding:0;cursor:pointer;text-decoration:underline}
+.call-full:disabled{opacity:.6;cursor:default}

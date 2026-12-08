@@ -1,10 +1,26 @@
 // Page-level UI state shared by the header, the list and the panels. The signals are read-only to
 // most code: the list controller (list/controller.ts) owns `follow`, `currentTurn`, `turnCount` and
 // `newCount`; navigate through nav.ts (scrollToTurn, scrollToEnd, setFollow).
-import { createSignal } from 'solid-js'
+import { batch, createSignal } from 'solid-js'
+import { createStore, reconcile } from 'solid-js/store'
 
 export const [turnsOpen, setTurnsOpen] = createSignal(false)
+/** Tool calls: whether "expand all" is on. A group or call the reader opened or closed by itself keeps its own state in `toolOpenOverride` until the next expand/collapse all. */
 export const [toolsOpen, setToolsOpen] = createSignal(false)
+/** Per-item open state set by the reader, keyed `g:<first call id>` (group) or `c:<call id>`; survives remounts and live updates. */
+export const [toolOpenOverride, setToolOpenOverride] = createStore<Record<string, boolean>>({})
+export const isToolOpen = (key: string): boolean => toolOpenOverride[key] ?? toolsOpen()
+export function setToolOpen(key: string, open: boolean): void {
+  if (isToolOpen(key) !== open) setToolOpenOverride(key, open)
+}
+/** Expand (true) or collapse (false) every tool group and call, including those in turns not mounted right now. */
+export function setAllTools(open: boolean): void {
+  batch(() => { setToolsOpen(open); setToolOpenOverride(reconcile({})) })
+}
+/** For the `e` key and the header button. */
+export const toggleAllTools = (): void => setAllTools(!toolsOpen())
+/** A diagram is full screen: it owns ←/→/Esc, so the page keymap (group 10) must yield while this is true. */
+export const [overlayOpen, setOverlayOpen] = createSignal(false)
 export const [filesOpen, setFilesOpen] = createSignal(false)
 export const [searchOpen, setSearchOpen] = createSignal(false)
 

@@ -62,8 +62,8 @@
 
 ## 9. Tools, diagrams and code
 
-- [ ] 9.1 Implement tool-call groups (count, names, failures, running call), single calls opening to their input and output fetched from blobs, and expand/collapse all; verify with Playwright that no blob is requested until a call opens
-- [ ] 9.2 Implement the lazy Mermaid chunk with rendering on view and an SVG cache by theme and source; port pan/zoom, full screen with stepping, the title from the closest heading, the contrast fix and the error view with copy; verify with Playwright that mermaid isn't loaded when no diagram is near, and that a remounted diagram isn't re-rendered (spy on render calls)
+- [x] 9.1 Implement tool-call groups (count, names, failures, running call), single calls opening to their input and output fetched from blobs, and expand/collapse all; verify with Playwright that no blob is requested until a call opens
+- [x] 9.2 Implement the lazy Mermaid chunk with rendering on view and an SVG cache by theme and source; port pan/zoom, full screen with stepping, the title from the closest heading, the contrast fix and the error view with copy; verify with Playwright that mermaid isn't loaded when no diagram is near, and that a remounted diagram isn't re-rendered (spy on render calls)
 
 ## 10. Navigation and search
 

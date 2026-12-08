@@ -125,6 +125,12 @@ Each session keeps a ring of its last 256 events. `since` inside the ring replay
 
 *Alternatives:* Preact (VDOM re-renders on every delta), vanilla (hand-written state sync, which is today's maintenance cost).
 
+**Implementation notes (group 9).**
+- **Tool calls (`ToolCalls.tsx`, `data/blobs.ts`):** a group is a `<details>` whose summary shows the count, tool names (`Bash ×3, Read`), failures and the running call; each call is a nested `<details>`; call rows are only in the DOM while their group is open. A call's input and output are `BlobPart`s that mount only while it is open, so nothing is fetched before. Blobs are fetched through a 4-wide queue and cached by hash (immutable); a truncated one (`X-Mdp-Truncated`) shows a notice and a "Load full" button (`?full=1`). Text goes through the Markdown worker as a fenced block (input as `json`), so highlighting stays off the main thread and long blocks insert in chunks.
+- **Open state:** kept in a store in `ui.ts` keyed `g:<first call id>` / `c:<call id>`, as overrides over the `toolsOpen` base. `setAllTools(open)` (used by the header button; group 10 binds `e` to `toggleAllTools`) sets the base and clears the overrides. It covers groups and calls, including those in turns that are not mounted. Deviation: expand all opens calls too, so every mounted call fetches its blobs (through the queue); only mounted turns do.
+- **Diagrams (`src/web/diagrams/`):** `index.ts` keeps a state per placeholder; `attachDiagram` runs from `finish()` in `render/md.ts` (after the title is set). An `IntersectionObserver` with `rootMargin: 200% 0` (two screens) triggers the render; `import('./mermaid-engine')` is the lazy chunk (`mermaid-engine-*.js`). Renders are serial, a frame apart. The cache holds the contrast-fixed SVG (or the error) by `theme + source` for the page's life; a block attached with a cache hit shows it at once, with no render. The contrast fix needs computed styles, so it runs in a hidden attached box before caching. A theme toggle closes the full-screen view and re-renders the diagrams that are near; far ones render on approach. `window.__mermaid = { loaded, renders }` is a test probe.
+- **Full screen (`view.ts`):** steps through the diagrams of the enclosing `section.turn` (or `.doc-body`), rendering the target first (failed ones are skipped); the view owns `←`/`→`/`Esc` with a capturing listener and sets `overlayOpen` in `ui.ts` so the group 10 keymap yields.
+
 ### D7. Virtual list: custom, built on top of `content-visibility` (a `virtua` spike confirmed it)
 
 The list is turn-granular. The structure is a column of `<section data-n>` elements, one per turn in the index, always present (cheap even at thousands of turns):
@@ -199,7 +205,7 @@ Implementation (docs.ts, cli.ts):
 - **Watching:** `fs.watch` on the directory with a 50 ms debounce, plus a 2 s poll for folders whose events do not arrive, both only while at least one SSE page is open. A missing file is `gone` (last content kept); it recovers with a `doc` event when the file returns.
 - **Look:** documents have no session options, so `theme.css` / `custom.css` use the options of the most recently active session (newest session directory), else `github`; `?theme=<name>` on the page address overrides the theme. There is no live style swap on the document page.
 - **CLI:** `bin/mdp.mjs` is a launcher that imports `dist/mdp.mjs` (found through `realpath` of the symlink). `mdp <file>`, `mdp url <file>`, `mdp open <url|path>` (a path becomes a document), `... | mdp [-]`, flags `--browser --down --no-open`. `mdp url` and `--no-open` print the full address with the token; opening commands print it with the token elided. `--fg` and `--full` are accepted and ignored.
-- **Not yet:** Mermaid diagrams on the document page render as placeholders until the shared Mermaid chunk (group 9) exists.
+- **Diagrams:** rendered by the shared lazy Mermaid chunk (D6 implementation notes), with the same pan/zoom, full screen and error view.
 
 ### D14. Themes and custom CSS
 

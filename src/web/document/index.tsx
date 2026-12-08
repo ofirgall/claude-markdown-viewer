@@ -2,6 +2,7 @@ import { render } from 'solid-js/web'
 import '../styles/base.css'
 import '../styles/markdown.css'
 import '../styles/hljs.css'
+import '../styles/diagrams.css'
 import '../conversation/conversation.css' // the header, buttons and width control, as on the conversation page
 import './document.css'
 import { initWidth } from '../conversation/prefs'

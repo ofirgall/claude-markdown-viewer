@@ -2,6 +2,7 @@
 import DOMPurify from 'dompurify'
 import type { Block, MdRequest, MdResponse } from '../worker/protocol'
 import { addAnchors, enhanceBlock } from './enhance'
+import { attachDiagram } from '../diagrams'
 
 export type { Block, BlockKind } from '../worker/protocol'
 
@@ -178,6 +179,7 @@ function finish(container: Element, nodes: HTMLElement[], blocks: readonly Block
       if (m) {
         if (last) m.dataset.title = last
         else delete m.dataset.title
+        attachDiagram(m)
       }
     }
   })

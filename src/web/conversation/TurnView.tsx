@@ -1,19 +1,8 @@
-import { For, Index, Match, Show, Switch, createEffect, createSignal, onCleanup, onMount } from 'solid-js'
-import type { Call, IndexTurn, Item, Turn } from '../../shared/model'
+import { Index, Match, Show, Switch, createEffect, createSignal, onCleanup, onMount } from 'solid-js'
+import type { IndexTurn, Item, Turn } from '../../shared/model'
 import type { Session } from './data/session'
 import { Md } from './Md'
-import { toolsOpen } from './ui'
-
-function ToolsPlaceholder(p: { calls: Call[] }) {
-  return (
-    <details class="tool-group" open={toolsOpen()} data-testid="tool-group">
-      <summary>{p.calls.length} tool call{p.calls.length === 1 ? '' : 's'}: {[...new Set(p.calls.map(c => c.name))].join(', ')}</summary>
-      <ul>
-        <For each={p.calls}>{c => <li class={`call-${c.status}`}><b>{c.name}</b> {c.label}</li>}</For>
-      </ul>
-    </details>
-  )
-}
+import { ToolGroup } from './ToolCalls'
 
 /** Prompts the reader opened ("Show less" closes them again): kept while the page is open, keyed by turn number. */
 const openPrompts = new Set<number>()
@@ -112,7 +101,7 @@ export function TurnView(p: { session: Session; entry: IndexTurn; onReady: () =>
               <div class="assistant-msg"><Md text={(item() as Extract<Item, { kind: 'text' }>).md} onSettled={once()} /></div>
             </Match>
             <Match when={item().kind === 'tools'}>
-              <ToolsPlaceholder calls={(item() as Extract<Item, { kind: 'tools' }>).calls} />
+              <ToolGroup session={p.session.id} calls={(item() as Extract<Item, { kind: 'tools' }>).calls} />
             </Match>
           </Switch>
         )}</Index>
