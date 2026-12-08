@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect } from './test'
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'

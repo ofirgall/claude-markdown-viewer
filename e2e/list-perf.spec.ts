@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect } from './test'
 import { Pusher } from './fixtures'
 import { bigSession, bytes, pushAll } from './fixtures/big'
 import { SESSION, setup, settle, teardown, type Ctx } from './list-helpers'

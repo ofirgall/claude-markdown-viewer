@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { expect, type Page } from '@playwright/test'
+import { expect, type Page } from './test'
 import type { SessionMessage } from '../src/shared/messages'
 import { startDaemon, makeDirs, rmDirs, type DaemonHandle, type Dirs } from './daemon'
 import { META, Pusher } from './fixtures'

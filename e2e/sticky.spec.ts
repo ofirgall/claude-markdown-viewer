@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Page } from './test'
 import { asst, user } from './fixtures'
 import type { SessionMessage } from '../src/shared/messages'
 import { headerH, open, settle, setup, teardown, type Ctx } from './list-helpers'

@@ -1,7 +1,18 @@
 /* Header, chips and buttons: ported from web/app.css. */
-header{position:sticky;top:0;z-index:10;display:flex;align-items:center;gap:.6rem;
+/* The header is a thin strip that opens on hover (the bar overlays the page, so nothing moves),
+   or stays open when pinned (H). Its layout height is what --header-h measures. */
+header{position:sticky;top:0;z-index:10;height:10px}
+header::after{content:'';position:absolute;top:3px;left:50%;width:44px;height:3px;margin-left:-22px;border-radius:2px;
+  background:var(--stroke);transition:opacity .15s}
+header:hover::after,header.pinned::after{opacity:0}
+.header-bar{position:absolute;top:0;left:0;right:0;display:flex;align-items:center;gap:.6rem;
   padding:.55rem 1.2rem;background:var(--panel);border-bottom:1px solid var(--stroke);
-  backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+  backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
+  transform:translateY(-100%);opacity:0;transition:transform .16s ease .3s,opacity .16s ease .3s}
+header:hover .header-bar,header:has(:focus-visible) .header-bar{transform:none;opacity:1;transition-delay:0s;
+  box-shadow:0 6px 18px rgba(0,0,0,.18)}
+header.pinned{height:auto}
+header.pinned .header-bar{position:relative;transform:none;opacity:1;transition:none;box-shadow:none}
 header h1{margin:0;font-size:.9rem;font-weight:600;letter-spacing:.2px;flex:0 1 auto;min-width:4rem;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .meta{flex:1 1 0;min-width:0;display:flex;align-items:center;gap:.35rem;overflow:hidden;font-size:.72rem;color:var(--fg-muted)}

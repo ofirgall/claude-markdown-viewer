@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Page } from './test'
 import { asst, META, Pusher, tool, user } from './fixtures'
 import { pushAll } from './fixtures/big'
 import type { SessionMessage } from '../src/shared/messages'

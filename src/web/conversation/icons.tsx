@@ -26,3 +26,5 @@ export const WsIcon = () => chipIcon(<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0
 export const BranchIcon = () => chipIcon(<><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="8" r="2" /><path d="M6 7v10M18 10c0 4-6 3-11.3 7.4" /></>)
 export const PrIcon = () => chipIcon(<><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="19" r="2" /><path d="M6 7v10M18 17V9a2 2 0 0 0-2-2h-4m2-3-3 3 3 3" /></>)
 export const IdIcon = () => chipIcon(<path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18" />)
+export const PinIcon = (p: P) =>
+  svg(p.size ?? 15, <><path d="M9 4h6l-1 6 3 3v2H7v-2l3-3-1-6z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /><path d="M12 15v5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></>)

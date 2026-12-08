@@ -3,12 +3,12 @@ import type { Session } from './data/session'
 import { toggleFollow } from './nav'
 import { peekIn, peekOut } from './files'
 import { toggleSearch } from './search/state'
-import { cycleWidth, setWidth, theme, toggleTheme, width } from './prefs'
+import { cycleWidth, headerPinned, setWidth, theme, toggleHeaderPinned, toggleTheme, width } from './prefs'
 import {
   filesPinned, follow, searchOpen, setTurnsOpen, toggleFilesPinned, toggleAllTools, toolsOpen, turnsOpen,
 } from './ui'
 import {
-  BranchIcon, FilesIcon, FollowIcon, IdIcon, MoonIcon, PrIcon, SearchIcon, SunIcon, TurnsIcon, WidthIcon, WsIcon,
+  BranchIcon, FilesIcon, PinIcon, FollowIcon, IdIcon, MoonIcon, PrIcon, SearchIcon, SunIcon, TurnsIcon, WidthIcon, WsIcon,
 } from './icons'
 
 function Chip(p: { cls: string; icon: JSX.Element; text: string; title: string; href?: string; onClick?: () => void; copied?: boolean }) {
@@ -41,7 +41,8 @@ export function Header(p: { session: Session }) {
   }
 
   return (
-    <header>
+    <header classList={{ pinned: headerPinned() }} data-testid="header">
+      <div class="header-bar">
       <button class="btn" classList={{ active: turnsOpen() }} title="Turns (t)" data-testid="turns-btn" onClick={() => setTurnsOpen(!turnsOpen())}><TurnsIcon /></button>
       <h1 data-testid="title">{title()}</h1>
       <div class="meta" data-testid="meta">
@@ -83,6 +84,8 @@ export function Header(p: { session: Session }) {
       <button class="btn" title="Toggle light/dark" data-testid="theme-btn" onClick={toggleTheme}>
         <Show when={theme() === 'dark'} fallback={<SunIcon />}><MoonIcon /></Show>
       </button>
+      <button class="btn" classList={{ active: headerPinned() }} title={headerPinned() ? 'Collapse the header to a strip that opens on hover (H)' : 'Keep the header open (H)'} data-testid="header-pin" onClick={toggleHeaderPinned}><PinIcon /></button>
+      </div>
     </header>
   )
 }

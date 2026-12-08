@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect } from './test'
 import { asst, tool, user } from './fixtures'
 import { manyTurns } from './fixtures/big'
 import { atBottom, mounted, open, scrollY, setup, settle, teardown, type Ctx } from './list-helpers'

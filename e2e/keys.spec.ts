@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Page } from './test'
 import { asst, user } from './fixtures'
 import type { SessionMessage } from '../src/shared/messages'
 import { bigSession } from './fixtures/big'

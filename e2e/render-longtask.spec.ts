@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect } from './test'
 
 test('rendering a turn with large code blocks causes no long task over 50 ms', async ({ page }) => {
   await page.goto('/dev/render-harness.html')

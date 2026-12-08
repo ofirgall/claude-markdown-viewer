@@ -42,6 +42,7 @@ The page shows the conversation as turns (a prompt and its answer), live as it g
 | `e` | Expand or collapse all tool calls |
 | `w` | Content width 50 / 70 / 95% |
 | `F` | Pin or unpin the edited-files panel |
+| `H` | Pin the header open, or collapse it back to a strip that opens on hover |
 | `r` | Reload the page |
 | `Esc` | Close search; leave a file view or a full-screen diagram |
 

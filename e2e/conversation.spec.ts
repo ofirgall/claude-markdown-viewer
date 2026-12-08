@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Page } from './test'
 import { makeDirs, rmDirs, startDaemon, type DaemonHandle, type Dirs } from './daemon'
 import { BASIC, META, Pusher, asst, user } from './fixtures'
 

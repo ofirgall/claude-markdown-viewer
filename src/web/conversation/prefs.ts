@@ -56,4 +56,13 @@ export function setWidth(pct: number): void {
 export const cycleWidth = (): void => setWidth(WIDTH_PRESETS.find(p => p > width()) ?? WIDTH_PRESETS[0]!)
 export const initWidth = (): void => setWidth(Number(store.get('cp-width')) || 70)
 
+// ---- header: collapsed to a strip that opens on hover, or pinned open (remembered)
+const [headerPinned, setHeaderPinnedSignal] = createSignal(store.get('cp-header') === 'pinned')
+export { headerPinned }
+export function toggleHeaderPinned(): void {
+  const next = !headerPinned()
+  store.set('cp-header', next ? 'pinned' : 'collapsed')
+  setHeaderPinnedSignal(next)
+}
+
 export const prefs = store
