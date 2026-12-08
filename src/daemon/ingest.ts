@@ -1,0 +1,227 @@
+// Pure ingest logic (design D3, D4): applies a push to a session's in-memory
+// state and says what to persist. No HTTP, no disk.
+import type {
+  ChangeSummary, IndexTurn, IngestBody, IngestResult, SessionIndex, SessionMeta, SessionOptions, Turn, TurnText,
+} from '../shared/model'
+import type { SessionMessage } from '../shared/messages'
+import { analyzeTurn } from './text'
+import { deriveFiles } from './files'
+import { buildTurn, hashMessage, oneLine, splitTurns } from './turns'
+
+/** An index entry plus what ingest needs to recompute: not served to pages. */
+export interface TurnRecord extends IndexTurn {
+  hash: string
+  /** index of the turn's first message */
+  start: number
+  editPaths: string[]
+}
+
+export interface SessionState {
+  id: string
+  seq: number
+  version?: string
+  meta?: SessionMeta
+  options: SessionOptions
+  /** hash of every message applied so far */
+  hashes: string[]
+  records: TurnRecord[]
+  /** raw messages of the last turn only (what a later push recomputes from) */
+  tail: SessionMessage[]
+  /** index of the last turn's first message */
+  liveStart: number
+  /** the last turn was sealed by `ended` */
+  ended: boolean
+  /** the last turn in full while unsealed */
+  live?: Turn
+}
+
+export const newState = (id: string): SessionState => ({
+  id, seq: 0, options: {}, hashes: [], records: [], tail: [], liveStart: 0, ended: false,
+})
+
+export interface Writes {
+  /** persist the state (hashes, records, tail...) */
+  dirty: boolean
+  /** tool input/output text not yet known for this session, by hash */
+  blobs: Map<string, string>
+  /** turns to write as t/<n>.<rev>.json (+ text), each at a rev never written before */
+  sealed: { turn: Turn; text: TurnText }[]
+}
+
+export interface Outcome {
+  result: IngestResult
+  writes: Writes
+}
+
+const noWrites = (): Writes => ({ dirty: false, blobs: new Map(), sealed: [] })
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+
+export function titleOf(s: Pick<SessionState, 'meta'>): string {
+  if (s.meta?.title) return s.meta.title
+  const name = s.meta?.workspace.split('/').filter(Boolean).at(-1)
+  return name ? `Conversation · ${name}` : 'Conversation'
+}
+
+const publicTurn = ({ n, rev, sealed, prompt, failed, counts, items }: TurnRecord): IndexTurn =>
+  ({ n, rev, sealed, prompt, failed, counts, items })
+
+export function buildIndex(s: SessionState): SessionIndex {
+  return {
+    id: s.id,
+    seq: s.seq,
+    title: titleOf(s),
+    meta: s.meta ?? null,
+    options: s.options,
+    turnCount: s.records.length,
+    turns: s.records.map(publicTurn),
+    files: deriveFiles(s.records.map(r => ({ n: r.n, editPaths: r.editPaths }))),
+  }
+}
+
+// What "the index changed" means: everything but the live turn's rev and item
+// count, which travel in the `live` change instead.
+function indexSig(s: SessionState): string {
+  return JSON.stringify([
+    titleOf(s), s.meta ?? null, s.options,
+    s.records.map(r => r.sealed ? publicTurn(r) : [r.n, r.prompt, r.failed, r.counts]),
+    deriveFiles(s.records.map(r => ({ n: r.n, editPaths: r.editPaths }))),
+  ])
+}
+
+/**
+ * Apply one push. Mutates `state`; returns the result and what to persist.
+ *
+ * - `from` past the end, or `base !== seq` with `from !== 0`, or a `from` before
+ *   the last turn's first message (its raw messages are no longer kept) gives
+ *   409 resync, unless the push is a duplicate (its messages already match what
+ *   is applied at `from`), which is accepted whatever its base.
+ * - `from: 0` replaces everything, but the common prefix with the applied
+ *   messages is skipped so a resync costs only the changed tail.
+ * - A turn's `rev` is the session seq at which its content last changed (so a
+ *   rewritten sealed turn always gets a file name never used before).
+ * - Idempotent: a push that changes nothing returns the current seq and an empty
+ *   change summary and does not bump seq.
+ */
+export function applyIngest(s: SessionState, body: IngestBody): Outcome {
+  if (!Array.isArray(body.messages) || !Number.isInteger(body.from) || body.from < 0) {
+    return { result: { status: 400, error: 'bad ingest body' }, writes: noWrites() }
+  }
+  const msgs = body.messages
+  const hashes = msgs.map(hashMessage)
+  const len = s.hashes.length
+  let from = body.from
+  let messages = msgs
+  let newHashes = hashes
+
+  const dup = from <= len && from + hashes.length === len && hashes.every((h, i) => s.hashes[from + i] === h)
+  if (!dup) {
+    if (from > len || (body.base !== s.seq && from !== 0)) return resync()
+    if (from === 0) {
+      let p = 0
+      while (p < len && p < hashes.length && s.hashes[p] === hashes[p]) p++
+      if (p >= s.liveStart) {
+        from = p
+        messages = msgs.slice(p)
+        newHashes = hashes.slice(p)
+      }
+    }
+    if (from !== 0 && from < s.liveStart) return resync()
+  }
+
+  const before = indexSig(s)
+  const nextSeq = s.seq + 1
+  const oldRecords = s.records
+  const oldSealed = oldRecords.map(r => r.sealed)
+  const oldLive = s.live
+  const writes = noWrites()
+
+  if (body.version) s.version = body.version
+  if (body.meta !== undefined) s.meta = body.meta
+  if (body.options !== undefined) s.options = body.options
+
+  const changedN = new Set<number>()
+  const built = new Map<number, Turn>()
+  if (!dup) {
+    const regionStart = from === 0 ? 0 : s.liveStart
+    const region = from === 0 ? messages : s.tail.slice(0, from - s.liveStart).concat(messages)
+    const firstN = from === 0 ? 1 : oldRecords.length
+    const groups = splitTurns(region, regionStart)
+    const known = new Set<string>()
+    for (const it of oldLive?.items ?? []) if (it.kind === 'tools') for (const c of it.calls) {
+      known.add(c.inRef)
+      if (c.outRef) known.add(c.outRef)
+    }
+    const records = oldRecords.slice(0, firstN - 1)
+    groups.forEach((g, i) => {
+      const n = firstN + i
+      const b = buildTurn(n, g.messages)
+      const old = oldRecords[n - 1]
+      if (old && old.hash === b.hash) {
+        records.push({ ...old, start: g.start })
+        built.set(n, b.turn)
+        return
+      }
+      changedN.add(n)
+      const { counts } = analyzeTurn(b.turn)
+      records.push({
+        n, rev: nextSeq, sealed: false, prompt: oneLine(b.turn.prompt, 400), failed: b.turn.failed,
+        counts, items: b.turn.items.length, hash: b.hash, start: g.start, editPaths: b.editPaths,
+      })
+      built.set(n, b.turn)
+      for (const [h, text] of b.blobs) if (!(oldLive?.n === n && known.has(h))) writes.blobs.set(h, text)
+    })
+    s.records = records
+    s.hashes = s.hashes.slice(0, from).concat(newHashes)
+    const last = groups.at(-1)
+    s.liveStart = last?.start ?? 0
+    s.tail = last?.messages ?? []
+  }
+
+  // sealing: every turn but the last; the last when `ended` arrives, until it changes
+  const nLast = s.records.length
+  if (nLast === 0) s.ended = false
+  else {
+    if (changedN.has(nLast)) s.ended = false
+    if (body.ended === true) s.ended = true
+  }
+  for (const r of s.records) r.sealed = r.n < nLast || (r.n === nLast && s.ended)
+
+  const sealedNow = s.records.filter(r => r.sealed && (changedN.has(r.n) || !oldSealed[r.n - 1]))
+  const model = (r: TurnRecord): Turn | undefined => {
+    const t = built.get(r.n) ?? (oldLive?.n === r.n ? oldLive : undefined)
+    return t && { ...t, rev: r.rev, sealed: r.sealed }
+  }
+  for (const r of sealedNow) {
+    const t = model(r)
+    if (t) writes.sealed.push({ turn: t, text: analyzeTurn(t).text })
+  }
+  const lastRec = s.records.at(-1)
+  s.live = lastRec && !lastRec.sealed ? model(lastRec) : undefined
+
+  const lastChanged = !!lastRec && changedN.has(lastRec.n)
+  const liveChange: ChangeSummary['live'] =
+    s.live && lastRec && lastChanged ? { n: s.live.n, rev: s.live.rev, fromItem: fromItem(oldLive, s.live) } : undefined
+  const index = indexSig(s) !== before
+  const turns = sealedNow.map(r => r.n)
+
+  const any = index || turns.length > 0 || !!liveChange
+  writes.dirty = !dup || any
+  if (!any) {
+    return { result: { status: 200, seq: s.seq, changed: { index: false, turns: [] } }, writes }
+  }
+  s.seq = nextSeq
+  const changed: ChangeSummary = { index, turns }
+  if (liveChange) changed.live = liveChange
+  return { result: { status: 200, seq: s.seq, changed }, writes }
+
+  function resync(): Outcome {
+    return { result: { status: 409, resync: true }, writes: noWrites() }
+  }
+}
+
+function fromItem(old: Turn | undefined, next: Turn): number {
+  if (!old || old.n !== next.n || old.prompt !== next.prompt) return 0
+  const k = Math.min(old.items.length, next.items.length)
+  for (let i = 0; i < k; i++) if (!same(old.items[i], next.items[i])) return i
+  return k
+}

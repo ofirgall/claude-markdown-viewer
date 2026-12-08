@@ -9,18 +9,18 @@
 
 ## 2. Daemon core: lifecycle and access
 
-- [ ] 2.1 Implement the run directory, `daemon.json` (pid, port, version, token, mode 0600) and the single instance lock on `ingest.sock` with stale-socket takeover; verify with a Vitest test that starts two daemons concurrently and checks exactly one survives
-- [ ] 2.2 Implement `mdp daemon --ensure` (start detached if none answers, wait for ready, exit); verify that repeated calls leave one daemon process
-- [ ] 2.3 Implement the loopback TCP listener with port reuse, the token check (query on first load, then an HttpOnly SameSite=Strict cookie, stripped from the address) and the `Host` header check; verify with tests: no token → 401, wrong Host → 403, a token link still works after a restart
-- [ ] 2.4 Implement idle exit (no SSE clients and no pushes for 30 minutes, configurable for tests) and `POST /admin/exit` on the socket; verify with a test using a short idle period
-- [ ] 2.5 Implement upgrade replacement in `--ensure` (a newer version stops the older daemon, an older one never stops a newer one); verify with a test that runs two version-stamped builds
+- [x] 2.1 Implement the run directory, `daemon.json` (pid, port, version, token, mode 0600) and the single instance lock on `ingest.sock` with stale-socket takeover; verify with a Vitest test that starts two daemons concurrently and checks exactly one survives
+- [x] 2.2 Implement `mdp daemon --ensure` (start detached if none answers, wait for ready, exit); verify that repeated calls leave one daemon process
+- [x] 2.3 Implement the loopback TCP listener with port reuse, the token check (query on first load, then an HttpOnly SameSite=Strict cookie, stripped from the address) and the `Host` header check; verify with tests: no token → 401, wrong Host → 403, a token link still works after a restart
+- [x] 2.4 Implement idle exit (no SSE clients and no pushes for 30 minutes, configurable for tests) and `POST /admin/exit` on the socket; verify with a test using a short idle period
+- [x] 2.5 Implement upgrade replacement in `--ensure` (a newer version stops the older daemon, an older one never stops a newer one); verify with a test that runs two version-stamped builds
 
 ## 3. Daemon: ingest, model and storage
 
-- [ ] 3.1 Implement message → turn modeling (split on user messages with text, clean system-reminder and command markup, text and tool items, call label/status, failed flag) shared in `src/shared/model.ts`; verify with unit tests ported from today's `toMarkdown`/`clean`/`toolLabel` cases
-- [ ] 3.2 Implement `POST /ingest` (session, base seq, from index, messages, meta, options, version) with idempotent apply, `409 resync` on a seq mismatch, and per-message content-addressed tool I/O blobs; verify with tests for a repeated push, a gap and a resync, and a compaction (`from` going back)
-- [ ] 3.3 Implement sealing (a later turn starts, or `ended`) and the on-disk store (`index.json`, `t/<n>.json` written once, `blobs/<hash>`, `live.json`) with load on startup; verify with a test that writes, restarts and reads back, and checks sealed files' mtimes never change
-- [ ] 3.4 Compute per-turn code-block and diagram counts and per-kind plain text for search when sealing; verify with unit tests on a turn with code, Mermaid and tools
+- [x] 3.1 Implement message → turn modeling (split on user messages with text, clean system-reminder and command markup, text and tool items, call label/status, failed flag) shared in `src/shared/model.ts`; verify with unit tests ported from today's `toMarkdown`/`clean`/`toolLabel` cases
+- [x] 3.2 Implement `POST /ingest` (session, base seq, from index, messages, meta, options, version) with idempotent apply, `409 resync` on a seq mismatch, and per-message content-addressed tool I/O blobs; verify with tests for a repeated push, a gap and a resync, and a compaction (`from` going back)
+- [x] 3.3 Implement sealing (a later turn starts, or `ended`) and the on-disk store (`index.json`, `t/<n>.json` written once, `blobs/<hash>`, `live.json`) with load on startup; verify with a test that writes, restarts and reads back, and checks sealed files' mtimes never change
+- [x] 3.4 Compute per-turn code-block and diagram counts and per-kind plain text for search when sealing; verify with unit tests on a turn with code, Mermaid and tools
 - [ ] 3.5 Implement edited-file tracking (Edit/Write/MultiEdit/NotebookEdit paths and their turns) and serving Markdown file content; verify with a model unit test and an HTTP test
 
 ## 4. Daemon: HTTP API and SSE

@@ -75,11 +75,12 @@ Call    { id, name, label, status: running|done|failed, inRef, outRef, inBytes, 
 - **Splitting into turns:** turns are split on user messages with text, as `toMarkdown` does today. System-reminder and command markup is stripped (same `clean` rules).
 - **Tool I/O:** inputs and outputs are stored as separate blobs, addressed by content: `sha1` of the content gives the `inRef` and `outRef`.
 - **On disk:** `~/.claude/markdown-preview/sessions/<id>/`:
-  - `index.json`, rewritten on change
-  - `t/<n>.json`, written when the turn is sealed and never again
-  - `blobs/<hash>`, immutable
-  - `live.json`, the unsealed turn, rewritten
-- **In memory:** the index and the live turn, plus an LRU of recent sealed turns.
+  - `index.json`, rewritten on change (atomic tmp + rename); `state.json`, what ingest needs to resume after a restart (the authority; the index is regenerated from it)
+  - `t/<n>.<rev>.json` and `t/<n>.<rev>.text.json` (search text and counts), written when the turn is sealed and never rewritten. A turn's `rev` is the session `seq` at which its content last changed, so a sealed turn rewritten by a resync or compaction lands in a new file and old revs stay readable
+  - `blobs/<hash>`, immutable, per session (so the blob route is `GET /api/s/<id>/blob/<hash>`, still `immutable`)
+  - `live.json` (the unsealed turn) and `live.msgs.json` (raw messages of the last turn, so the next delta can recompute it), both rewritten
+- **Ingest edge cases:** a push whose messages already match what is applied is accepted whatever its base and changes nothing (same seq, empty change summary). `from: 0` skips the common prefix with the applied messages. A `from` before the last turn's first message answers `409 resync` (older raw messages are not kept).
+- **In memory:** the index records, the live turn and the last turn's raw messages, plus an LRU (50) of sealed turns.
 - **Size:** there is no size cap. Blobs larger than 1 MB are stored whole but served truncated, with a "load full" link.
 
 ### D5. HTTP and SSE interface
@@ -90,7 +91,7 @@ Call    { id, name, label, status: running|done|failed, inRef, outRef, inBytes, 
 | `GET /assets/<hash>.<ext>` → bundled app files | `immutable` (names are content hashes) |
 | `GET /api/s/<id>/index` | ETag = seq |
 | `GET /api/s/<id>/t/<n>?rev=<rev>` | sealed: `immutable`; live: `no-store` |
-| `GET /api/blob/<hash>` | `immutable` |
+| `GET /api/s/<id>/blob/<hash>` | `immutable` |
 | `GET /api/s/<id>/events?since=<seq>` | SSE |
 | `GET /api/s/<id>/file/<hash>` | ETag |
 

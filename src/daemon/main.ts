@@ -1,8 +1,52 @@
-export const VERSION = '0.0.0'
+// mdp: `mdp daemon` runs the preview daemon in the foreground;
+// `mdp daemon --ensure` starts one detached if none answers and prints
+// {port, token, version} as JSON.
+// Options: --run-dir D (env MDP_RUN_DIR), --version X (env MDP_VERSION, else
+// the plugin.json next to this script), --idle-ms N (env MDP_IDLE_MS).
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createDaemon, ensure, DEFAULT_IDLE_MS } from './lifecycle.ts'
+import { AlreadyRunning } from './lock.ts'
+import { defaultRunDir } from './run.ts'
 
-export function main(argv: string[]): number {
-  console.log(`mdp daemon ${VERSION} (stub) ${argv.join(' ')}`.trim())
-  return 0
+const here = path.dirname(fileURLToPath(import.meta.url))
+
+function pluginVersion(): string {
+  for (const rel of ['../.claude-plugin/plugin.json', '../../.claude-plugin/plugin.json']) {
+    try { return JSON.parse(fs.readFileSync(path.resolve(here, rel), 'utf8')).version } catch {}
+  }
+  return '0.0.0'
 }
 
-process.exitCode = main(process.argv.slice(2))
+function opt(argv: string[], name: string): string | undefined {
+  const i = argv.indexOf(name)
+  return i >= 0 ? argv[i + 1] : undefined
+}
+
+export async function main(argv: string[]): Promise<number> {
+  if (argv[0] !== 'daemon') { console.error('usage: mdp daemon [--ensure] [--run-dir D] [--version X] [--idle-ms N]'); return 2 }
+  const runDir = opt(argv, '--run-dir') ?? defaultRunDir()
+  const version = opt(argv, '--version') ?? process.env.MDP_VERSION ?? pluginVersion()
+  const idle = Number(opt(argv, '--idle-ms') ?? process.env.MDP_IDLE_MS)
+  const idleMs = idle > 0 ? idle : DEFAULT_IDLE_MS
+  if (argv.includes('--ensure')) {
+    try {
+      const r = await ensure({ runDir, version, script: process.argv[1]!, idleMs: idle > 0 ? idle : undefined })
+      console.log(JSON.stringify({ port: r.port, token: r.token, version: r.version }))
+      return 0
+    } catch (e) { console.error(`mdp: ${(e as Error).message}`); return 1 }
+  }
+  try {
+    const d = await createDaemon({ runDir, idleMs, version })
+    console.error(`mdp daemon ${version} on 127.0.0.1:${d.port}`)
+    for (const s of ['SIGINT', 'SIGTERM'] as const) process.on(s, () => void d.close())
+    await d.closed
+    return 0
+  } catch (e) {
+    if (e instanceof AlreadyRunning) { console.error('mdp daemon: already running'); return 0 }
+    throw e
+  }
+}
+
+main(process.argv.slice(2)).then(code => process.exit(code), e => { console.error(e); process.exit(1) })

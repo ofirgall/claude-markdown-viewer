@@ -1,0 +1,106 @@
+import { mkdtemp, readdir, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { beforeEach, expect, test } from 'vitest'
+import type { IngestResult } from '../shared/model'
+import type { SessionMessage } from '../shared/messages'
+import { SessionStore } from './store'
+import { sha1 } from './turns'
+import { asst, results, tool, user } from './test-fixtures'
+
+let root: string
+beforeEach(async () => { root = await mkdtemp(join(tmpdir(), 'mdp-store-')) })
+
+const seqOf = (r: IngestResult) => (r.status === 200 ? r.seq : -1)
+const convo: SessionMessage[] = [
+  user('first'), asst('see\n```mermaid\ngraph TD\n```\n```ts\nx\n```', tool('t1', 'Bash', { command: 'ls' }, 'out')),
+  user('second'), asst('live'),
+]
+
+test('write, re-open from disk, read back equal; ingest resumes after restart', async () => {
+  const a = new SessionStore({ root })
+  let r = await a.ingest({ session: 's1', base: 0, from: 0, messages: convo, meta: { title: 'T', id: 's1', workspace: '~/w', branch: null, repoUrl: null, pr: null } })
+  expect(seqOf(r)).toBe(1)
+  r = await a.ingest({ session: 's1', base: 1, from: 4, messages: [asst('more', tool('t2', 'Read', { file_path: '/f' }))] })
+  expect(seqOf(r)).toBe(2)
+
+  const b = new SessionStore({ root })
+  expect(await b.index('s1')).toEqual(await a.index('s1'))
+  expect(await b.turn('s1', 1)).toEqual(await a.turn('s1', 1))
+  expect(await b.turn('s1', 2)).toEqual(await a.turn('s1', 2))
+  expect((await b.turn('s1', 1))!.sealed).toBe(true)
+  expect((await b.turn('s1', 2))!.sealed).toBe(false)
+  expect(await b.turnText('s1', 1)).toEqual(await a.turnText('s1', 1))
+  expect((await b.index('s1'))!.turns[0]!.counts).toEqual({ code: 1, diagrams: 1 })
+  expect((await b.blob('s1', sha1(JSON.stringify({ command: 'ls' }, null, 2))))?.toString()).toContain('ls')
+  expect((await b.blob('s1', sha1('out')))?.toString()).toBe('out')
+
+  // the restarted store continues at the same seq: a delta applies, a repeat is a no-op
+  r = await b.ingest({ session: 's1', base: 2, from: 5, messages: [asst('after restart')] })
+  expect(seqOf(r)).toBe(3)
+  r = await b.ingest({ session: 's1', base: 2, from: 5, messages: [asst('after restart')] })
+  expect(r).toMatchObject({ status: 200, seq: 3, changed: { index: false, turns: [] } })
+  // an unknown session gets a resync request, then a full push
+  expect(await b.ingest({ session: 'other', base: 3, from: 3, messages: [asst('x')] })).toEqual({ status: 409, resync: true })
+  expect(await b.turn('nope', 1)).toBeUndefined()
+})
+
+test('sealed files are written once: mtimes do not change across later pushes', async () => {
+  const s = new SessionStore({ root })
+  await s.ingest({ session: 's', base: 0, from: 0, messages: convo })
+  const t1 = join(root, 's', 't', '1.1.json')
+  const m1 = (await stat(t1)).mtimeMs
+  const mt = (await stat(join(root, 's', 't', '1.1.text.json'))).mtimeMs
+  await new Promise(r => setTimeout(r, 20))
+  await s.ingest({ session: 's', base: 1, from: 4, messages: [asst('more')] })
+  await s.ingest({ session: 's', base: 2, from: 5, messages: [user('third'), asst('x')] })
+  await s.ingest({ session: 's', base: 3, from: 0, messages: convo }) // resync with a rewrite of the tail
+  expect((await stat(t1)).mtimeMs).toBe(m1)
+  expect((await stat(join(root, 's', 't', '1.1.text.json'))).mtimeMs).toBe(mt)
+  expect((await readdir(join(root, 's', 't'))).filter(f => f.startsWith('2.') && f.endsWith('.json') && !f.includes('text')).length).toBe(1)
+})
+
+test('a rewritten sealed turn goes to a new rev file and the old one stays', async () => {
+  const s = new SessionStore({ root })
+  await s.ingest({ session: 's', base: 0, from: 0, messages: convo })
+  const old = await s.turn('s', 1)
+  const r = await s.ingest({ session: 's', base: 1, from: 0, messages: [user('rewritten'), asst('x'), ...convo.slice(2)] })
+  expect(r).toMatchObject({ status: 200, seq: 2 })
+  const now = (await s.index('s'))!.turns[0]!
+  expect(now.rev).toBe(2)
+  expect((await s.turn('s', 1))!.prompt).toBe('rewritten')
+  expect(await s.turn('s', 1, 1)).toEqual(old) // old rev still readable
+  expect(await s.turn('s', 1, 99)).toBeUndefined()
+})
+
+test('LRU: sealed turns beyond the limit are re-read from disk', async () => {
+  const s = new SessionStore({ root, lru: 1 })
+  const msgs: SessionMessage[] = []
+  for (let i = 1; i <= 4; i++) msgs.push(user(`p${i}`), asst(`a${i}`))
+  await s.ingest({ session: 's', base: 0, from: 0, messages: msgs })
+  for (let n = 1; n <= 3; n++) expect((await s.turn('s', n))!.prompt).toBe(`p${n}`)
+})
+
+test('live turn text is computed on demand', async () => {
+  const s = new SessionStore({ root })
+  await s.ingest({ session: 's', base: 0, from: 0, messages: [user('p'), asst('hi\n```ts\nz\n```')] })
+  expect((await s.turnText('s', 1))!.code).toEqual([{ item: 0, text: 'z' }])
+})
+
+test('rejects unsafe session ids', async () => {
+  const s = new SessionStore({ root })
+  expect((await s.ingest({ session: '../evil', base: 0, from: 0, messages: [] })).status).toBe(400)
+  expect(await s.index('..')).toBeUndefined()
+  expect(await s.blob('s', '../../etc/passwd')).toBeUndefined()
+})
+
+test('readEditedMarkdown serves only files in the session edited set', async () => {
+  const s = new SessionStore({ root })
+  const md = join(root, 'doc.md'), other = join(root, 'other.md')
+  await writeFile(md, '# doc')
+  await writeFile(other, '# other')
+  await s.ingest({ session: 's', base: 0, from: 0, messages: [user('p'), asst('', tool('e', 'Write', { file_path: md }, 'ok')), results({ id: 'e', text: 'ok' })] })
+  expect(await s.readEditedMarkdown('s', md)).toBe('# doc')
+  expect(await s.readEditedMarkdown('s', other)).toBeUndefined()
+  expect(await s.readEditedMarkdown('nope', md)).toBeUndefined()
+})
