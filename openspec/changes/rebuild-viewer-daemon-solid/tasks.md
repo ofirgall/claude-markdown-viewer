@@ -2,10 +2,10 @@
 
 ## 1. Risk checks and scaffolding
 
-- [ ] 1.1 Verify a herdr-app web pane loads an `http://127.0.0.1:<port>` page with SSE (a throwaway Node server plus `herdr-app do pane.split`), and record the result and any fallback chosen in design.md under Risks
-- [ ] 1.2 Verify `$.http.fetch` with `socketPath` reaches a Unix-socket server from the mod (a throwaway hook posting to a test socket), and record whether the `mdp push` fallback is needed
-- [ ] 1.3 Add `package.json` with Vite, `vite-plugin-solid`, `solid-js`, TypeScript, Vitest, Playwright, marked, DOMPurify, highlight.js and mermaid; verify `npm install` and `npm run build` (empty entries) succeed
-- [ ] 1.4 Lay out `src/daemon/`, `src/shared/` (model types, themes), `src/web/conversation/`, `src/web/document/`, `src/web/worker/`; build the daemon bundle to `dist/mdp.mjs` and the pages to `dist/web/`; mark `dist/` as `linguist-generated` in `.gitattributes`; verify `npm run build` emits both
+- [x] 1.1 Verify a herdr-app web pane loads an `http://127.0.0.1:<port>` page with SSE (a throwaway Node server plus `herdr-app do pane.split`), and record the result and any fallback chosen in design.md under Risks
+- [x] 1.2 Verify `$.http.fetch` with `socketPath` reaches a Unix-socket server from the mod (a throwaway hook posting to a test socket), and record whether the `mdp push` fallback is needed
+- [x] 1.3 Add `package.json` with Vite, `vite-plugin-solid`, `solid-js`, TypeScript, Vitest, Playwright, marked, DOMPurify, highlight.js and mermaid; verify `npm install` and `npm run build` (empty entries) succeed
+- [x] 1.4 Lay out `src/daemon/`, `src/shared/` (model types, themes), `src/web/conversation/`, `src/web/document/`, `src/web/worker/`; build the daemon bundle to `dist/mdp.mjs` and the pages to `dist/web/`; mark `dist/` as `linguist-generated` in `.gitattributes`; verify `npm run build` emits both
 
 ## 2. Daemon core: lifecycle and access
 

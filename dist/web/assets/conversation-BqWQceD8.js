@@ -1,0 +1,1 @@
+import{n as e,t}from"./web-CNH5-ofB.js";var n=e(`<div>conversation (stub)`);t(()=>n(),document.getElementById(`root`));
