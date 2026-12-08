@@ -1,0 +1,198 @@
+# Design
+
+## Context
+
+See proposal.md for motivation. Constraints that shape the approach:
+
+- **The mod's API** (`hooks/register.tsx`, types in `.claude-plugin/types/claude-code`). It has no network server and no long-lived process of its own.
+  - `$.session.messages()` returns the whole message list on each call. The mod only runs on `tool.call`, `turn.complete` and `session.start`, so updates arrive one message or tool call at a time, never token by token.
+  - `$.http.fetch(url, { socketPath })` can POST to a Unix domain socket.
+  - `$.process.run` can start a command that detaches. `bin/mdp.mjs` already does this for its watcher.
+  - The organization's web-fetch policy applies to `$.http.fetch`.
+- **Many sessions, several plugin versions.** Several Claude Code sessions run at once, possibly on different installed plugin versions. Today's `syncShared`/`newestRoot` already resolve the newest installed version.
+- **Pages run in two places:** a browser, or a herdr-app web pane opened by `mdp open` through `herdr-app do pane.split`.
+- **Measured today:** the largest session is 1.8 MB of Markdown, 56 turns and 972 tool calls.
+
+## Goals / Non-Goals
+
+**Goals:**
+- What a page receives per update, and what the mod sends per update, is the size of the change, not the size of the session.
+- The page's work per frame and its DOM size are bounded by the viewport, not the session.
+- Opening a session shows its end within about 300 ms of the page shell loading.
+
+**Non-Goals:**
+- Token-by-token streaming. The mod cannot see tokens.
+- Viewing or controlling sessions on other machines.
+- Migrating the old `~/.claude/markdown-preview/<id>/` folders.
+- Subagent conversations. As today, only the main loop is shown.
+
+## Decisions
+
+### D1. One daemon per machine, Node, shipped in the plugin
+
+`bin/mdp.mjs` becomes the CLI and the daemon (`mdp daemon`), on Node 18+, with no runtime dependencies beyond its bundle.
+
+- **Discovery:** a run directory, `~/.claude/markdown-preview/run/`, holds `daemon.json` (`{ pid, port, version, token }`, mode 0600) and `ingest.sock`.
+- **Single instance:** binding the socket is the lock. A second instance that finds the socket alive exits. A dead socket file is unlinked and taken over.
+- **Startup:** the mod and the CLI run `node <newest root>/bin/mdp.mjs daemon --ensure`, which starts a detached daemon if none answers, waits until it is ready, and exits.
+
+*Alternatives:* a daemon per session (wastes processes, and pages of ended sessions die with them), or tailing the JSONL transcript (it couples the viewer to an internal file format and duplicates the mod's message model).
+
+### D2. Two listeners: a Unix socket for ingest, loopback TCP for pages
+
+- **Ingest:** the mod POSTs to `ingest.sock` with `$.http.fetch(..., { socketPath })`. The socket sits in a 0700 directory, which restricts it to the user. No token travels over it, and no TCP port is involved.
+- **Pages:** the daemon listens on `127.0.0.1` on an ephemeral port, saved in `daemon.json`.
+  - Every page URL carries `?k=<token>`. On first load the token moves into an `HttpOnly`, `SameSite=Strict` cookie scoped to that origin, and the page strips it from the address bar.
+  - Every request also checks the `Host` header (`127.0.0.1:<port>` only) to block DNS rebinding.
+  - The token is per install, created once and kept in `daemon.json`, so links survive restarts (spec: "Token reused across restarts").
+  - The port is reused when it's free, so herdr panes keep their URL across restarts.
+
+*Alternative:* loopback TCP for ingest too. Rejected because it needs the token in the mod and widens the attack surface.
+
+### D3. The mod pushes deltas, with sequence numbers
+
+- **Cache:** the mod keeps, per session, the messages it last sent: `count` plus a hash per message.
+- **On each hook:**
+  1. read `messages()`
+  2. find the first changed index
+  3. send `{ session, base: <ack seq>, from: index, messages: [...from index on], meta? }`
+- **Acknowledgement:** the daemon answers with its new `seq`. If the `base` doesn't match the daemon's seq for the session (daemon restarted, or a push was lost), it answers `409 resync` and the mod sends `from: 0` once.
+- **Compaction and rewrites:** a compacted conversation or rewritten history just shows up as an early `from`.
+- **Cost:** pushes are coalesced, at most one in flight per session, with the latest state winning. The mod-side diff costs O(messages) hashing per hook. That is cheap next to serializing 1.8 MB, and the hashes are cached by message identity when the engine returns the same objects.
+- **Meta:** title, branch and PR keep today's throttled lookups (`readMeta`) and ride along when they change.
+- **Ending:** `turn.complete` sends `{ ended: true }` for the live turn, which seals it.
+
+The daemon turns messages into the structured model (D4). The mod sends raw `SessionMessage` rows plus meta, so modeling rules live in one place and can change without a mod upgrade.
+
+### D4. Data model and storage
+
+```
+Session { id, seq, meta, turns: Turn[], files: EditedFile[] }
+Turn    { n, rev, sealed, prompt, items: (Text{md} | Tools{calls: Call[]})[], failed }
+Call    { id, name, label, status: running|done|failed, inRef, outRef, inBytes, outBytes }
+```
+
+- **Splitting into turns:** turns are split on user messages with text, as `toMarkdown` does today. System-reminder and command markup is stripped (same `clean` rules).
+- **Tool I/O:** inputs and outputs are stored as separate blobs, addressed by content: `sha1` of the content gives the `inRef` and `outRef`.
+- **On disk:** `~/.claude/markdown-preview/sessions/<id>/`:
+  - `index.json`, rewritten on change
+  - `t/<n>.json`, written when the turn is sealed and never again
+  - `blobs/<hash>`, immutable
+  - `live.json`, the unsealed turn, rewritten
+- **In memory:** the index and the live turn, plus an LRU of recent sealed turns.
+- **Size:** there is no size cap. Blobs larger than 1 MB are stored whole but served truncated, with a "load full" link.
+
+### D5. HTTP and SSE interface
+
+| Route | Caching |
+| --- | --- |
+| `GET /s/<id>` → conversation shell; `GET /f/<hash>` → document shell | `no-cache` (tiny) |
+| `GET /assets/<hash>.<ext>` → bundled app files | `immutable` (names are content hashes) |
+| `GET /api/s/<id>/index` | ETag = seq |
+| `GET /api/s/<id>/t/<n>?rev=<rev>` | sealed: `immutable`; live: `no-store` |
+| `GET /api/blob/<hash>` | `immutable` |
+| `GET /api/s/<id>/events?since=<seq>` | SSE |
+| `GET /api/s/<id>/file/<hash>` | ETag |
+
+SSE event types:
+
+| Event | Payload |
+| --- | --- |
+| `index` | index diff |
+| `turn` | `{ n, rev }` |
+| `live` | `{ n, rev, fromItem, items }`, the changed tail inline, so a live update costs no extra request |
+| `file` | `{ hash }` |
+| `version` | `{ assets }` |
+
+Responses are gzip- or brotli-compressed when they are larger than 1 KB. `since` lets a reconnecting page catch up. Events older than a small ring buffer fall back to `index` plus refetching the changed turns.
+
+### D6. Page: Solid + Vite, two entries, one worker, lazy Mermaid
+
+- **Build:** a Vite multi-page build into `dist/web/`: `conversation.html`, `document.html`, shared chunks, `md.worker.js` and a separate `mermaid` chunk. `dist/` is committed so a plugin install needs no build. `npm run build` regenerates it.
+- **State:** Solid stores hold the index (prompts, revs, files) and a per-turn record (`unloaded | loading | data`). Fine-grained signals update badges, counters, the pill and the stuck prompt without re-running components (the reason Solid won over Preact; see the exploration notes).
+- **The Markdown worker:** runs `marked` and `highlight.js` and returns, per block, `{ key, html, kind }`. The key is a hash of the block's source.
+- **The main thread:** sanitizes with DOMPurify, inserts each block once, and then never touches its inside. The live turn's tail diff works by block key: unchanged keys keep their DOM nodes.
+- **Mermaid:** loaded with `import()` on the first diagram that comes into view. SVGs are cached in a `Map` keyed by `theme + source` that lives for the whole page. The contrast fix and error view carry over from today's code (`fixContrast`, `showMermaidError`).
+- **Tool I/O:** fetched on expand through `/api/blob/<hash>`, highlighted in the worker.
+
+*Alternatives:* Preact (VDOM re-renders on every delta), vanilla (hand-written state sync, which is today's maintenance cost).
+
+### D7. Virtual list: custom, built on top of `content-visibility`, with a `virtua` spike
+
+The list is turn-granular. The structure is a column of `<section data-n>` elements, one per turn in the index, always present (cheap even at thousands of turns):
+
+- **Sections far from the viewport** are empty, with a reserved height. The height comes from a measured-height cache keyed by `(n, rev, widthBucket)` and kept in `sessionStorage`; without a measurement, an estimate based on prompt and item count is used.
+- **Sections near the viewport:** an `IntersectionObserver` (with a `rootMargin` of 200% vertically) mounts the turn body when its section gets close, and unmounts it when it moves more than 4 screens away. That gap gives hysteresis, so the reader can scroll back and forth without churn.
+- **Inside mounted turns,** `content-visibility: auto` with `contain-intrinsic-size: auto <h>` lets the browser skip painting long turns.
+- **Scroll anchoring:** native `overflow-anchor` handles height changes above the viewport. In follow mode the list pins to the bottom. When it's off and a height above the viewport changes, it corrects explicitly using the delta measured by a `ResizeObserver` (a fallback where native anchoring fails, as in Safari).
+
+A spike measures the same 1.8 MB session with `virtua`'s `VList` (`shift` mode, `reverse`), comparing scroll jank, jumps when prepending, and follow behavior. The custom list is the default because sticky prompts need real sections in normal flow. Libraries that position items absolutely break `position: sticky`. The spike decides only whether `virtua` replaces the mount/unmount layer.
+
+### D8. Sticky prompts and the current turn
+
+- **Stickiness:** each section's prompt is `position: sticky; top: var(--header-h)` inside its section, so the next prompt pushes it off with no JS.
+- **Detecting stuck:** a zero-height sentinel sits right before each prompt. An `IntersectionObserver` with `rootMargin: -<header-h> 0 0 0` marks the prompt stuck when its sentinel scrolls above the line.
+- **When stuck,** a `.stuck` class clamps the prompt to two lines. The clamp is CSS only, so there's no layout read on scroll.
+- **Current turn:** the last stuck section is the current turn. It drives the address (`history.replaceState`, throttled), the counters and the files panel.
+
+### D9. Follow mode and the pill
+
+- **Follow on:** a `ResizeObserver` on the list keeps `scrollTop` at the bottom.
+- **Follow off:** set by user input that moves away from the bottom (wheel up, keys, scrollbar drag detected through a `scroll` event without a programmatic flag).
+- **Follow back on:** when the bottom sentinel is visible.
+- **The pill:** counts the `live` and `turn` events that add items while follow is off.
+
+### D10. Keys: a single keymap with smooth scrolling
+
+- **One table:** a single table maps keys to actions. The input-focus check and the full-screen diagram overlay are handled once, before the table.
+- **Smooth scrolling:** `j`/`k` drive a `requestAnimationFrame` scroller with velocity while the key is held, instead of relying on `scrollBy({behavior:'smooth'})` repeats. Repeated smooth scrolls stutter and fight each other on key repeat.
+- **Turn navigation:** `h`/`l` go through the index (no DOM needed), scroll to the section, then let the virtual list mount it.
+- **Cross-turn `[ ] { }`:** uses the index's per-turn counts of code blocks and diagrams, which the daemon computes from the Markdown.
+
+### D11. Search on the daemon
+
+`GET /api/s/<id>/search?q=&in=prompts,responses,tools,code,diagrams` returns `{ turn, item, count }` hits.
+
+- **Plain-text extraction:** the daemon keeps per-turn plain text by kind. It's built once per sealed turn and cached on disk next to `t/<n>.json`.
+- **On the page:** the page marks hits in mounted turns. Stepping to a hit in an unmounted turn scrolls there, mounts the turn, then marks the hit.
+- **Tool I/O search** goes to the blobs, which are on the same disk.
+
+This replaces today's practice of parsing every turn in the browser for "All turns".
+
+### D12. Plugin upgrades
+
+- **Version announcement:** each mod sends its plugin version in its pushes and in `daemon --ensure`.
+- **Replacing the daemon:** a newer version than the daemon's makes the CLI ask the daemon to exit (`POST /admin/exit` on the socket), then start the newer one. The newest-root resolution reuses today's `newestRoot` logic.
+- **Reconnecting pages:** pages see their SSE stream drop, reconnect with backoff, get a `version` event with new asset hashes, and reload.
+- **No downgrades:** an older mod never replaces a newer daemon. It keeps pushing, because the ingest format is versioned and the daemon accepts older formats.
+
+### D13. Document page
+
+`mdp <file>` makes the daemon watch the file (`fs.watch` on its directory, as today, because editors replace files) while at least one page is subscribed. The page is `document.html`, which shares the Markdown worker, the Mermaid chunk and the styles. Relative links resolve through `GET /api/f/<hash>/rel/<path>`, which serves files beside the document and only below its directory. The per-file background watcher and its `watch.pid` are removed. Piped input is stored as a snapshot document with no watcher.
+
+### D14. Themes and custom CSS
+
+`themes.ts` moves to a module shared by the daemon and the page. The mod sends its options (theme, colors, custom CSS path) with its pushes. The daemon serves `/s/<id>/theme.css`, and serves the user's custom CSS read fresh from disk. A change emits a `version`-like `style` event, and the page swaps the stylesheet in place without reloading.
+
+## Risks / Trade-offs
+
+- **herdr-app panes may not load `http://127.0.0.1`.** → Verify first (task 1.1). If they refuse, keep a `file://` shell that loads the app from the daemon over HTTP, or ask herdr to allow loopback.
+- **The organization's web-fetch policy may refuse the Unix-socket `$.http.fetch`.** → The mod falls back to `$.process.run(['node', mdp, 'push'], { stdin })`, which does the same POST from Node.
+- **The daemon isn't running when an old bookmark is opened.** → The page cannot start it. A connection error page tells the reader to run `/mdp` or `mdp open`. Links opened by `mdp` always start it first.
+- **Sticky prompts and virtualization:** stuck prompts need real sections in normal flow, which rules out absolute-positioned virtualization libraries. → The custom list keeps sections. The `virtua` spike is limited to mount management.
+- **Cost of the diff in the mod:** hashing every message on every tool call is O(n). → Hash only messages from the last acknowledged count minus a small window. Do a full rehash only when the count shrinks (compaction).
+- **Height estimates for never-measured turns** make the scrollbar inaccurate in long sessions. → Accept it. The pill, `g`/`G` and `h`/`l` don't depend on it, and the cache fills as the reader scrolls.
+- **A committed `dist/`** bloats diffs. → Mark it `linguist-generated`, and have CI check that it matches a fresh build.
+- **The page can't load when the daemon is down,** a new failure mode compared with `file://`. → The `--ensure` startup in every entry point, the idle exit set long (30 minutes), and the connection error page.
+
+## Migration Plan
+
+1. Ship the daemon and the new page behind the same `/mdp` command. On first run, the mod stops writing `data.js`, `_assets` and per-session folders.
+2. Old `file://` pages keep showing their last state. The old shared `_assets/app.js` is replaced once with a page that says "This preview moved: run /mdp", so open old pages tell the reader where to go.
+3. `mdp` CLI users relink nothing: the same `bin/mdp.mjs` path gains the daemon.
+4. **Rollback:** reinstall the previous plugin version. The old mod writes the old files again, and nothing else depends on the daemon.
+
+## Open Questions
+
+- The idle-exit period (30 minutes or longer) can be tuned after use.
+- The exact estimate formula for unmeasured turn heights is left to the spike.
