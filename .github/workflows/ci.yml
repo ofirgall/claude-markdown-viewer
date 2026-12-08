@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npx vitest run
+      - run: npx playwright install --with-deps chromium webkit
+      # the e2e run builds dist/ first (e2e/global-setup.ts) and tests that build
+      - run: npm run e2e
+      - name: Upload Playwright results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: test-results/
+          retention-days: 7
+
+  dist:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci
+      # dist/ is committed (the plugin runs from it): it must be what a fresh build makes
+      - run: npm run build
+      - name: dist/ matches a fresh build
+        run: |
+          status="$(git status --porcelain dist/)"
+          if [ -n "$status" ]; then
+            echo "dist/ is out of date: run 'npm run build' and commit it"
+            echo "$status"
+            git diff --stat dist/ | tail -20
+            exit 1
+          fi

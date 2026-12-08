@@ -246,6 +246,9 @@ export function createListController(session: Session): ListController {
   const roContent = new ResizeObserver(entries => {
     const e = entries[entries.length - 1]
     if (e) heights.setWidth(e.contentRect.width)
+    const sh = scroller().scrollHeight
+    if (sh < pageH - 0.5) shrankAt = now()
+    pageH = sh
     if (follow()) pin()
   })
   const roHeader = new ResizeObserver(entries => {
@@ -256,17 +259,25 @@ export function createListController(session: Session): ListController {
   })
 
   // ---- scroll: user or programmatic?
+  let pageH = scroller().scrollHeight // the page's height as last seen, to tell a clamp from a scroll
+  let shrankAt = -1e9
   const onScroll = () => {
     const y = window.scrollY
     const dy = y - lastY
     lastY = y
     if (Math.abs(dy) < 0.5) return
     captureSoon()
+    const sh = scroller().scrollHeight
+    const clamped = dy < 0 && follow() && !dragging && now() >= intentUntil && (sh < pageH - 0.5 || now() - shrankAt < 500)
+    pageH = sh
     if (now() < progUntil) return
     // an unflagged move is the reader's (wheel, keys, scrollbar, touch, find)
     if (pending) { pending = null; clearTimeout(pendingTimer) }
     navTarget = null
     if (dy < 0) {
+      // Upward with no input behind it (wheel, keys, touch and the scrollbar set the intent) while the page got shorter is
+      // the browser clamping scrollTop (a turn re-rendering under load); the content grows back and the pin follows it.
+      if (clamped) return
       followOff()
       armed = false
     } else if (!follow() && (dragging || now() < intentUntil)) {

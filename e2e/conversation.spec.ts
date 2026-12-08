@@ -124,11 +124,13 @@ test('daemon killed and restarted: the page catches up without a full reload', a
   d = await startDaemon(dirs)
   expect(d.port).toBe(port) // the daemon takes its old port back, so the page's address still works
 
+  // The page retries with a growing delay (400 ms doubling up to 8 s, data/sse.ts), so on a slow machine it can be up to
+  // 8 s before it reconnects: wait for the reconnect itself with that bound, not for the default 5 s.
+  await expect(page.getByTestId('conn')).toHaveCount(0, { timeout: 15_000 })
   // the new message arrives over the reconnected stream
   await p.append([user('fourth question'), asst('Fourth answer, after the restart.')])
   await expect(turns(page)).toHaveCount(4)
   await expect(turns(page).nth(3)).toContainText('Fourth answer, after the restart.')
-  await expect(page.getByTestId('conn')).toHaveCount(0)
   expect(await page.evaluate(() => (window as any).__marker)).toBe('alive')
   expect(navs.length).toBe(navsBefore)
 })

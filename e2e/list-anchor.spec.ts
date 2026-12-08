@@ -51,7 +51,10 @@ test('an older turn renders taller than its stand-in: the content in view stays 
   expect(r.m[1]).toBe('true')
   expect(r.h[1]!).toBeGreaterThan(r.s[8] + 500) // it really was a lot taller than its stand-in
   expect(samples.length).toBeGreaterThan(1)
-  expect(dev).toBeLessThanOrEqual(2)
+  // The turn above grew by thousands of px; a miss of the correction would show as hundreds. What is left is sub-pixel
+  // layout rounding that adds up over the several layout changes while it renders (measured under CPU load: up to 1 px
+  // in Chromium, 3.5 px in WebKit, which also opens 1 px off). 5 px is what a reader cannot see on a shift this size.
+  expect(dev).toBeLessThanOrEqual(5)
 })
 
 test('scrolling up through turns that render taller than their stand-ins keeps the scroll distance exact', async ({ page }) => {

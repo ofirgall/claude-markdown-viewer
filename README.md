@@ -12,33 +12,44 @@ A Claude Code mod that shows the current conversation as a live Markdown page in
 
 Or from a shell: `claude plugin install markdown-preview --marketplace ofirgall/claude-markdown-viewer`. In the desktop app: **+** → **Plugins** → **Add marketplace** `ofirgall/claude-markdown-viewer` → **Add plugin**.
 
-`/mdp` opens the page through `mdp` (a herdr-app web pane inside herdr-app, else the browser; `/mdp --browser` always uses the browser), falling back to macOS `open`; elsewhere, open the address it prints. The page loads its libraries (marked, DOMPurify, highlight.js, mermaid) from CDNs. After you update the plugin, open pages switch to the new version within a few seconds, without restarting the session.
+Needs Node 18 or newer on the machine (the preview daemon and the `mdp` command run on it). After you update the plugin, open pages switch to the new version within a few seconds, without restarting the session.
 
 ## Use
 
-The page shows one turn (a prompt and its answer) at a time, live as it grows. It opens at the top of the newest turn so you read it top to bottom; scrolling to its end (or `f`) follows it as it grows. The header has the conversation's title, workspace, git branch, pull request and id.
+Run `/mdp` in Claude Code. It opens this conversation's page: in a herdr-app web pane when Claude runs inside herdr-app, else in the browser. `/mdp --browser` always uses the browser. If neither can be opened, it prints the address (`http://127.0.0.1:<port>/s/<session>?k=<token>`).
 
-- **Diagrams:** each is titled by the closest heading above it. Drag to pan, Ctrl/⌘ + scroll or pinch to zoom. ⛶ or a double-click opens one full screen, where ‹ › or ←/→ step through the turn's diagrams. Colors a diagram picked for the other theme are toned down so its text stays readable. A diagram that fails to parse shows the full error and its source with the bad line marked; its copy button copies both.
-- **Tool calls** in a row fold into one group; each call opens to its input and output.
-- **Long prompts** collapse after 4 lines behind "Read more".
-- **Edited files:** the files Claude edited in the turn on screen are in a right panel. Hover the window's right edge or the header's file button to open it; click the button or press `F` to keep it open. Markdown files open rendered in the page, live as Claude edits them.
+The page shows the conversation as turns (a prompt and its answer), live as it grows. It opens at the end of the newest turn and follows it; scrolling up stops following, and reaching the end (or `f`) follows again. The header has the conversation's title, workspace, git branch, pull request and id.
+
+- **Diagrams** (Mermaid): each is titled by the closest heading above it. Drag to pan, Ctrl/⌘ + scroll or pinch to zoom. ⛶ or a double-click opens one full screen, where ‹ › or ←/→ step through the turn's diagrams. A diagram that fails to parse shows the full error and its source with the bad line marked; its copy button copies both.
+- **Tool calls** in a row fold into one group; each call opens to its input and output (loaded when opened; a very long one shows a "Load full" button).
+- **Long prompts** collapse after 4 lines behind "Read more", and the prompt of the turn on screen stays pinned under the header.
+- **Edited files:** the files Claude edited in the turn on screen are in a right panel. Hover the window's right edge or the header's file button to open it; click the button or press `F` to keep it open. Markdown files open rendered in the page, live as Claude edits them, and Esc returns to exactly where you were.
+- **Search** (`/` or `Ctrl+F`) covers this turn or all turns; the buttons (or `Alt+A` for the scope, `Alt+P/R/T/C/D`) filter prompts, responses, tools, code and diagrams. Enter and Shift+Enter step through matches.
+
+### Keys
 
 | Key | Action |
 | --- | --- |
+| `j` / `k` | Scroll down / up (hold to speed up) |
+| `d` / `u`, `Space` / `Shift+Space` | Half a screen / a screen down, up |
+| `h` / `l`, `←` / `→` | Previous / next turn (previous goes to the turn's start first) |
+| `g` / `G` | First turn / the end of the newest turn |
+| `f` | Follow the newest turn on or off |
+| `]` / `[` | Next / previous code block (across turns) |
+| `}` / `{` | Next / previous diagram (across turns) |
+| `/`, `Ctrl+F` (`⌘F`) | Search; `Esc` closes it |
 | `t` | Turns sidebar |
-| `/`, `Ctrl+F` | Search this turn or all turns (`Alt+A`); filter prompts, responses, tools, code, diagrams (`Alt+P/R/T/C/D`) |
-| `j` / `k` | Next / previous turn |
-| `]` / `[`, `}` / `{` | Next / previous code block, diagram |
-| `g` / `G` | Top of the turn / newest turn's end |
-| `f` | Follow the newest turn |
 | `e` | Expand or collapse all tool calls |
 | `w` | Content width 50 / 70 / 95% |
-| `F` | Pin the edited-files panel |
-| `r` | Refresh |
+| `F` | Pin or unpin the edited-files panel |
+| `r` | Reload the page |
+| `Esc` | Close search; leave a file view or a full-screen diagram |
+
+Keys are off while a text field has the focus.
 
 ## Any Markdown file: `mdp`
 
-`bin/mdp.mjs` shows any Markdown file on the same page, with the same look, live as the file changes. Link it onto your PATH:
+`mdp` shows any Markdown file on the same page, with the same look, live as the file changes. Put it on your PATH (the plugin's `bin/mdp.mjs` is a small launcher for `dist/mdp.mjs`; it finds `dist/` through the link):
 
 ```sh
 ln -s "$PWD/bin/mdp.mjs" ~/.local/bin/mdp
@@ -50,11 +61,12 @@ mdp notes.md --browser   # the browser, even inside herdr-app
 mdp notes.md --down      # in herdr-app: split below, not to the right
 mdp notes.md --no-open   # print the page's address instead of opening it
 mdp url notes.md         # print the page's address
-mdp open <url|path>      # open any page the same way
-some-cmd | mdp           # show piped Markdown (a snapshot)
+mdp open <url|path>      # open any page (a path is shown as a document) the same way
+some-cmd | mdp           # show piped Markdown (a snapshot that does not update)
+mdp --help
 ```
 
-`mdp` registers the file with the preview daemon (started on demand) and opens `/f/<hash>` there. The daemon watches the file's folder only while a page shows it, so editors that replace the file are handled, and the page keeps its scroll position on each update. A deleted file leaves its last content on the page with a "gone" notice. Relative links and images resolve beside the file (only below its folder). Piped input is a snapshot that does not update. The page lists the file's headings in its sidebar (`t`) and uses the look of your newest conversation (theme and custom CSS; `?theme=<name>` on the address overrides the theme). `/mdp` opens the conversation through `mdp open` too, so inside herdr-app it lands in a pane. `mdp --no-open <file>` prints the address instead of opening it. Needs Node 18 or newer.
+`mdp` registers the file with the preview daemon (started on demand) and opens `/f/<hash>?k=<token>` there. The daemon watches the file's folder only while a page shows it, so editors that replace the file are handled, and the page keeps its scroll position on each update. A deleted file leaves its last content on the page with a "gone" notice. Relative links and images resolve beside the file (only below its folder). The page lists the file's headings in its sidebar (`t`) and uses the look of your newest conversation (theme and custom CSS; `?theme=<name>` on the address overrides the theme). `/mdp` opens the conversation through `mdp open` too, so inside herdr-app it lands in a pane.
 
 ## Options
 
@@ -73,20 +85,75 @@ Set in `/plugin` (Configure), or in `settings.json`:
 | `theme` | `github` | `github`, `github-dark-ofir`, `catppuccin-mocha`/`-latte`, `tokyo-night`/`-day`, `gruvbox-dark`/`-light`, `rose-pine`/`-dawn`, `dracula`, `nord` |
 | `inlineCodeColor` | theme | Color of `` `inline code` `` |
 | `strongColor` | theme | Color of **bold** |
-| `customCss` | `~/.claude/markdown-preview/custom.css` | A stylesheet loaded last; it can override the theme's CSS variables (see `hooks/themes.ts`) |
+| `customCss` | `~/.claude/markdown-preview/custom.css` | A stylesheet loaded last; it can override the theme's CSS variables (see `src/shared/themes.ts`) |
 
 ## How it works
 
-On every tool call and turn end, the mod writes the conversation to `~/.claude/markdown-preview/<session-id>/data.js`, and copies the Markdown files Claude edited next to it. The page is opened as a `file://` page, with no server, and reloads `data.js` every second. Its own files (`index.html`, `app.css`, `app.js`) live once in `~/.claude/markdown-preview/_assets/`, shared by every conversation, so any running session that has a newer plugin version updates every open preview, including ones whose session has ended.
+One small daemon per machine (`mdp daemon`, started on demand by the mod or `mdp`, gone after 30 idle minutes with no page open) serves every page and keeps every session; the mod and the page are thin.
+
+- **Ingest over a socket.** On session start, each tool call and each turn end, the mod diffs `$.session.messages()` against what the daemon last acknowledged and sends only the changed tail over a Unix socket (`ingest.sock`, owner-only). The daemon applies it idempotently; a gap or a compaction makes it ask for a resync.
+- **Sealed, immutable turns.** The daemon splits the conversation into turns. Once a turn is no longer the last, it is written once as `t/<n>.<rev>.json` and never changes; only the live turn is rewritten. Tool inputs and outputs are stored as content-addressed blobs, so they are not part of a turn's payload.
+- **SSE.** The page loads a small index, then the turns it needs, and listens on a Server-Sent Events stream (`index`, `turn`, `live` with the changed tail, `file`, `style`, `version`). A page that reconnects (after a daemon restart, say) asks with `since=` and gets only what it missed.
+- **Lazy blobs.** A tool call's input and output are fetched, through a small queue, only when you open the call.
+- **Virtual list.** Only the turns near the screen are in the DOM; the rest are stand-ins of their measured height. Scroll anchoring is done by the page itself, so content stays put while turns above render.
+- **Worker rendering.** Markdown is parsed, sanitized and highlighted in a Web Worker and inserted in chunks, so a long answer does not block scrolling.
+- **Lazy Mermaid.** The Mermaid engine is a separate chunk loaded when the first diagram nears the screen; diagrams render as they approach and the SVGs are cached.
+- **Upgrades.** The mod starts the daemon from the newest installed plugin version. A newer `--ensure` replaces an older daemon (never the reverse), and open pages reload into the new build on their own (the SSE `version` event).
+- **Local only.** The daemon listens on `127.0.0.1`; pages need the per-install token in `?k=` (kept in a cookie after the first load). The pages use no CDN: everything is in `dist/web/`.
+
+## Where data lives
+
+All under `~/.claude/markdown-preview/`:
+
+| Path | What |
+| --- | --- |
+| `run/` | The running daemon: `daemon.json` (pid, port, version, token; mode 0600) and `ingest.sock` |
+| `sessions/<session-id>/` | A conversation: `index.json`, `state.json`, sealed turns `t/<n>.<rev>.json`, `blobs/<hash>`, `live.json` |
+| `docs.json`, `snapshots/` | The Markdown files and piped snapshots `mdp` registered |
+| `custom.css` | Your stylesheet, if you made one (the `customCss` option can point elsewhere) |
+
+Deleting a session's folder removes it from the page. The folders of the old file-based version (`<session-id>/data.js`, `_assets/`) are not read any more; `_assets/app.js` is replaced once by a notice that points to `/mdp`.
 
 ## Develop
 
-```
-claude --plugin-dir /path/to/claude-markdown-viewer
+```sh
+npm ci
+claude --plugin-dir /path/to/claude-markdown-viewer     # run a session with the plugin from a checkout
 claude plugin validate /path/to/claude-markdown-viewer
 ```
 
-`hooks/register.tsx` is the mod, `hooks/themes.ts` its palettes, and `web/` the page.
+| Script | What |
+| --- | --- |
+| `npm run build` | Builds `dist/web/` (the pages, `vite build`) and `dist/mdp.mjs` (daemon and CLI, one file) |
+| `npm run build:web`, `npm run build:daemon` | Either half |
+| `npm run dev` | Vite dev server for the pages (`src/web/`) |
+| `npm run typecheck` | `tsc` for `src/` and for the rest |
+| `npm test` | Vitest |
+| `npm run e2e` | Playwright (Chromium; the list-anchor and sticky specs also run in WebKit). Builds `dist/` first, or reuses it with `MDP_SKIP_BUILD=1`. First time: `npx playwright install chromium webkit` |
+
+Layout: `hooks/register.tsx` is the mod (it pushes to the daemon; `hooks/push.ts`), `src/daemon/` the daemon and the `mdp` CLI, `src/web/` the pages (Solid), `src/shared/` the types both sides use, `e2e/` the Playwright specs, `openspec/` the design and specs.
+
+**`dist/` is committed**, because the plugin runs from it. It must be what a fresh build produces: run `npm run build` and commit `dist/` with your change. CI builds it again and fails on any difference (`git status --porcelain dist/`). The plugin's version is in `.claude-plugin/plugin.json` (also in `package.json` and `marketplace.json`; a test checks they agree); the daemon stamps itself with it.
+
+Environment variables for the daemon and `mdp` (each also has a flag, `mdp --help`; all are for tests and debugging):
+
+| Variable | What |
+| --- | --- |
+| `MDP_RUN_DIR` | Run directory (default `~/.claude/markdown-preview/run`); the mod reads it too. Keep it short: it holds a Unix socket |
+| `MDP_SESSIONS_DIR` | Where sessions are stored (default `~/.claude/markdown-preview/sessions`) |
+| `MDP_DOCS_FILE` | The document registry (default `docs.json` beside the run directory) |
+| `MDP_WEB_ROOT` | The pages to serve (default `dist/web` beside the script) |
+| `MDP_VERSION` | Version the daemon or `--ensure` stamps (default: `.claude-plugin/plugin.json`) |
+| `MDP_IDLE_MS` | Idle time before the daemon exits (default 30 minutes) |
+| `MDP_SKIP_BUILD` | `1`: `npm run e2e` reuses the existing `dist/` |
+
+To try the daemon without touching your own data:
+
+```sh
+export MDP_RUN_DIR=/tmp/mdp-try/run MDP_SESSIONS_DIR=/tmp/mdp-try/sessions MDP_DOCS_FILE=/tmp/mdp-try/docs.json
+node dist/mdp.mjs daemon --ensure      # prints {"port":…,"token":…,"version":…}
+mdp url notes.md                       # its address
+```
 
 ## License
 

@@ -37,7 +37,7 @@ export function rmDirs(d: Dirs): void {
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
-function socketPost(sock: string, p: string, body: object): Promise<{ status: number; body: any }> {
+export function socketPost(sock: string, p: string, body: object): Promise<{ status: number; body: any }> {
   return new Promise((resolve, reject) => {
     const data = JSON.stringify(body)
     const req = http.request(

@@ -49,9 +49,12 @@ test('scripted scroll through a 2 MB session: no long task over 50 ms, no frame 
     await new Promise(r => setTimeout(r, 400))
     po.disconnect()
     frames.sort((a, b) => a - b)
-    return { tasks, ms, frames: frames.length, p50: frames[Math.floor(frames.length / 2)], p99: frames[Math.floor(frames.length * 0.99)], max: frames[frames.length - 1], maxMounted, height: el.scrollHeight }
+    const atEnd = el.scrollHeight - el.clientHeight - el.scrollTop <= 2
+    return { atEnd, tasks, ms, frames: frames.length, p50: frames[Math.floor(frames.length / 2)], p99: frames[Math.floor(frames.length * 0.99)], max: frames[frames.length - 1], maxMounted, height: el.scrollHeight }
   })
   console.log('big session', Math.round(bytes(msgs) / 1024), 'KB markdown;', JSON.stringify({ ...r, tasks: r.tasks.map(Math.round) }))
+  expect(bytes(msgs)).toBeGreaterThan(1.8 * 1024 * 1024) // the size of the largest real session (13.3)
+  expect(r.atEnd).toBe(true) // end to end
   expect(r.frames).toBeGreaterThan(300)
   expect(r.tasks.filter(d => d > 50)).toEqual([])
   expect(r.max).toBeLessThan(100)
