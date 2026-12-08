@@ -6,7 +6,11 @@ export default defineConfig({
   globalSetup: './e2e/global-setup.ts',
   workers: 1,
   use: { baseURL: 'http://127.0.0.1:4789' },
-  projects: [{ name: 'chromium', use: { browserName: 'chromium' } }],
+  projects: [
+    { name: 'chromium', use: { browserName: 'chromium' } },
+    // scroll anchoring is done by the page itself, so the list specs that depend on it also run in WebKit
+    { name: 'webkit', use: { browserName: 'webkit' }, testMatch: ['**/list-anchor.spec.ts', '**/sticky.spec.ts'] },
+  ],
   webServer: {
     command:
       'npx vite build -c vite.harness.config.ts && npx vite preview -c vite.harness.config.ts --host 127.0.0.1 --port 4789 --strictPort',

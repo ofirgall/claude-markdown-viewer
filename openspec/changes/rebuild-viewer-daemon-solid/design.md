@@ -125,30 +125,45 @@ Each session keeps a ring of its last 256 events. `since` inside the ring replay
 
 *Alternatives:* Preact (VDOM re-renders on every delta), vanilla (hand-written state sync, which is today's maintenance cost).
 
-### D7. Virtual list: custom, built on top of `content-visibility`, with a `virtua` spike
+### D7. Virtual list: custom, built on top of `content-visibility` (a `virtua` spike confirmed it)
 
 The list is turn-granular. The structure is a column of `<section data-n>` elements, one per turn in the index, always present (cheap even at thousands of turns):
 
 - **Sections far from the viewport** are empty, with a reserved height. The height comes from a measured-height cache keyed by `(n, rev, widthBucket)` and kept in `sessionStorage`; without a measurement, an estimate based on prompt and item count is used.
 - **Sections near the viewport:** an `IntersectionObserver` (with a `rootMargin` of 200% vertically) mounts the turn body when its section gets close, and unmounts it when it moves more than 4 screens away. That gap gives hysteresis, so the reader can scroll back and forth without churn.
-- **Inside mounted turns,** `content-visibility: auto` with `contain-intrinsic-size: auto <h>` lets the browser skip painting long turns.
-- **Scroll anchoring:** native `overflow-anchor` handles height changes above the viewport. In follow mode the list pins to the bottom. When it's off and a height above the viewport changes, it corrects explicitly using the delta measured by a `ResizeObserver` (a fallback where native anchoring fails, as in Safari).
+- **Inside mounted turns,** `content-visibility: auto` with `contain-intrinsic-block-size: auto <h>` lets the browser skip painting long turns. Chromium only (`html.cv`): in WebKit these items flip between their intrinsic and real size while they sit near the viewport edge, which moved the page by thousands of px in the scroll-up test.
+- **Scroll anchoring is done by the list, with native `overflow-anchor` off.** In follow mode the list pins to the bottom. Otherwise it anchors to the content at the top of the screen: after each layout change (a `ResizeObserver` on the mounted sections) it measures how far an element picked under the header drifted from where it was, given how far the page scrolled, and scrolls that away in the same frame. Native anchoring was dropped because Chromium applies its adjustment a frame after the layout change (one painted frame with the content displaced), it is applied inconsistently around our own corrections in WebKit, and Safari has none; one rule serves every browser. The anchor element is picked in observer callbacks and, while the page moves, once per frame from a `requestAnimationFrame` (an old anchor would be far from the screen after a jump and could not see a change next to the content being read); no layout is read inside a scroll handler. The section for a navigation target is the anchor right after a jump.
+- **No `id="turn-N"` on sections:** with a `#turn-N` address the browser re-scrolls to the element whenever content above it changes while the page loads.
 
-A spike measures the same 1.8 MB session with `virtua`'s `VList` (`shift` mode, `reverse`), comparing scroll jank, jumps when prepending, and follow behavior. The custom list is the default because sticky prompts need real sections in normal flow. Libraries that position items absolutely break `position: sticky`. The spike decides only whether `virtua` replaces the mount/unmount layer.
+**Spike result (7.1).** Same fixture (`e2e/fixtures/big.ts`: 60 turns, 2.0 MB of Markdown, long replies, ~6 code fences and ~7 tool calls per turn, Mermaid fences), Chromium, 1280x800, scripted scroll of the whole session at 500 px/frame, once with the custom list and once with `virtua`'s `WindowVirtualizer` (`itemSize` 900, `bufferSize` 400, same `TurnView`, a minimal pin-to-bottom `ResizeObserver` added since virtua has no follow mode):
+
+| | custom | virtua |
+|---|---|---|
+| long tasks over 50 ms | 0 | 0 |
+| frame p50 / p99 / max | 17 / 25 / 33 ms | 17 / 35 / 49 ms |
+| turns mounted at most | 4 | 4 |
+| drift of an element while scrolling up 6000-10000 px through turns taller than their stand-ins | 0.5-0.7 px | 0 (its own shift correction) |
+| opens at the end, follow held across 3 live pushes | yes | yes (with the added pin) |
+| sticky prompt pinned under the header inside an item | yes | yes (works inside its items in Chromium; the claim above that absolutely positioned items break it did not hold for `WindowVirtualizer`) |
+
+Decision: the custom list stays; `virtua` is not used (the dependency is removed). The two are close; the custom list has the better frame times, has a stuck/current-turn answer for turns that are not mounted (sentinels live in every section, `virtua` would need its offsets cache for that), keeps the hysteresis explicit and needs no new dependency. `virtua`'s advantage is its exact shift compensation; the anchor-drift correction above gets within a pixel. Not measured: WebKit with `virtua`.
+
+The unmeasured-height estimate is `(60 + 26 x promptLines(1-4) + 260 x items + 180 x codeBlocks + 320 x diagrams) x k`, with `k` the measured/estimated ratio over the turns measured so far on this page (clamped 0.35-3, reset when the width bucket changes). A least-squares fit on the fixture's 60 turns gave about 57 + 504 x items + 633 x code blocks (a heavy fixture: mean turn 7700 px), so `k` rises to its clamp there; typical agent turns are far shorter and the unit costs above are tuned for those. Measured heights are cached in `sessionStorage` per `(n, rev, width bucket of 60 px)`.
 
 ### D8. Sticky prompts and the current turn
 
-- **Stickiness:** each section's prompt is `position: sticky; top: var(--header-h)` inside its section, so the next prompt pushes it off with no JS.
-- **Detecting stuck:** a zero-height sentinel sits right before each prompt. An `IntersectionObserver` with `rootMargin: -<header-h> 0 0 0` marks the prompt stuck when its sentinel scrolls above the line.
-- **When stuck,** a `.stuck` class clamps the prompt to two lines. The clamp is CSS only, so there's no layout read on scroll.
-- **Current turn:** the last stuck section is the current turn. It drives the address (`history.replaceState`, throttled), the counters and the files panel.
+- **Stickiness:** each section holds a *bar* (`.sticky-prompt`, `position: sticky; top: calc(var(--header-h) + 8px)`), a constant-height two-line summary of the prompt taken from the index (`--sticky-h`). It has a negative bottom margin of its own height, so it takes no space and the in-flow prompt underneath keeps its place and stays whole. The section's bottom padding is as tall as the bar, so the next turn's prompt arrives right behind it and pushes it off with no JS. Clamping the in-flow prompt itself was rejected: the box would shrink at the moment it sticks and move everything below it.
+- **Detecting stuck:** a zero-height sentinel is the first child of every section (mounted or not). An `IntersectionObserver` whose root is the band from far above the page down to a line just under the header's bottom edge reports the sentinel as intersecting while it is above the line. (A plain "crossed the line" test misses sentinels that jump from below to above in a turn jump or a scrollbar drag, because IntersectionObserver only reports entering and leaving.) The section gets `.stuck`, which fades the bar in. The line is where the section's top is hidden behind the header, so the previous turn's bar, parked above a turn that was just navigated to, never peeks out.
+- **When stuck,** the bar clamps the text to two lines (CSS `line-clamp`), with an ellipsis. There is no layout read on scroll.
+- **Current turn:** the highest-numbered section whose sentinel is above a second line, 44 px under the header (so a turn scrolled to its start counts as current), or turn 1. It drives the address (`history.replaceState`, throttled to 200 ms; `#turn-N` only while follow is off, so a reload of a followed session still opens at the end), the turn counter, the turns list and the files panel (through the `currentTurn` signal).
+- **Long prompts** collapse in the flow after four lines (`fourthLineBottom` measured once the prompt rendered and again on width change) behind "Read more"; the open prompts are kept in a `Set` keyed by turn number while the page is open.
 
 ### D9. Follow mode and the pill
 
 - **Follow on:** a `ResizeObserver` on the list keeps `scrollTop` at the bottom.
-- **Follow off:** set by user input that moves away from the bottom (wheel up, keys, scrollbar drag detected through a `scroll` event without a programmatic flag).
-- **Follow back on:** when the bottom sentinel is visible.
-- **The pill:** counts the `live` and `turn` events that add items while follow is off.
+- **Follow off:** set by the reader's own input that moves away from the bottom: a wheel up, a key (arrow up, page up, home), or an unflagged `scroll` event that moves up (scrollbar drag, touch). Programmatic scrolls (pinning, anchor corrections, navigation) are flagged for a short window, and the reader's wheel, touch and scrollbar press cancel that window so re-pinning while content settles cannot swallow them.
+- **Follow back on:** when the reader scrolls down with the end sentinel in view, or the end sentinel comes into view after the reader scrolled. Opening at `#turn-N` does not count as scrolling.
+- **The pill:** counts messages and tool calls that `live` events add (a new turn adds its prompt) while follow is off; a call finishing adds nothing. The session keeps the live turn loaded so these can be diffed.
 
 ### D10. Keys: a single keymap with smooth scrolling
 
@@ -177,6 +192,14 @@ This replaces today's practice of parsing every turn in the browser for "All tur
 ### D13. Document page
 
 `mdp <file>` makes the daemon watch the file (`fs.watch` on its directory, as today, because editors replace files) while at least one page is subscribed. The page is `document.html`, which shares the Markdown worker, the Mermaid chunk and the styles. Relative links resolve through `GET /api/f/<hash>/rel/<path>`, which serves files beside the document and only below its directory. The per-file background watcher and its `watch.pid` are removed. Piped input is stored as a snapshot document with no watcher.
+
+Implementation (docs.ts, cli.ts):
+- **Registration:** `POST /doc` on the socket with `{path}` or `{snapshot:{name,md}}` answers `{hash}`: the first 16 hex chars of sha1 of the absolute path (of name + content for a snapshot). The registry is persisted to `docs.json` beside the run dir (snapshots as `snapshots/<hash>.md`; `--docs-file` / `MDP_DOCS_FILE` override), so links survive daemon restarts.
+- **TCP:** `GET /f/<hash>` (shell), `GET /api/f/<hash>` (`{path, name, md, gone, snapshot}`, ETag), `GET /api/f/<hash>/events` (SSE: `version` on connect, then `doc` / `gone` `{hash}`; the page refetches on each and on every reconnect), `GET /api/f/<hash>/rel/<path>` (realpath check against the document's real directory; `..`, absolute paths, escaping symlinks and directories answer 404; sent with `Content-Security-Policy: sandbox` and `nosniff`), `GET /f/<hash>/theme.css` and `custom.css`.
+- **Watching:** `fs.watch` on the directory with a 50 ms debounce, plus a 2 s poll for folders whose events do not arrive, both only while at least one SSE page is open. A missing file is `gone` (last content kept); it recovers with a `doc` event when the file returns.
+- **Look:** documents have no session options, so `theme.css` / `custom.css` use the options of the most recently active session (newest session directory), else `github`; `?theme=<name>` on the page address overrides the theme. There is no live style swap on the document page.
+- **CLI:** `bin/mdp.mjs` is a launcher that imports `dist/mdp.mjs` (found through `realpath` of the symlink). `mdp <file>`, `mdp url <file>`, `mdp open <url|path>` (a path becomes a document), `... | mdp [-]`, flags `--browser --down --no-open`. `mdp url` and `--no-open` print the full address with the token; opening commands print it with the token elided. `--fg` and `--full` are accepted and ignored.
+- **Not yet:** Mermaid diagrams on the document page render as placeholders until the shared Mermaid chunk (group 9) exists.
 
 ### D14. Themes and custom CSS
 

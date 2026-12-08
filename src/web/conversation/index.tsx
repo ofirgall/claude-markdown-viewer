@@ -12,6 +12,8 @@ const id = decodeURIComponent(location.pathname.match(/^\/s\/([^/]+)/)?.[1] ?? '
 const root = document.getElementById('root')!
 
 async function boot() {
+  // content-visibility inside turns is only stable in Chromium (conversation.css)
+  if ((navigator as any).userAgentData) document.documentElement.classList.add('cv')
   if (!id) { root.textContent = 'No session in the address.'; return }
   initWidth()
   // the session fetch starts now and runs while theme.css loads, so the first paint has both

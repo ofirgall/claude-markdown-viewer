@@ -48,12 +48,13 @@ ln -s "$PWD/bin/mdp.mjs" ~/.local/bin/mdp
 mdp notes.md             # open it (a herdr-app web pane inside herdr-app, else the browser)
 mdp notes.md --browser   # the browser, even inside herdr-app
 mdp notes.md --down      # in herdr-app: split below, not to the right
+mdp notes.md --no-open   # print the page's address instead of opening it
 mdp url notes.md         # print the page's address
 mdp open <url|path>      # open any page the same way
 some-cmd | mdp           # show piped Markdown (a snapshot)
 ```
 
-`mdp` writes the file into `~/.claude/markdown-preview/f-<hash>/` and starts a background watcher that keeps it current; the watcher quits when the file is gone or a day after its last change. The page lists the file's headings in its sidebar (`t`). `/mdp` opens the conversation through `mdp open` too, so inside herdr-app it lands in a pane. Needs Node 18 or newer.
+`mdp` registers the file with the preview daemon (started on demand) and opens `/f/<hash>` there. The daemon watches the file's folder only while a page shows it, so editors that replace the file are handled, and the page keeps its scroll position on each update. A deleted file leaves its last content on the page with a "gone" notice. Relative links and images resolve beside the file (only below its folder). Piped input is a snapshot that does not update. The page lists the file's headings in its sidebar (`t`) and uses the look of your newest conversation (theme and custom CSS; `?theme=<name>` on the address overrides the theme). `/mdp` opens the conversation through `mdp open` too, so inside herdr-app it lands in a pane. `mdp --no-open <file>` prints the address instead of opening it. Needs Node 18 or newer.
 
 ## Options
 

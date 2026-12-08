@@ -1,8 +1,9 @@
 import { Show, createSignal, createEffect, type JSX } from 'solid-js'
 import type { Session } from './data/session'
+import { toggleFollow } from './nav'
 import { cycleWidth, setWidth, theme, toggleTheme, width } from './prefs'
 import {
-  filesOpen, follow, searchOpen, setFilesOpen, setFollow, setSearchOpen, setToolsOpen, setTurnsOpen, toolsOpen, turnsOpen,
+  filesOpen, follow, searchOpen, setFilesOpen, setSearchOpen, setToolsOpen, setTurnsOpen, toolsOpen, turnsOpen,
 } from './ui'
 import {
   BranchIcon, FilesIcon, FollowIcon, IdIcon, MoonIcon, PrIcon, SearchIcon, SunIcon, TurnsIcon, WidthIcon, WsIcon,
@@ -67,7 +68,7 @@ export function Header(p: { session: Session }) {
           <input type="range" min="50" max="100" step="1" value={width()} aria-label="Content width" data-testid="width-slider" onInput={e => setWidth(Number(e.currentTarget.value))} />
         </div>
       </div>
-      <button class="btn" classList={{ active: follow() }} title="Follow new messages (f)" data-testid="follow-btn" onClick={() => setFollow(!follow())}><FollowIcon /></button>
+      <button class="btn" classList={{ active: follow() }} title="Follow new messages (f)" data-testid="follow-btn" onClick={toggleFollow}><FollowIcon /></button>
       <Show when={(idx()?.files.length ?? 0) > 0}>
         <div class="files-ctl">
           <button class="btn btn-text" classList={{ active: filesOpen() }} title="Files Claude edited (F)" data-testid="files-btn" onClick={() => setFilesOpen(!filesOpen())}>

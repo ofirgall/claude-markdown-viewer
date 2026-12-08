@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path, { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { spawn, spawnSync } from "node:child_process";
 import http from "node:http";
 import crypto, { createHash } from "node:crypto";
@@ -1117,20 +1117,120 @@ function openUrl(url, { browser = false, down = false } = {}) {
 	}).unref();
 	return { how: "browser" };
 }
-function openCommand(argv) {
-	const flags = new Set(argv.filter((a) => a.startsWith("--")));
-	const target = argv.find((a) => !a.startsWith("--"));
-	if (!target) {
-		console.error("usage: mdp open <url|path> [--browser] [--down]");
-		return 2;
+// src/daemon/cli.ts
+var USAGE = `usage: mdp <file.md> [--browser] [--down] [--no-open]   show a Markdown file, live
+       mdp url <file.md>                              print the page's address
+       mdp open <url|path> [--browser] [--down]       open a page (a path is shown as a document)
+       some-cmd | mdp [-]                             show piped Markdown (a snapshot)
+       mdp daemon [--ensure] [--run-dir D] [--version X] [--idle-ms N]`;
+function parse(argv) {
+	const flags = /* @__PURE__ */ new Set();
+	const rest = [];
+	let runDir = defaultRunDir();
+	for (let i = 0; i < argv.length; i++) {
+		const a = argv[i];
+		if (a === "--run-dir") runDir = argv[++i] ?? runDir;
+		else if (a.startsWith("--")) flags.add(a);
+		else rest.push(a);
 	}
-	const url = /^[a-z][\w+.-]*:/i.test(target) ? target : pathToFileURL(path.resolve(target)).href;
-	const { how, pane } = openUrl(url, {
-		browser: flags.has("--browser"),
-		down: flags.has("--down")
+	flags.delete("--full");
+	flags.delete("--fg");
+	return {
+		flags,
+		rest,
+		runDir
+	};
+}
+var maskToken = (u) => u.replace(/([?&]k=)[^&#]*/, "$1…");
+/** Ensure the daemon, register the document, and return its page address (with the access token). */
+async function documentUrl(c, runDir, doc) {
+	const d = await ensure({
+		runDir,
+		version: c.version,
+		script: c.script,
+		extraArgs: []
 	});
-	console.log(`opened in ${how}${pane ? ` (pane ${pane})` : ""}: ${url.replace(/([?&]k=)[^&#]*/, "$1…")}`);
+	const r = await sockRequest(sockPathOf(runDir), "POST", "/doc", doc, 2e4);
+	if (r.status !== 200 || typeof r.json?.hash !== "string") throw new Error(r.json?.error ?? `daemon answered ${r.status}`);
+	return `http://127.0.0.1:${d.port}/f/${r.json.hash}?k=${d.token}`;
+}
+function show(url, a) {
+	if (a.flags.has("--no-open")) {
+		console.log(url);
+		return 0;
+	}
+	const { how, pane } = openUrl(url, {
+		browser: a.flags.has("--browser"),
+		down: a.flags.has("--down")
+	});
+	console.log(`opened in ${how}${pane ? ` (pane ${pane})` : ""}: ${maskToken(url)}`);
 	return 0;
+}
+function readStdin() {
+	if (process.stdin.isTTY) return null;
+	try {
+		return fs.readFileSync(0, "utf8");
+	} catch {
+		return null;
+	}
+}
+var fileOf = (p) => path.resolve(p);
+async function cli(argv, c) {
+	const a = parse(argv);
+	try {
+		if (a.flags.has("--help") || a.flags.has("-h")) {
+			console.log(USAGE);
+			return 0;
+		}
+		const [cmd, ...more] = a.rest;
+		if (cmd === "open") {
+			const target = more[0];
+			if (!target) {
+				console.error(USAGE);
+				return 2;
+			}
+			if (/^[a-z][\w+.-]*:/i.test(target)) return show(target, a);
+			const file = fileOf(target);
+			if (!fs.existsSync(file)) {
+				console.error(`mdp: no file ${file}`);
+				return 1;
+			}
+			return show(await documentUrl(c, a.runDir, { path: file }), a);
+		}
+		if (cmd === "url") {
+			if (!more[0]) {
+				console.error(USAGE);
+				return 2;
+			}
+			const file = fileOf(more[0]);
+			if (!fs.existsSync(file)) {
+				console.error(`mdp: no file ${file}`);
+				return 1;
+			}
+			console.log(await documentUrl(c, a.runDir, { path: file }));
+			return 0;
+		}
+		if (cmd === void 0 || cmd === "-") {
+			const md = readStdin();
+			if (md === null || cmd === void 0 && md === "") {
+				console.error(USAGE);
+				return 1;
+			}
+			return show(await documentUrl(c, a.runDir, { snapshot: {
+				name: "stdin.md",
+				md
+			} }), a);
+		}
+		const file = fileOf(cmd);
+		if (!fs.existsSync(file)) {
+			console.error(`mdp: no file ${file}`);
+			return 1;
+		}
+		return show(await documentUrl(c, a.runDir, { path: file }), a);
+	} catch (e) {
+		console.error(`mdp: ${e.message}`);
+		return 1;
+	}
 }
 // src/daemon/compress.ts
 var gzip = promisify(zlib.gzip);
@@ -1262,87 +1362,6 @@ var SseHub = class {
 		for (const r of this.rings.values()) for (const c of r.clients) c.end();
 	}
 };
-// src/daemon/search.ts
-var KINDS = [
-	"prompts",
-	"responses",
-	"tools",
-	"code",
-	"diagrams"
-];
-function parseKinds(s) {
-	if (!s) return KINDS;
-	const k = s.split(",").map((x) => x.trim()).filter((x) => KINDS.includes(x));
-	return k.length ? [...new Set(k)] : KINDS;
-}
-/** Non-overlapping occurrences of `needle` (already lower-cased) in the lower-cased text. */
-function countIn(hay, needle) {
-	if (!needle || hay.length < needle.length) return 0;
-	const h = hay.toLowerCase();
-	let n = 0;
-	for (let i = h.indexOf(needle); i >= 0; i = h.indexOf(needle, i + needle.length)) n++;
-	return n;
-}
-var countParts = (ps, q) => ps.reduce((a, p) => a + countIn(p.text, q), 0);
-async function toolCount(store, id, calls, q) {
-	let n = 0;
-	for (const c of calls) {
-		n += countIn(`${c.name} ${c.label}`, q);
-		for (const ref of [c.inRef, c.outRef]) {
-			if (!ref) continue;
-			const b = await store.blob(id, ref);
-			if (b) n += countIn(b.toString("utf8"), q);
-		}
-	}
-	return n;
-}
-async function search(store, id, query, kinds) {
-	const idx = await store.index(id);
-	if (!idx) return void 0;
-	const q = query.slice(0, 200).toLowerCase();
-	if (!q) return {
-		total: 0,
-		hits: []
-	};
-	const want = new Set(kinds);
-	const turns = idx.turns.map((t) => t.n);
-	const hits = [];
-	let next = 0;
-	const results = /* @__PURE__ */ new Map();
-	const one = async (n) => {
-		const k = {};
-		const text = want.has("prompts") || want.has("responses") || want.has("code") || want.has("diagrams") ? await store.turnText(id, n) : void 0;
-		if (text) {
-			if (want.has("prompts")) k.prompts = countIn(text.prompts, q);
-			if (want.has("responses")) k.responses = countParts(text.responses, q);
-			if (want.has("code")) k.code = countParts(text.code, q);
-			if (want.has("diagrams")) k.diagrams = countParts(text.diagrams, q);
-		}
-		if (want.has("tools")) {
-			const turn = await store.turn(id, n);
-			if (turn) k.tools = await toolCount(store, id, turn.items.flatMap((it) => it.kind === "tools" ? it.calls : []), q);
-		}
-		let count = 0;
-		for (const key of Object.keys(k)) if (!k[key]) delete k[key];
-		else count += k[key];
-		if (count) results.set(n, {
-			turn: n,
-			count,
-			kinds: k
-		});
-	};
-	await Promise.all(Array.from({ length: 8 }, async () => {
-		while (next < turns.length) await one(turns[next++]);
-	}));
-	for (const n of turns) {
-		const h = results.get(n);
-		if (h) hits.push(h);
-	}
-	return {
-		total: hits.reduce((a, h) => a + h.count, 0),
-		hits
-	};
-}
 // src/shared/themes.ts
 var THEMES = {
 	"catppuccin-mocha": {
@@ -1578,6 +1597,436 @@ function themeCss(options) {
 		strong ? `:root{--strong:${strong};}` : "",
 		""
 	].join("\n");
+}
+// src/daemon/docs.ts
+var DOC_ID = "[0-9a-f]{16}";
+var DEBOUNCE_MS = 50;
+var POLL_MS = 2e3;
+var SNAPSHOT_MAX = 2e7;
+var hashOfPath = (abs) => crypto.createHash("sha1").update(abs).digest("hex").slice(0, 16);
+var DocRegistry = class {
+	entries = /* @__PURE__ */ new Map();
+	last = /* @__PURE__ */ new Map();
+	live = /* @__PURE__ */ new Map();
+	file;
+	snapDir;
+	onChange;
+	constructor(file, onChange) {
+		this.onChange = onChange;
+		this.file = file;
+		this.snapDir = path.join(path.dirname(file), "snapshots");
+		try {
+			for (const e of JSON.parse(fs.readFileSync(file, "utf8"))) if (e && /^[0-9a-f]{16}$/.test(e.hash) && typeof e.name === "string") this.entries.set(e.hash, e);
+		} catch {}
+	}
+	persist() {
+		fs.mkdirSync(path.dirname(this.file), { recursive: true });
+		const tmp = `${this.file}.${process.pid}.tmp`;
+		fs.writeFileSync(tmp, JSON.stringify([...this.entries.values()]));
+		fs.renameSync(tmp, this.file);
+	}
+	register(input) {
+		if (typeof input.path === "string") {
+			const p = input.path;
+			if (!path.isAbsolute(p)) return {
+				status: 400,
+				error: "path must be absolute"
+			};
+			let st;
+			try {
+				st = fs.statSync(p);
+			} catch {
+				return {
+					status: 404,
+					error: `no file ${p}`
+				};
+			}
+			if (!st.isFile()) return {
+				status: 400,
+				error: "not a file"
+			};
+			const hash = hashOfPath(p);
+			if (!this.entries.has(hash)) {
+				this.entries.set(hash, {
+					hash,
+					path: p,
+					name: path.basename(p)
+				});
+				this.persist();
+			}
+			return { hash };
+		}
+		const s = input.snapshot;
+		if (s && typeof s.md === "string") {
+			if (s.md.length > SNAPSHOT_MAX) return {
+				status: 413,
+				error: "too large"
+			};
+			const name = typeof s.name === "string" && s.name ? path.basename(s.name) : "stdin.md";
+			const hash = crypto.createHash("sha1").update(name).update("\0").update(s.md).digest("hex").slice(0, 16);
+			if (!this.entries.has(hash)) {
+				fs.mkdirSync(this.snapDir, { recursive: true });
+				fs.writeFileSync(path.join(this.snapDir, `${hash}.md`), s.md);
+				this.entries.set(hash, {
+					hash,
+					name
+				});
+				this.persist();
+			}
+			return { hash };
+		}
+		return {
+			status: 400,
+			error: "need {path} or {snapshot:{name,md}}"
+		};
+	}
+	has(hash) {
+		return this.entries.has(hash);
+	}
+	entry(hash) {
+		return this.entries.get(hash);
+	}
+	readNow(e) {
+		if (!e.path) try {
+			return {
+				md: fs.readFileSync(path.join(this.snapDir, `${e.hash}.md`), "utf8"),
+				gone: false
+			};
+		} catch {
+			return {
+				md: "",
+				gone: true
+			};
+		}
+		try {
+			if (!fs.statSync(e.path).isFile()) throw new Error("not a file");
+			return {
+				md: fs.readFileSync(e.path, "utf8"),
+				gone: false
+			};
+		} catch {
+			return {
+				md: this.last.get(e.hash)?.md ?? "",
+				gone: true
+			};
+		}
+	}
+	/** Current state; reading keeps the last content for the gone state. */
+	state(hash) {
+		const e = this.entries.get(hash);
+		if (!e) return void 0;
+		const r = this.readNow(e);
+		this.last.set(hash, r.gone ? {
+			md: r.md,
+			gone: true
+		} : r);
+		return {
+			path: e.path ?? "",
+			name: e.name,
+			md: r.md,
+			gone: r.gone,
+			snapshot: !e.path
+		};
+	}
+	/** Directory (real path) that relative files must stay below, or undefined for snapshots. */
+	baseDir(hash) {
+		const p = this.entries.get(hash)?.path;
+		if (!p) return void 0;
+		try {
+			return fs.realpathSync(path.dirname(p));
+		} catch {
+			return;
+		}
+	}
+	watching(hash) {
+		return !!this.live.get(hash)?.watcher || !!this.live.get(hash)?.poll;
+	}
+	/** A page started streaming this document; returns the function to call when it leaves. */
+	subscribe(hash) {
+		const e = this.entries.get(hash);
+		let l = this.live.get(hash);
+		if (!l) this.live.set(hash, l = { subs: 0 });
+		l.subs++;
+		if (e.path && !l.watcher && !l.poll) this.startWatch(e, l);
+		let done = false;
+		return () => {
+			if (done) return;
+			done = true;
+			if (--l.subs > 0) return;
+			this.stopWatch(l);
+			this.live.delete(hash);
+		};
+	}
+	startWatch(e, l) {
+		const file = e.path;
+		const base = path.basename(file);
+		if (!this.last.has(e.hash)) this.state(e.hash);
+		const check = () => {
+			const prev = this.last.get(e.hash);
+			const r = this.readNow(e);
+			if (r.gone) {
+				if (!prev?.gone) {
+					this.last.set(e.hash, {
+						md: r.md,
+						gone: true
+					});
+					this.onChange(e.hash, "gone");
+				}
+				return;
+			}
+			this.last.set(e.hash, r);
+			if (!prev || prev.gone || prev.md !== r.md) this.onChange(e.hash, "doc");
+		};
+		const schedule = () => {
+			clearTimeout(l.timer);
+			l.timer = setTimeout(check, DEBOUNCE_MS);
+		};
+		try {
+			l.watcher = fs.watch(path.dirname(file), (_ev, name) => {
+				if (!name || name === base) schedule();
+			});
+			l.watcher.on("error", () => {});
+		} catch {}
+		l.poll = setInterval(check, POLL_MS);
+		l.poll.unref();
+	}
+	stopWatch(l) {
+		l.watcher?.close();
+		l.watcher = void 0;
+		clearInterval(l.poll);
+		l.poll = void 0;
+		clearTimeout(l.timer);
+	}
+	close() {
+		for (const l of this.live.values()) this.stopWatch(l);
+		this.live.clear();
+	}
+};
+var MIME$1 = {
+	".png": "image/png",
+	".jpg": "image/jpeg",
+	".jpeg": "image/jpeg",
+	".gif": "image/gif",
+	".webp": "image/webp",
+	".avif": "image/avif",
+	".svg": "image/svg+xml",
+	".ico": "image/x-icon",
+	".bmp": "image/bmp",
+	".pdf": "application/pdf",
+	".mp4": "video/mp4",
+	".webm": "video/webm",
+	".mov": "video/quicktime",
+	".mp3": "audio/mpeg",
+	".wav": "audio/wav",
+	".json": "application/json",
+	".csv": "text/csv; charset=utf-8",
+	".md": "text/markdown; charset=utf-8",
+	".markdown": "text/markdown; charset=utf-8",
+	".txt": "text/plain; charset=utf-8",
+	".html": "text/html; charset=utf-8",
+	".css": "text/css; charset=utf-8",
+	".js": "text/javascript; charset=utf-8"
+};
+var COMPRESSIBLE = /* @__PURE__ */ new Set([
+	".svg",
+	".json",
+	".csv",
+	".md",
+	".markdown",
+	".txt",
+	".html",
+	".css",
+	".js"
+]);
+async function readBody$1(req) {
+	const chunks = [];
+	for await (const c of req) chunks.push(c);
+	return Buffer.concat(chunks);
+}
+function registerDocs(d, o) {
+	const key = (hash) => `f:${hash}`;
+	let seq = 0;
+	const reg = new DocRegistry(o.docsFile, (hash, kind) => o.hub.broadcast(key(hash), kind, { hash }, ++seq));
+	const notFound = (res) => send(res, 404, "not found");
+	d.sock.post("/doc", async ({ req, res }) => {
+		let body;
+		try {
+			body = JSON.parse((await readBody$1(req)).toString("utf8"));
+		} catch {
+			return send(res, 400, { error: "bad json" });
+		}
+		d.touch();
+		const r = reg.register(body ?? {});
+		if ("error" in r) return send(res, r.status, { error: r.error });
+		send(res, 200, r);
+	});
+	const withDoc = (fn) => (c) => {
+		const hash = c.match[1];
+		if (!reg.has(hash)) return notFound(c.res);
+		return fn(c, hash);
+	};
+	d.tcp.get(new RegExp(`^/api/f/(${DOC_ID})$`), withDoc(async ({ req, res }, hash) => {
+		const s = reg.state(hash);
+		const body = JSON.stringify(s);
+		await reply(req, res, {
+			type: "application/json",
+			body,
+			cache: "no-cache",
+			etag: etagOf(body)
+		});
+	}));
+	d.tcp.get(new RegExp(`^/api/f/(${DOC_ID})/events$`), withDoc(async ({ req, res }, hash) => {
+		const unsub = reg.subscribe(hash);
+		req.on("close", unsub);
+		res.on("close", unsub);
+		await o.hub.subscribe(key(hash), void 0, seq, req, res, async () => []);
+	}));
+	d.tcp.get(new RegExp(`^/api/f/(${DOC_ID})/rel/(.+)$`), withDoc(async ({ req, res, match }, hash) => {
+		const base = reg.baseDir(hash);
+		if (!base) return notFound(res);
+		let rel;
+		try {
+			rel = decodeURIComponent(match[2]);
+		} catch {
+			return send(res, 400, "bad request");
+		}
+		if (rel.includes("\0") || path.isAbsolute(rel) || rel.split(/[\\/]/).includes("..")) return notFound(res);
+		let real;
+		try {
+			real = fs.realpathSync(path.resolve(base, rel));
+		} catch {
+			return notFound(res);
+		}
+		if (!real.startsWith(base + path.sep)) return notFound(res);
+		let data;
+		try {
+			if (!fs.statSync(real).isFile()) return notFound(res);
+			data = fs.readFileSync(real);
+		} catch {
+			return notFound(res);
+		}
+		const ext = path.extname(real).toLowerCase();
+		await reply(req, res, {
+			type: MIME$1[ext] ?? "application/octet-stream",
+			body: data,
+			cache: "no-cache",
+			etag: etagOf(data),
+			compress: COMPRESSIBLE.has(ext),
+			headers: {
+				"content-security-policy": "sandbox",
+				"x-content-type-options": "nosniff"
+			}
+		});
+	}));
+	const themeOptions = async (url) => {
+		const opts = { ...await o.latestOptions() };
+		const t = url.searchParams.get("theme");
+		if (t) opts.theme = t;
+		return opts;
+	};
+	d.tcp.get(new RegExp(`^/f/(${DOC_ID})/theme\\.css$`), withDoc(async ({ req, res, url }) => {
+		const css = themeCss(await themeOptions(url));
+		await reply(req, res, {
+			type: o.mime[".css"],
+			body: css,
+			cache: "no-cache",
+			etag: etagOf(css)
+		});
+	}));
+	d.tcp.get(new RegExp(`^/f/(${DOC_ID})/custom\\.css$`), withDoc(async ({ req, res }) => {
+		let css = "";
+		try {
+			css = await fs.promises.readFile(o.customCssPath(await o.latestOptions()), "utf8");
+		} catch {}
+		await reply(req, res, {
+			type: o.mime[".css"],
+			body: css,
+			cache: "no-cache",
+			etag: etagOf(css)
+		});
+	}));
+	return reg;
+}
+// src/daemon/search.ts
+var KINDS = [
+	"prompts",
+	"responses",
+	"tools",
+	"code",
+	"diagrams"
+];
+function parseKinds(s) {
+	if (!s) return KINDS;
+	const k = s.split(",").map((x) => x.trim()).filter((x) => KINDS.includes(x));
+	return k.length ? [...new Set(k)] : KINDS;
+}
+/** Non-overlapping occurrences of `needle` (already lower-cased) in the lower-cased text. */
+function countIn(hay, needle) {
+	if (!needle || hay.length < needle.length) return 0;
+	const h = hay.toLowerCase();
+	let n = 0;
+	for (let i = h.indexOf(needle); i >= 0; i = h.indexOf(needle, i + needle.length)) n++;
+	return n;
+}
+var countParts = (ps, q) => ps.reduce((a, p) => a + countIn(p.text, q), 0);
+async function toolCount(store, id, calls, q) {
+	let n = 0;
+	for (const c of calls) {
+		n += countIn(`${c.name} ${c.label}`, q);
+		for (const ref of [c.inRef, c.outRef]) {
+			if (!ref) continue;
+			const b = await store.blob(id, ref);
+			if (b) n += countIn(b.toString("utf8"), q);
+		}
+	}
+	return n;
+}
+async function search(store, id, query, kinds) {
+	const idx = await store.index(id);
+	if (!idx) return void 0;
+	const q = query.slice(0, 200).toLowerCase();
+	if (!q) return {
+		total: 0,
+		hits: []
+	};
+	const want = new Set(kinds);
+	const turns = idx.turns.map((t) => t.n);
+	const hits = [];
+	let next = 0;
+	const results = /* @__PURE__ */ new Map();
+	const one = async (n) => {
+		const k = {};
+		const text = want.has("prompts") || want.has("responses") || want.has("code") || want.has("diagrams") ? await store.turnText(id, n) : void 0;
+		if (text) {
+			if (want.has("prompts")) k.prompts = countIn(text.prompts, q);
+			if (want.has("responses")) k.responses = countParts(text.responses, q);
+			if (want.has("code")) k.code = countParts(text.code, q);
+			if (want.has("diagrams")) k.diagrams = countParts(text.diagrams, q);
+		}
+		if (want.has("tools")) {
+			const turn = await store.turn(id, n);
+			if (turn) k.tools = await toolCount(store, id, turn.items.flatMap((it) => it.kind === "tools" ? it.calls : []), q);
+		}
+		let count = 0;
+		for (const key of Object.keys(k)) if (!k[key]) delete k[key];
+		else count += k[key];
+		if (count) results.set(n, {
+			turn: n,
+			count,
+			kinds: k
+		});
+	};
+	await Promise.all(Array.from({ length: 8 }, async () => {
+		while (next < turns.length) await one(turns[next++]);
+	}));
+	for (const n of turns) {
+		const h = results.get(n);
+		if (h) hits.push(h);
+	}
+	return {
+		total: hits.reduce((a, h) => a + h.count, 0),
+		hits
+	};
 }
 // src/daemon/routes.ts
 var BLOB_LIMIT = 1e6;
@@ -1846,6 +2295,23 @@ function registerRoutes(d, o) {
 			return out;
 		});
 	});
+	const docs = registerDocs(d, {
+		hub,
+		mime: MIME,
+		customCssPath,
+		docsFile: o.docsFile ?? path.join(path.dirname(d.runDir), "docs.json"),
+		async latestOptions() {
+			let best;
+			for (const id of await store.list()) {
+				const t = await fs.promises.stat(store.dir(id)).then((s) => s.mtimeMs, () => 0);
+				if (!best || t > best.t) best = {
+					t,
+					id
+				};
+			}
+			return best ? await optionsOf(best.id) : {};
+		}
+	});
 	const mtimes = /* @__PURE__ */ new Map();
 	const timer = setInterval(async () => {
 		for (const id of hub.sessionsWithClients()) {
@@ -1859,6 +2325,7 @@ function registerRoutes(d, o) {
 	timer.unref();
 	return {
 		hub,
+		docs,
 		emitFile(session, p, content) {
 			const hash = crypto.createHash("sha1").update(content).digest("hex");
 			hub.broadcast(session, "file", {
@@ -1868,12 +2335,14 @@ function registerRoutes(d, o) {
 		},
 		close() {
 			clearInterval(timer);
+			docs.close();
 			hub.close();
 		}
 	};
 }
 // src/daemon/main.ts
-var here = path.dirname(fileURLToPath(import.meta.url));
+var self = fileURLToPath(import.meta.url);
+var here = path.dirname(self);
 function pluginVersion() {
 	for (const rel of ["../.claude-plugin/plugin.json", "../../.claude-plugin/plugin.json"]) try {
 		return JSON.parse(fs.readFileSync(path.resolve(here, rel), "utf8")).version;
@@ -1885,11 +2354,10 @@ function opt(argv, name) {
 	return i >= 0 ? argv[i + 1] : void 0;
 }
 async function main(argv) {
-	if (argv[0] === "open") return openCommand(argv.slice(1));
-	if (argv[0] !== "daemon") {
-		console.error("usage: mdp daemon [--ensure] [--run-dir D] [--version X] [--idle-ms N]\n       mdp open <url|path> [--browser] [--down]");
-		return 2;
-	}
+	if (argv[0] !== "daemon") return cli(argv, {
+		version: opt(argv, "--version") ?? process.env.MDP_VERSION ?? pluginVersion(),
+		script: self
+	});
 	const runDir = opt(argv, "--run-dir") ?? defaultRunDir();
 	const version = opt(argv, "--version") ?? process.env.MDP_VERSION ?? pluginVersion();
 	const idle = Number(opt(argv, "--idle-ms") ?? process.env.MDP_IDLE_MS);
@@ -1898,7 +2366,7 @@ async function main(argv) {
 		const r = await ensure({
 			runDir,
 			version,
-			script: process.argv[1],
+			script: self,
 			idleMs: idle > 0 ? idle : void 0
 		});
 		console.log(JSON.stringify({
@@ -1919,7 +2387,8 @@ async function main(argv) {
 		});
 		const routes = registerRoutes(d, {
 			store: new SessionStore({ root: opt(argv, "--sessions-dir") ?? process.env.MDP_SESSIONS_DIR }),
-			webRoot: opt(argv, "--web-root") ?? process.env.MDP_WEB_ROOT
+			webRoot: opt(argv, "--web-root") ?? process.env.MDP_WEB_ROOT,
+			docsFile: opt(argv, "--docs-file") ?? process.env.MDP_DOCS_FILE
 		});
 		d.closed.then(() => routes.close());
 		console.error(`mdp daemon ${version} on 127.0.0.1:${d.port}`);

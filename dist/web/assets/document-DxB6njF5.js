@@ -1,1 +1,0 @@
-import{l as e,o as t}from"./web-CbFR9qxC.js";var n=e(`<div>document (stub)`);t(()=>n(),document.getElementById(`root`));

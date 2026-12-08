@@ -9,6 +9,7 @@ import type { Daemon } from './lifecycle.ts'
 import { send, type Ctx } from './http.ts'
 import { IMMUTABLE, etagOf, reply } from './compress.ts'
 import { SseHub, frame } from './sse.ts'
+import { registerDocs, type DocRegistry } from './docs.ts'
 import { search, parseKinds } from './search.ts'
 import { isSessionId, type SessionStore } from './store.ts'
 import { themeCss } from '../shared/themes.ts'
@@ -41,9 +42,13 @@ export interface RouteOptions {
   ring?: number
   /** how often custom.css files are checked for changes while pages stream */
   styleMs?: number
+  /** the document registry file; default docs.json beside the run dir */
+  docsFile?: string
 }
 export interface Routes {
   hub: SseHub
+  /** the file-document registry (docs.ts) */
+  docs: DocRegistry
   /** announce that an edited file changed on disk */
   emitFile(session: string, path: string, content: string): void
   close(): void
@@ -222,6 +227,20 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
     })
   })
 
+  // ---- file documents (docs.ts)
+  const docs = registerDocs(d, {
+    hub, mime: MIME, customCssPath,
+    docsFile: o.docsFile ?? path.join(path.dirname(d.runDir), 'docs.json'),
+    async latestOptions() {
+      let best: { t: number; id: string } | undefined
+      for (const id of await store.list()) {
+        const t = await fs.promises.stat(store.dir(id)).then(s => s.mtimeMs, () => 0)
+        if (!best || t > best.t) best = { t, id }
+      }
+      return best ? await optionsOf(best.id) : {}
+    },
+  })
+
   // custom.css edits: poll while pages stream
   const mtimes = new Map<string, number>()
   const timer = setInterval(async () => {
@@ -237,10 +256,11 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
 
   return {
     hub,
+    docs,
     emitFile(session, p, content) {
       const hash = crypto.createHash('sha1').update(content).digest('hex')
       hub.broadcast(session, 'file', { path: p, hash })
     },
-    close() { clearInterval(timer); hub.close() },
+    close() { clearInterval(timer); docs.close(); hub.close() },
   }
 }

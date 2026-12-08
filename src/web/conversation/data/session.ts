@@ -29,10 +29,14 @@ export interface Session {
   ensureLoaded(n: number): void
   /** Called for style events and (re)connect; see theme.ts. */
   onStyle(fn: () => void): void
-  /** Called on every live/turn update that adds or changes items (for the "N new" pill later). */
-  onActivity(fn: (e: { n: number; live: boolean }) => void): void
+  /** Called on every live/turn update. `added` is the number of new messages and tool calls it brought
+   * (a new turn counts its prompt too); 0 for in-place changes such as a call finishing. */
+  onActivity(fn: (e: { n: number; live: boolean; added: number }) => void): void
   close(): void
 }
+
+/** What the "N new" pill counts: a text item is one message, a tools item is one per call. */
+export const itemWeight = (items: readonly Item[]): number => items.reduce((a, i) => a + (i.kind === 'text' ? 1 : i.calls.length), 0)
 
 export interface SessionOptions {
   fetch?: typeof fetch
@@ -48,7 +52,7 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
   const base = `/api/s/${encodeURIComponent(id)}`
   const [state, setState] = createStore<SessionState>({ index: null, status: 'connecting', turns: {} })
   const styleFns: (() => void)[] = []
-  const activityFns: ((e: { n: number; live: boolean }) => void)[] = []
+  const activityFns: ((e: { n: number; live: boolean; added: number }) => void)[] = []
   let sse: SseClient | undefined
   let closed = false
 
@@ -115,6 +119,7 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
 
   // ---- event handlers
   const applyIndex = (idx: SessionIndex) => {
+    const prevCount = state.index?.turns.length
     batch(() => {
       setState('index', reconcile(idx, { key: 'n', merge: true }))
       // a sealed turn whose rev moved (resync, compaction) is fetched again; one that vanished is dropped
@@ -129,17 +134,25 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
         else if (rec.state === 'data' && rec.turn.sealed !== t.sealed && t.sealed) refetch(n)
       }
     })
+    // the live turn is always kept loaded, so live events can be diffed (the pill counts what they add)
+    const last = idx.turns.at(-1)
+    if (last && !last.sealed && (state.turns[last.n]?.state ?? 'unloaded') === 'unloaded') load(last.n)
+    if (prevCount !== undefined && idx.turns.length > prevCount) {
+      for (const f of activityFns) f({ n: idx.turns.length, live: false, added: idx.turns.length - prevCount })
+    }
   }
 
   const applyTurn = ({ n }: { n: number; rev: number }) => {
     refetch(n)
-    for (const f of activityFns) f({ n, live: false })
+    for (const f of activityFns) f({ n, live: false, added: 0 })
   }
 
   const applyLive = (e: { n: number; rev: number; fromItem: number; items: Item[] }) => {
     const rec = state.turns[e.n]
+    let added = itemWeight(e.items)
     if (rec?.state === 'data') {
       if (e.rev <= rec.rev) return
+      if (e.fromItem <= rec.turn.items.length) added = Math.max(0, added - itemWeight(rec.turn.items.slice(e.fromItem)))
       if (e.fromItem > rec.turn.items.length) refetch(e.n) // a gap: take the whole turn
       else {
         batch(() => {
@@ -155,7 +168,7 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
     } else if (rec?.state === 'loading') {
       fetchTurn(e.n, undefined) // the response in flight may predate this event
     }
-    for (const f of activityFns) f({ n: e.n, live: true })
+    for (const f of activityFns) f({ n: e.n, live: true, added })
   }
 
   // ---- bootstrap: the index, then events from its seq

@@ -1,8 +1,5 @@
-// `mdp open <url|path> [--browser] [--down]`: open a page in a herdr-app web
-// pane when run inside herdr-app, else in the browser.
+// Open a page in a herdr-app web pane when run inside herdr-app, else in the browser.
 import { spawn, spawnSync } from 'node:child_process'
-import path from 'node:path'
-import { pathToFileURL } from 'node:url'
 
 export function inHerdr(): boolean {
   return !!(process.env.HC_TERMINAL_SOCKET || process.env.HERDR_APP_HOME) &&
@@ -25,15 +22,4 @@ export function openUrl(url: string, { browser = false, down = false } = {}): { 
     : ['xdg-open', url]
   spawn(cmd!, args, { stdio: 'ignore', detached: true }).unref()
   return { how: 'browser' }
-}
-
-export function openCommand(argv: string[]): number {
-  const flags = new Set(argv.filter(a => a.startsWith('--')))
-  const target = argv.find(a => !a.startsWith('--'))
-  if (!target) { console.error('usage: mdp open <url|path> [--browser] [--down]'); return 2 }
-  const url = /^[a-z][\w+.-]*:/i.test(target) ? target : pathToFileURL(path.resolve(target)).href
-  const { how, pane } = openUrl(url, { browser: flags.has('--browser'), down: flags.has('--down') })
-  // the token in the link is not echoed
-  console.log(`opened in ${how}${pane ? ` (pane ${pane})` : ''}: ${url.replace(/([?&]k=)[^&#]*/, '$1…')}`)
-  return 0
 }

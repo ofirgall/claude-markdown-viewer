@@ -132,6 +132,10 @@ export interface SseEvents {
   file: { path: string; hash: string }
   /** sent first on every connect: a hash of the page assets; the page reloads when it differs from the one it loaded with */
   version: { assets: string }
+  /** a document page's file changed on disk (GET /api/f/<hash>) */
+  doc: { hash: string }
+  /** a document's file was removed */
+  gone: { hash: string }
   /** theme options or the custom CSS changed: re-link theme.css/custom.css */
   style: Record<string, never>
 }

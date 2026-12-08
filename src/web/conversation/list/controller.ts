@@ -1,0 +1,446 @@
+// The virtual list's controller (design D7-D9). No scroll handler reads layout: mounting, stuck prompts,
+// the current turn and "back at the end" come from IntersectionObservers; height changes from
+// ResizeObservers. The scroll listener only compares scrollY with its last value.
+import { batch } from 'solid-js'
+import type { IndexTurn } from '../../../shared/model'
+import type { Session } from '../data/session'
+import { registerList, type ListNav, type ScrollOpts, type TurnScrollOpts } from '../nav'
+import { currentTurn, follow, setCurrentTurn, setFollowSignal, setNewCount, setTurnCount } from '../ui'
+import { createHeights, type Heights } from './heights'
+
+/** px between the header and a section's top when the list scrolls a turn to its start: the prompt is in the flow, not stuck. */
+export const START_GAP = 6
+/** A prompt counts as stuck once its section's top is this far under the header's bottom edge, i.e. hidden behind the header
+ * (so the previous turn's bar, parked right above the section, never peeks out when a turn is at its start). */
+export const STUCK_LINE = -1
+/** the current turn flips when a prompt is this far under the header: past the start position, short of nothing */
+const CURRENT_LINE = 44
+
+export interface SectionHandle {
+  n: number
+  el: HTMLElement
+  sentinel: HTMLElement
+  entry(): IndexTurn
+  mounted(): boolean
+  mount(): void
+  /** drop the body; `h` is the section's last measured height, which becomes its reserved height */
+  unmount(h: number): void
+  /** the height currently reserved (what the section has before its body is measured) */
+  height(): number
+}
+
+export interface ListController extends ListNav {
+  heights: Heights
+  register(h: SectionHandle): () => void
+  /** call once the sections of the first index are in the document */
+  start(): void
+  /** the address follows the current turn and follow mode (throttled); call when either changes */
+  scheduleHash(): void
+  /** for tests and debugging */
+  mountedTurns(): number[]
+  /** `fn` runs after each layout change has been measured and corrected (same frame, before paint): for tests and metrics */
+  onLayout(fn: () => void): void
+  /** true once the first position (end or #turn-N) has been applied */
+  started(): boolean
+  dispose(): void
+}
+
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
+
+export function createListController(session: Session): ListController {
+  const doc = document.documentElement
+  const scroller = () => (document.scrollingElement ?? doc) as HTMLElement
+  const content = () => document.getElementById('content')
+  const headerEl = () => document.querySelector('header') as HTMLElement | null
+  let headerH = headerEl()?.offsetHeight || 50
+  // the width the ResizeObserver reports later (content box), so the cache key at start matches the one afterwards
+  const contentWidth = (): number => {
+    const el = content()
+    if (!el) return window.innerWidth * 0.7
+    const cs = getComputedStyle(el)
+    return el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
+  }
+  const heights = createHeights(session.id, contentWidth())
+
+  const secs = new Map<number, SectionHandle>()
+  const byEl = new Map<Element, SectionHandle>()
+  const bySentinel = new Map<Element, SectionHandle>()
+  const lastH = new Map<number, number>()
+
+  let disposed = false
+  let lastY = window.scrollY
+  let progUntil = 0
+  let armed = false // the reader scrolled since follow went off, so reaching the end turns it back on
+  let endVisible = false
+  let pending: { n: number; align: 'start' | 'end' } | null = null
+  let pendingTimer: ReturnType<typeof setTimeout> | undefined
+  let hashEnabled = false
+  let started = false
+
+  const now = () => performance.now()
+  const markProgrammatic = (smooth: boolean) => { progUntil = now() + (smooth ? 2500 : 150) }
+
+  // ---- follow
+  const followOff = () => { if (follow()) setFollowSignal(false) }
+  const followOn = () => {
+    batch(() => { setFollowSignal(true); setNewCount(0) })
+  }
+
+  function pin(smooth = false): void {
+    const el = scroller()
+    const top = el.scrollHeight - el.clientHeight
+    if (top - el.scrollTop <= 0.5 && !smooth) return
+    markProgrammatic(smooth)
+    window.scrollTo({ top, behavior: smooth ? 'smooth' : 'auto' })
+    if (!smooth) lastY = window.scrollY
+  }
+
+  // ---- mount / unmount (IntersectionObserver, hysteresis between 2 and 4 screens)
+  function mountSection(s: SectionHandle) {
+    lastH.set(s.n, s.height())
+    s.mount()
+    roSections.observe(s.el)
+  }
+  function unmountSection(s: SectionHandle, h: number) {
+    roSections.unobserve(s.el)
+    heights.set(s.entry(), h)
+    lastH.set(s.n, h)
+    s.unmount(h)
+  }
+  const ioMount = new IntersectionObserver(es => {
+    for (const e of es) {
+      const s = byEl.get(e.target)
+      if (s && e.isIntersecting && !s.mounted()) mountSection(s)
+    }
+  }, { rootMargin: '200% 0px' })
+  const ioUnmount = new IntersectionObserver(es => {
+    for (const e of es) {
+      const s = byEl.get(e.target)
+      if (s && !e.isIntersecting && s.mounted()) unmountSection(s, e.boundingClientRect.height)
+    }
+  }, { rootMargin: '400% 0px' })
+
+  // ---- sticky and current turn: sentinels above a line under the header
+  const above = new Set<number>()
+  let maxAbove = 0
+  const setCurrent = () => {
+    const c = maxAbove || (secs.size ? 1 : 0)
+    if (c !== currentTurn()) setCurrent_(c)
+  }
+  const setCurrent_ = (c: number) => { setCurrentTurn(c); scheduleHash() }
+  let ioStuck: IntersectionObserver
+  let ioCurrent: IntersectionObserver
+  // An IntersectionObserver only reports when an element enters or leaves the root, so a sentinel that jumps from far
+  // below the line to far above it (a turn jump, a scrollbar drag) would never be reported by a "crossed the line" test.
+  // Instead the root is the band from far above the page down to the line: a sentinel is "above the line" exactly while
+  // it intersects, and every flip of that, jump or not, is reported.
+  function buildLineObservers() {
+    ioStuck?.disconnect()
+    ioCurrent?.disconnect()
+    const band = (line: number) => ({ rootMargin: `100000px 0px -${Math.max(0, Math.round(window.innerHeight - line))}px 0px` })
+    ioStuck = new IntersectionObserver(es => {
+      for (const e of es) bySentinel.get(e.target)?.el.classList.toggle('stuck', e.isIntersecting)
+    }, band(headerH + STUCK_LINE))
+    ioCurrent = new IntersectionObserver(es => {
+      let changed = false
+      for (const e of es) {
+        const s = bySentinel.get(e.target)
+        if (!s) continue
+        if (e.isIntersecting) {
+          if (!above.has(s.n)) { above.add(s.n); changed = true; if (s.n > maxAbove) maxAbove = s.n }
+        } else if (above.delete(s.n)) {
+          changed = true
+          if (s.n === maxAbove) { maxAbove = 0; for (const k of above) if (k > maxAbove) maxAbove = k }
+        }
+      }
+      if (changed) setCurrent()
+    }, band(headerH + CURRENT_LINE))
+    for (const s of secs.values()) { ioStuck.observe(s.sentinel); ioCurrent.observe(s.sentinel) }
+  }
+  let resizeTimer: ReturnType<typeof setTimeout> | undefined
+  const onResize = () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(buildLineObservers, 150) }
+  window.addEventListener('resize', onResize)
+  buildLineObservers()
+
+  // ---- end of the conversation: back in view turns follow on (after the reader scrolled)
+  const endSentinel = document.createElement('div')
+  endSentinel.className = 'end-sentinel'
+  endSentinel.setAttribute('aria-hidden', 'true')
+  const ioEnd = new IntersectionObserver(es => {
+    for (const e of es) {
+      endVisible = e.isIntersecting
+      if (endVisible && armed && !follow()) followOn()
+    }
+  })
+
+  // ---- height changes: measure, keep the visible content still, pin to the end in follow mode.
+  // Native scroll anchoring is off (overflow-anchor: none in conversation.css): it lands a frame after the layout
+  // change in Chromium, is applied inconsistently around our own corrections in WebKit, and does not exist in Safari.
+  // The list anchors to the content at the top of the screen itself: an element picked under the header, with where it
+  // was. Whenever layout changes (a section above renders taller than its stand-in, a diagram draws, a block is
+  // measured) and follow is off, the element's drift from where it should be, given how far the page scrolled, is
+  // scrolled away in the same frame. Reads happen in observer callbacks and, while the page moves, once per frame from a requestAnimationFrame, never inside a scroll handler.
+  interface Anchor { el: Element; top: number; y: number }
+  let anchor: Anchor | null = null
+  let anchorSection: Anchor | null = null // fallback when the precise element was replaced (a skeleton gives way to the body)
+  const STABLE = '.user-prompt, .assistant-msg, details.tool-group, .turn-items'
+  function captureAnchor(): void {
+    const x = Math.round(window.innerWidth / 2)
+    let pick: Element | null = null
+    let standIn: Element | null = null // a section whose body is not mounted: all there is to anchor to
+    for (const dy of [3, 18, 40, 72, 120, 180]) {
+      let el = document.elementFromPoint(x, headerH + dy)
+      if (!el || !el.closest('#content') || el.closest('.sticky-prompt') || el.id === 'content') continue
+      if (el.classList.contains('turn')) { standIn = el; continue } // the last one: the section filling the screen, not the previous one's padding
+      // rendered Markdown blocks persist (keyed); skeletons and plain fallbacks do not: anchor to their stable parent
+      if (!el.closest('.md')) el = el.closest(STABLE)
+      if (!el) continue
+      if (!pick) pick = el
+      if (el.getBoundingClientRect().height < 500) { pick = el; break }
+    }
+    pick ??= standIn
+    if (navTarget) pick = navTarget.el // just navigated there: that turn is what to keep still
+    const y = window.scrollY
+    anchor = pick ? { el: pick, top: pick.getBoundingClientRect().top, y } : null
+    const sec = pick?.closest('section.turn')
+    anchorSection = sec ? { el: sec, top: sec.getBoundingClientRect().top, y } : null
+  }
+  function correct(): void {
+    const a = anchor?.el.isConnected ? anchor : anchorSection
+    if (!a) return
+    const drift = a.el.getBoundingClientRect().top - (a.top - (window.scrollY - a.y))
+    if (Math.abs(drift) < 0.5) return
+    markProgrammatic(false)
+    window.scrollBy({ top: drift, behavior: 'auto' })
+    lastY = window.scrollY
+  }
+  let navTarget: SectionHandle | null = null
+  let navTimer: ReturnType<typeof setTimeout> | undefined
+  const layoutFns: (() => void)[] = []
+  // Re-pick the anchor once per frame while the page moves, from a rAF (not the scroll handler): after a jump or a long
+  // scroll the old anchor is far from the screen and could not see a change next to the content being read.
+  let captureQueued = false
+  const captureSoon = () => {
+    if (captureQueued) return
+    captureQueued = true
+    requestAnimationFrame(() => { captureQueued = false; if (!follow()) captureAnchor() })
+  }
+
+  const roSections = new ResizeObserver(entries => {
+    let realign = false
+    for (const e of entries) {
+      const s = byEl.get(e.target)
+      if (!s) continue
+      const h = e.borderBoxSize?.[0]?.blockSize ?? e.contentRect.height
+      lastH.set(s.n, h)
+      heights.set(s.entry(), h)
+      if (pending && pending.n === s.n) realign = true
+    }
+    if (!follow()) correct()
+    if (realign && pending) alignTo(pending.n, pending.align, false)
+    if (!follow()) captureAnchor()
+    for (const f of layoutFns) f()
+  })
+
+  const roContent = new ResizeObserver(entries => {
+    const e = entries[entries.length - 1]
+    if (e) heights.setWidth(e.contentRect.width)
+    if (follow()) pin()
+  })
+  const roHeader = new ResizeObserver(entries => {
+    const e = entries[entries.length - 1]
+    const h = e?.borderBoxSize?.[0]?.blockSize ?? headerEl()?.offsetHeight ?? headerH
+    doc.style.setProperty('--header-h', `${h}px`)
+    if (Math.abs(h - headerH) >= 1) { headerH = h; buildLineObservers() }
+  })
+
+  // ---- scroll: user or programmatic?
+  const onScroll = () => {
+    const y = window.scrollY
+    const dy = y - lastY
+    lastY = y
+    if (Math.abs(dy) < 0.5) return
+    captureSoon()
+    if (now() < progUntil) return
+    // an unflagged move is the reader's (wheel, keys, scrollbar, touch, find)
+    if (pending) { pending = null; clearTimeout(pendingTimer) }
+    navTarget = null
+    if (dy < 0) {
+      followOff()
+      armed = false
+    } else if (!follow() && (dragging || now() < intentUntil)) {
+      // only the reader's own downward scroll counts: a pin's scroll event arriving late must not turn follow back on
+      armed = true
+      if (endVisible) followOn()
+    }
+  }
+  // the reader's own input outranks a programmatic move still in flight (re-pinning while content settles)
+  let intentUntil = 0
+  let dragging = false
+  const intent = () => { progUntil = 0; intentUntil = now() + 800 }
+  const userMoves = intent
+  const onWheel = (e: WheelEvent) => {
+    intent()
+    navTarget = null
+    if (e.deltaY < 0 && window.scrollY > 0 && !e.ctrlKey) { followOff(); armed = false; pending = null }
+  }
+  const onKey = (e: KeyboardEvent) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return
+    const t = e.target as HTMLElement | null
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return
+    intent()
+    if (window.scrollY > 0 && (e.key === 'ArrowUp' || e.key === 'PageUp' || e.key === 'Home' || (e.key === ' ' && e.shiftKey))) { followOff(); armed = false; pending = null }
+  }
+  window.addEventListener('wheel', onWheel, { passive: true })
+  window.addEventListener('keydown', onKey, { passive: true })
+  window.addEventListener('touchmove', userMoves, { passive: true })
+  // a press on the page's own scrollbar targets the root element
+  const onPointer = (e: PointerEvent) => { if (e.target === doc) { intent(); dragging = true } }
+  const onPointerEnd = () => { dragging = false }
+  window.addEventListener('pointerdown', onPointer, { passive: true })
+  window.addEventListener('pointerup', onPointerEnd, { passive: true })
+  window.addEventListener('pointercancel', onPointerEnd, { passive: true })
+  const onScrollEnd = () => { progUntil = Math.min(progUntil, now() + 60) }
+  window.addEventListener('scroll', onScroll, { passive: true })
+  window.addEventListener('scrollend', onScrollEnd, { passive: true })
+
+  // ---- navigation
+  function alignTo(n: number, align: 'start' | 'end', smooth: boolean): void {
+    const s = secs.get(n)
+    if (!s) return
+    const r = s.el.getBoundingClientRect()
+    const y = window.scrollY
+    const top = align === 'end' ? r.bottom + y - window.innerHeight + 24 : r.top + y - headerH - START_GAP
+    markProgrammatic(smooth)
+    window.scrollTo({ top: Math.max(0, top), behavior: smooth ? 'smooth' : 'auto' })
+    if (!smooth) { lastY = window.scrollY; requestAnimationFrame(captureAnchor) }
+    captureSoon()
+  }
+
+  function goTo(n: number, o: TurnScrollOpts, arm: boolean): void {
+    const align = o.align ?? 'start'
+    const smooth = o.behavior === 'smooth'
+    followOff()
+    armed = arm
+    clearTimeout(pendingTimer)
+    // an end-aligned turn may be a stand-in whose body renders taller or shorter: hold the alignment while it settles
+    pending = !smooth && align === 'end' ? { n, align } : null
+    if (pending) pendingTimer = setTimeout(() => { pending = null }, 1500)
+    clearTimeout(navTimer)
+    navTarget = secs.get(n) ?? null
+    navTimer = setTimeout(() => { navTarget = null }, 2000)
+    alignTo(n, align, smooth)
+    if (arm) {
+      // landing with the end already in view counts as reaching it
+      requestAnimationFrame(() => requestAnimationFrame(() => { if (armed && endVisible && !follow()) followOn() }))
+    }
+  }
+
+  const api: ListController = {
+    heights,
+    register(s) {
+      secs.set(s.n, s)
+      byEl.set(s.el, s)
+      bySentinel.set(s.sentinel, s)
+      lastH.set(s.n, s.height())
+      setTurnCount(secs.size)
+      ioMount.observe(s.el)
+      ioUnmount.observe(s.el)
+      ioStuck.observe(s.sentinel)
+      ioCurrent.observe(s.sentinel)
+      if (!currentTurn()) setCurrent()
+      return () => {
+        ioMount.unobserve(s.el)
+        ioUnmount.unobserve(s.el)
+        ioStuck.unobserve(s.sentinel)
+        ioCurrent.unobserve(s.sentinel)
+        roSections.unobserve(s.el)
+        secs.delete(s.n)
+        byEl.delete(s.el)
+        bySentinel.delete(s.sentinel)
+        lastH.delete(s.n)
+        if (above.delete(s.n) && s.n === maxAbove) { maxAbove = 0; for (const k of above) if (k > maxAbove) maxAbove = k }
+        setTurnCount(secs.size)
+        setCurrent()
+      }
+    },
+    start() {
+      history.scrollRestoration = 'manual'
+      started = true
+      const main = content()
+      if (main) {
+        main.append(endSentinel)
+        ioEnd.observe(endSentinel)
+        roContent.observe(main)
+      }
+      const h = headerEl()
+      if (h) roHeader.observe(h)
+      const m = /^#turn-(\d+)$/.exec(location.hash)
+      const n = m ? Number(m[1]) : 0
+      if (n >= 1 && n <= secs.size) {
+        goTo(n, { align: 'start' }, false)
+      } else {
+        followOn()
+        pin()
+      }
+      requestAnimationFrame(() => requestAnimationFrame(() => { hashEnabled = true; scheduleHash() }))
+    },
+    scrollToTurn: (n, o = {}) => goTo(n, o, true),
+    scrollToEnd(o = {}) {
+      pending = null
+      followOn()
+      pin(o.behavior === 'smooth')
+    },
+    scrollToTop(o: ScrollOpts = {}) {
+      followOff()
+      armed = true
+      pending = null
+      const smooth = o.behavior === 'smooth'
+      markProgrammatic(smooth)
+      window.scrollTo({ top: 0, behavior: smooth ? 'smooth' : 'auto' })
+      if (!smooth) lastY = window.scrollY
+    },
+    scheduleHash,
+    count: () => secs.size,
+    userScroll: intent,
+    onLayout: fn => void layoutFns.push(fn),
+    started: () => started,
+    mountedTurns: () => [...secs.values()].filter(s => s.mounted()).map(s => s.n),
+    dispose() {
+      disposed = true
+      for (const o of [ioMount, ioUnmount, ioStuck, ioCurrent, ioEnd, roSections, roContent, roHeader]) o.disconnect()
+      window.removeEventListener('scroll', onScroll)
+      window.removeEventListener('scrollend', onScrollEnd)
+      window.removeEventListener('wheel', onWheel)
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('touchmove', userMoves)
+      window.removeEventListener('pointerdown', onPointer)
+      window.removeEventListener('pointerup', onPointerEnd)
+      window.removeEventListener('pointercancel', onPointerEnd)
+      window.removeEventListener('hashchange', onHash)
+      window.removeEventListener('resize', onResize)
+      registerList(undefined)
+    },
+  }
+
+  // ---- the address follows the current turn (not while following: a reload then opens at the end)
+  let hashTimer: ReturnType<typeof setTimeout> | undefined
+  function scheduleHash() {
+    if (!hashEnabled || hashTimer) return
+    hashTimer = setTimeout(() => {
+      hashTimer = undefined
+      if (disposed) return
+      const want = follow() || !currentTurn() ? '' : `#turn-${currentTurn()}`
+      if (location.hash !== want) history.replaceState(history.state, '', location.pathname + location.search + want)
+    }, 200)
+  }
+
+  const onHash = () => {
+    const m = /^#turn-(\d+)$/.exec(location.hash)
+    if (m && Number(m[1]) !== currentTurn()) goTo(clamp(Number(m[1]), 1, secs.size), { align: 'start' }, true)
+  }
+  window.addEventListener('hashchange', onHash)
+
+  registerList(api)
+  return api
+}

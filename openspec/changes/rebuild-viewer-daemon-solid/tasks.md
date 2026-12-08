@@ -47,18 +47,18 @@
 
 ## 7. Virtual conversation list
 
-- [ ] 7.1 Spike: on the 1.8 MB fixture, compare the custom section list (design D7) with `virtua` for jank, prepend jumps and follow behavior with sticky prompts; record the decision and the unmeasured-height estimate in design.md
-- [ ] 7.2 Implement sections for all turns with reserved heights, the mount/unmount observers with hysteresis, the height cache in `sessionStorage` and `content-visibility` inside mounted turns; verify with Playwright on a 500-turn fixture that mounted turns stay bounded while scrolling end to end
-- [ ] 7.3 Implement scroll anchoring with the ResizeObserver correction fallback; verify with a Playwright test where an older turn renders taller than its estimate and the visible content stays put (Chromium and WebKit)
-- [ ] 7.4 Implement the live tail diff by block key, keeping DOM, open tool calls and diagram state; verify with Playwright: a new message is appended while a diagram is zoomed, and the zoom and the SVG node are unchanged
-- [ ] 7.5 Implement opening at the end in follow mode, opening at `#turn-N`, follow off on scrolling away and back on at the end; verify each conversation-view follow scenario in Playwright
-- [ ] 7.6 Implement the "↓ N new" pill; verify with Playwright: scroll up, push two messages, the pill reads "↓ 2 new", and clicking it follows
+- [x] 7.1 Spike: on the 1.8 MB fixture, compare the custom section list (design D7) with `virtua` for jank, prepend jumps and follow behavior with sticky prompts; record the decision and the unmeasured-height estimate in design.md
+- [x] 7.2 Implement sections for all turns with reserved heights, the mount/unmount observers with hysteresis, the height cache in `sessionStorage` and `content-visibility` inside mounted turns; verify with Playwright on a 500-turn fixture that mounted turns stay bounded while scrolling end to end
+- [x] 7.3 Implement scroll anchoring with the ResizeObserver correction fallback; verify with a Playwright test where an older turn renders taller than its estimate and the visible content stays put (Chromium and WebKit)
+- [x] 7.4 Implement the live tail diff by block key, keeping DOM, open tool calls and diagram state; verify with Playwright: a new message is appended while a diagram is zoomed, and the zoom and the SVG node are unchanged
+- [x] 7.5 Implement opening at the end in follow mode, opening at `#turn-N`, follow off on scrolling away and back on at the end; verify each conversation-view follow scenario in Playwright
+- [x] 7.6 Implement the "↓ N new" pill; verify with Playwright: scroll up, push two messages, the pill reads "↓ 2 new", and clicking it follows
 
 ## 8. Sticky prompts and the current turn
 
-- [ ] 8.1 Implement sticky prompts per section with stuck detection by sentinels and a two-line clamp while stuck; verify with Playwright that the next prompt pushes the stuck one off and an eight-line prompt shows two lines when stuck
-- [ ] 8.2 Implement clicking a stuck prompt (scroll to the turn start) and the in-flow "Read more" collapse after four lines, remembered while the page is open; verify both in Playwright
-- [ ] 8.3 Derive the current turn from the stuck prompt and drive the address, turn counter, turns list and files panel from it; verify with Playwright that scrolling into turn 12 updates all four
+- [x] 8.1 Implement sticky prompts per section with stuck detection by sentinels and a two-line clamp while stuck; verify with Playwright that the next prompt pushes the stuck one off and an eight-line prompt shows two lines when stuck
+- [x] 8.2 Implement clicking a stuck prompt (scroll to the turn start) and the in-flow "Read more" collapse after four lines, remembered while the page is open; verify both in Playwright
+- [x] 8.3 Derive the current turn from the stuck prompt and drive the address, turn counter, turns list and files panel from it; verify with Playwright that scrolling into turn 12 updates all four
 
 ## 9. Tools, diagrams and code
 
@@ -78,9 +78,9 @@
 
 ## 12. Document page and CLI
 
-- [ ] 12.1 Implement daemon file documents: the watch on the directory while subscribed, replacement-safe, a gone-file state, relative assets served only below the file's directory, and piped snapshots; verify with tests for replace-on-save, deletion and a `../` escape attempt
-- [ ] 12.2 Build `document.html` (shared worker, Mermaid chunk and styles, headings list, live updates keeping scroll); verify with Playwright against a watched fixture file
-- [ ] 12.3 Rewrite the `mdp` CLI (`mdp <file>`, `--browser`, `--down`, `url`, `open`, stdin) on top of `--ensure`, and remove the per-file watcher and `watch.pid`; verify each README example runs as written
+- [x] 12.1 Implement daemon file documents: the watch on the directory while subscribed, replacement-safe, a gone-file state, relative assets served only below the file's directory, and piped snapshots; verify with tests for replace-on-save, deletion and a `../` escape attempt
+- [x] 12.2 Build `document.html` (shared worker, Mermaid chunk and styles, headings list, live updates keeping scroll); verify with Playwright against a watched fixture file
+- [x] 12.3 Rewrite the `mdp` CLI (`mdp <file>`, `--browser`, `--down`, `url`, `open`, stdin) on top of `--ensure`, and remove the per-file watcher and `watch.pid`; verify each README example runs as written
 
 ## 13. Docs and integration
 
