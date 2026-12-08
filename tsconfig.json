@@ -1,3 +1,19 @@
 {
-  "extends": "./.claude-plugin/types/tsconfig.json"
+  "//": "Types the mod (hooks/) against Claude Code's generated types in .claude-plugin/types (gitignored, absent in CI). Standalone rather than extending the generated tsconfig there, so tools that read this file (Vite, Vitest) don't fail when it is missing.",
+  "compilerOptions": {
+    "target": "es2023",
+    "lib": ["es2023"],
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "jsx": "react",
+    "jsxFactory": "h",
+    "jsxFragmentFactory": "Fragment",
+    "typeRoots": [".claude-plugin/types"],
+    "types": ["claude-code", "claude-code-tools", "claude-code-mcp"]
+  },
+  "include": ["hooks", "types", "tests"]
 }
