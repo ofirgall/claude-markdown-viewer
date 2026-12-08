@@ -1,0 +1,31 @@
+/* Base theme variables and page chrome, ported from web/app.css (adapted from nvim-md-preview, MIT). theme.css overrides the variables. */
+:root {
+  --bg:#0d1117;--panel:#161b22;--stroke:#30363d;--fg:#e6edf3;--fg-muted:#8b949e;
+  --link:#58a6ff;--code-bg:#1b2028;--blockquote-border:#3b434b;
+  --table-border:#30363d;--table-row-alt:rgba(255,255,255,.03);
+  --err-fg:#fecaca;--err-bg:rgba(239,68,68,.12);--err-border:rgba(239,68,68,.35);
+  --scroll-thumb:rgba(148,163,184,.35);--accent:#58a6ff;
+  --badge-bg:rgba(255,255,255,.06);--badge-fg:#8b949e;
+  --skeleton:rgba(255,255,255,.04);--skeleton-shine:rgba(255,255,255,.08);
+  --color-h1:#58a6ff;--color-h2:#a371f7;--color-h3:#3fb950;--color-h4:#39d2c0;--color-h5:#e3b341;--color-h6:#56d364;
+  --color-note:#4493f8;--color-tip:#3fb950;--color-important:#ab7df8;--color-warning:#d29922;--color-caution:#f85149;
+  --user-bg:rgba(163,113,247,.07);--assistant-mark:#c4b5fd;--w:.7;
+}
+[data-theme="light"] {
+  --bg:#fff;--panel:#f6f8fa;--stroke:#d0d7de;--fg:#1f2328;--fg-muted:#656d76;
+  --link:#0969da;--code-bg:#f6f8fa;--blockquote-border:#d0d7de;
+  --table-border:#d0d7de;--table-row-alt:rgba(0,0,0,.02);
+  --err-fg:#7f1d1d;--err-bg:rgba(239,68,68,.08);--err-border:#fecaca;
+  --scroll-thumb:rgba(100,116,139,.4);--accent:#0969da;
+  --badge-bg:rgba(0,0,0,.04);--badge-fg:#656d76;
+  --skeleton:rgba(0,0,0,.04);--skeleton-shine:rgba(0,0,0,.07);
+  --color-h1:#0969da;--color-h2:#8250df;--color-h3:#1a7f37;--color-h4:#0e8a7e;--color-h5:#9a6700;--color-h6:#1a7f37;
+  --color-note:#0969da;--color-tip:#1a7f37;--color-important:#8250df;--color-warning:#9a6700;--color-caution:#d1242f;
+  --user-bg:rgba(130,80,223,.06);--assistant-mark:#8250df;
+}
+*,*::before,*::after{box-sizing:border-box}
+[hidden]{display:none!important}
+html{height:100%;scrollbar-width:thin;scrollbar-color:var(--scroll-thumb) transparent}
+html,body{min-height:100%;margin:0;background:var(--bg);color:var(--fg);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif;
+  line-height:1.6;-webkit-font-smoothing:antialiased}

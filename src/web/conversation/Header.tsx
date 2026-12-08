@@ -1,0 +1,85 @@
+import { Show, createSignal, createEffect, type JSX } from 'solid-js'
+import type { Session } from './data/session'
+import { cycleWidth, setWidth, theme, toggleTheme, width } from './prefs'
+import {
+  filesOpen, follow, searchOpen, setFilesOpen, setFollow, setSearchOpen, setToolsOpen, setTurnsOpen, toolsOpen, turnsOpen,
+} from './ui'
+import {
+  BranchIcon, FilesIcon, FollowIcon, IdIcon, MoonIcon, PrIcon, SearchIcon, SunIcon, TurnsIcon, WidthIcon, WsIcon,
+} from './icons'
+
+function Chip(p: { cls: string; icon: JSX.Element; text: string; title: string; href?: string; onClick?: () => void; copied?: boolean }) {
+  const inner = (
+    <>
+      {p.icon}
+      <span>{p.text}</span>
+    </>
+  )
+  if (p.href) return <a class={`meta-chip ${p.cls}`} href={p.href} target="_blank" rel="noopener noreferrer" title={p.title}>{inner}</a>
+  if (p.onClick) return <button class={`meta-chip ${p.cls}`} classList={{ copied: p.copied }} title={p.title} onClick={p.onClick}>{inner}</button>
+  return <span class={`meta-chip ${p.cls}`} title={p.title}>{inner}</span>
+}
+
+const branchUrl = (repo: string, branch: string) => `${repo}/tree/${branch.split('/').map(encodeURIComponent).join('/')}`
+
+export function Header(p: { session: Session }) {
+  const idx = () => p.session.state.index
+  const meta = () => idx()?.meta ?? null
+  const id = () => meta()?.id || p.session.id
+  const title = () => idx()?.title || meta()?.title || 'Conversation'
+  const [copied, setCopied] = createSignal(false)
+  createEffect(() => { document.title = `${title()} - Markdown preview` })
+
+  const copyId = () => {
+    void navigator.clipboard?.writeText(id()).then(() => {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1200)
+    }, () => {})
+  }
+
+  return (
+    <header>
+      <button class="btn" classList={{ active: turnsOpen() }} title="Turns (t)" data-testid="turns-btn" onClick={() => setTurnsOpen(!turnsOpen())}><TurnsIcon /></button>
+      <h1 data-testid="title">{title()}</h1>
+      <div class="meta" data-testid="meta">
+        <Show when={meta()?.workspace}>{ws => (
+          <Chip cls="meta-ws" icon={<WsIcon />} text={ws().split('/').filter(Boolean).at(-1) || ws()} title={`Workspace: ${ws()}`} />
+        )}</Show>
+        <Show when={meta()?.branch}>{b => (
+          <Chip cls="meta-branch" icon={<BranchIcon />} text={b()} title={`Branch: ${b()}`} href={meta()!.repoUrl ? branchUrl(meta()!.repoUrl!, b()) : undefined} />
+        )}</Show>
+        <Show when={meta()?.pr && /^https?:\/\//.test(meta()!.pr!.url) ? meta()!.pr! : undefined}>{pr => {
+          const state = () => String(pr().state || '').toLowerCase()
+          return <Chip cls={`meta-pr pr-${state()}`} icon={<PrIcon />} text={`#${pr().number}`} title={`PR #${pr().number} (${state()}): ${pr().title}`} href={pr().url} />
+        }}</Show>
+        <Chip cls="meta-id" icon={<IdIcon />} text={id().slice(0, 8)} title={`Conversation ${id()}: click to copy`} onClick={copyId} copied={copied()} />
+      </div>
+      <Show when={p.session.state.status === 'offline' || p.session.state.status === 'connecting'}>
+        <span class="updated" data-testid="conn">{p.session.state.status === 'offline' ? 'offline, reconnecting…' : ''}</span>
+      </Show>
+      <button class="btn btn-text" classList={{ active: toolsOpen() }} title="Expand / collapse all tool calls (e)" data-testid="tools-btn" onClick={() => setToolsOpen(!toolsOpen())}>Tools</button>
+      <div class="width-ctl">
+        <button class="btn btn-text" classList={{ active: width() > 50 }} title="Content width: click for 50 / 70 / 95% (w), hover for a slider" data-testid="width-btn" onClick={cycleWidth}>
+          <WidthIcon />
+          <span data-testid="width-label">{width()}%</span>
+        </button>
+        <div class="width-pop">
+          <input type="range" min="50" max="100" step="1" value={width()} aria-label="Content width" data-testid="width-slider" onInput={e => setWidth(Number(e.currentTarget.value))} />
+        </div>
+      </div>
+      <button class="btn" classList={{ active: follow() }} title="Follow new messages (f)" data-testid="follow-btn" onClick={() => setFollow(!follow())}><FollowIcon /></button>
+      <Show when={(idx()?.files.length ?? 0) > 0}>
+        <div class="files-ctl">
+          <button class="btn btn-text" classList={{ active: filesOpen() }} title="Files Claude edited (F)" data-testid="files-btn" onClick={() => setFilesOpen(!filesOpen())}>
+            <FilesIcon />
+            <span>{idx()!.files.length}</span>
+          </button>
+        </div>
+      </Show>
+      <button class="btn" classList={{ active: searchOpen() }} title="Search (/ or Ctrl+F)" data-testid="search-btn" onClick={() => setSearchOpen(!searchOpen())}><SearchIcon /></button>
+      <button class="btn" title="Toggle light/dark" data-testid="theme-btn" onClick={toggleTheme}>
+        <Show when={theme() === 'dark'} fallback={<SunIcon />}><MoonIcon /></Show>
+      </button>
+    </header>
+  )
+}

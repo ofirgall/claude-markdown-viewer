@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path, { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { spawn } from "node:child_process";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { spawn, spawnSync } from "node:child_process";
 import http from "node:http";
 import crypto, { createHash } from "node:crypto";
 import net from "node:net";
@@ -1076,6 +1076,62 @@ var SessionStore = class {
 		while (m.size > this.lruMax) m.delete(m.keys().next().value);
 	}
 };
+// src/daemon/open.ts
+function inHerdr() {
+	return !!(process.env.HC_TERMINAL_SOCKET || process.env.HERDR_APP_HOME) && spawnSync("herdr-app", ["--version"], { stdio: "ignore" }).error === void 0;
+}
+function openUrl(url, { browser = false, down = false } = {}) {
+	if (!browser && inHerdr()) {
+		const args = JSON.stringify({
+			direction: down ? "down" : "right",
+			mod: "@web",
+			props: { url },
+			focus: false
+		});
+		const r = spawnSync("herdr-app", [
+			"do",
+			"pane.split",
+			args
+		], { encoding: "utf8" });
+		if (r.status === 0 && !/error|no mod/i.test(r.stdout + r.stderr)) {
+			let pane;
+			try {
+				pane = JSON.parse(r.stdout).pane;
+			} catch {}
+			return {
+				how: "herdr",
+				pane
+			};
+		}
+	}
+	const [cmd, ...args] = process.platform === "darwin" ? ["open", url] : process.platform === "win32" ? [
+		"cmd",
+		"/C",
+		"start",
+		"",
+		url
+	] : ["xdg-open", url];
+	spawn(cmd, args, {
+		stdio: "ignore",
+		detached: true
+	}).unref();
+	return { how: "browser" };
+}
+function openCommand(argv) {
+	const flags = new Set(argv.filter((a) => a.startsWith("--")));
+	const target = argv.find((a) => !a.startsWith("--"));
+	if (!target) {
+		console.error("usage: mdp open <url|path> [--browser] [--down]");
+		return 2;
+	}
+	const url = /^[a-z][\w+.-]*:/i.test(target) ? target : pathToFileURL(path.resolve(target)).href;
+	const { how, pane } = openUrl(url, {
+		browser: flags.has("--browser"),
+		down: flags.has("--down")
+	});
+	console.log(`opened in ${how}${pane ? ` (pane ${pane})` : ""}: ${url.replace(/([?&]k=)[^&#]*/, "$1…")}`);
+	return 0;
+}
 // src/daemon/compress.ts
 var gzip = promisify(zlib.gzip);
 var brotli = promisify(zlib.brotliCompress);
@@ -1829,8 +1885,9 @@ function opt(argv, name) {
 	return i >= 0 ? argv[i + 1] : void 0;
 }
 async function main(argv) {
+	if (argv[0] === "open") return openCommand(argv.slice(1));
 	if (argv[0] !== "daemon") {
-		console.error("usage: mdp daemon [--ensure] [--run-dir D] [--version X] [--idle-ms N]");
+		console.error("usage: mdp daemon [--ensure] [--run-dir D] [--version X] [--idle-ms N]\n       mdp open <url|path> [--browser] [--down]");
 		return 2;
 	}
 	const runDir = opt(argv, "--run-dir") ?? defaultRunDir();

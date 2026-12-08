@@ -1,261 +1,63 @@
-import type { EngineInterface, PluginOptions, Register, SessionMessage } from 'claude-code'
-import { themeCss } from './themes'
+import type { EngineInterface, Register } from 'claude-code'
+import { createPusher, mirror, type PostResult, type PusherDeps } from './push'
 
-// Writes the conversation as Markdown to ~/.claude/markdown-preview/<session>/,
-// along with data.js, which the page in web/ (styled after
-// github.com/ywsrock/nvim-md-preview), opened as a file:// page, reloads every
-// second and re-renders. A file:// page can't fetch() files but can load
-// scripts, so no server is needed.
+// Pushes the conversation to the preview daemon (dist/mdp.mjs) over its Unix
+// socket: the mod diffs $.session.messages() against what the daemon has
+// acknowledged and sends the changed tail (push.ts). The page, the model and
+// the storage live in the daemon; /mdp opens its page.
 
 const COMMAND = 'mdp'
-const ASSETS = ['index.html', 'app.css', 'app.js']
-const TOOL_TEXT_MAX = 4000
-const INPUT_MAX = 2000
-const FILE_MAX = 3_500_000 // data.js escapes it as JSON: stay under $.fs.write's 4 MiB
 
-let dir: string | undefined
-let url: string | undefined // the page, as a file:// URL
-let lastWritten = ''
-let writing: Promise<void> = Promise.resolve()
 let home = ''
-let settings: PluginOptions = {}
-let pollTimer: { cancel: () => void } | undefined
+let runDir = ''
+let info: { port: number; token: string } | undefined
+let sessionId = ''
+let pluginVersion = '0.0.0'
 
-const fence = (body: string, lang = '') => {
-  const longest = Math.max(2, ...(body.match(/`+/g) ?? []).map(s => s.length))
-  const f = '`'.repeat(longest + 1)
-  return `${f}${lang}\n${body}\n${f}`
+const sockPath = () => `${runDir}/ingest.sock`
+
+async function readVersion($: EngineInterface, root: string): Promise<string> {
+  return $.fs.read(`${root}/.claude-plugin/plugin.json`).then(t => String(JSON.parse(t).version ?? '0.0.0'), () => '0.0.0')
 }
 
-const clip = (s: string, max: number) =>
-  s.length > max ? `${s.slice(0, max)}\n… (${s.length - max} more chars)` : s
-
-const clean = (s: string) =>
-  s
-    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '')
-    .replace(/<\/?(command-name|command-message|command-args|local-command-stdout)>/g, '')
-    .trim()
-
-const oneLine = (s: string, max = 70) => {
-  const line = s.replace(/\s+/g, ' ').trim()
-  return line.length > max ? `${line.slice(0, max - 1)}…` : line
-}
-
-const toolLabel = (tool: string, input: Record<string, unknown>) => {
-  const pick =
-    input.command ?? input.file_path ?? input.pattern ?? input.url ?? input.query ??
-    input.description ?? input.skill ?? input.prompt
-  return typeof pick === 'string' ? `${tool} — ${oneLine(pick, 80)}` : tool
-}
-
-const escapeSummary = (s: string) =>
-  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-
-// Push a message's own headings below the turn (##) and Claude (###) levels,
-// leaving fenced code alone, so the TOC lists only turns.
-function demoteHeadings(text: string): string {
-  let fence: string | undefined
-  return text
-    .split('\n')
-    .map(line => {
-      const open = /^\s{0,3}(`{3,}|~{3,})/.exec(line)?.[1]
-      if (open) {
-        if (!fence) fence = open
-        else if (open[0] === fence[0] && open.length >= fence.length) fence = undefined
-        return line
-      }
-      if (fence) return line
-      const h = /^(\s{0,3})(#{1,6})(\s|$)/.exec(line)
-      if (!h) return line
-      const level = h[2]!.length + 3
-      const rest = line.slice(h[0].length - h[3]!.length)
-      // past h6 there is no level left: mark the heading so the page can set it apart
-      if (level > 6) return `${h[1]}######${rest.trim() ? ` <span class="h-deep"></span>${rest.slice(1)}` : rest}`
-      return `${h[1]}${'#'.repeat(level)}${rest}`
-    })
-    .join('\n')
-}
-
-function toMarkdown(messages: readonly SessionMessage[], title: string): string {
-  const out: string[] = [`# ${title}`, '']
-  let turn = 0
-
-  for (const m of messages) {
-    if (m.role === 'user') {
-      const text = clean(m.text)
-      if (!text) continue // tool results only: shown with their tool use
-      turn++
-      // The heading splits turns and names them in the turn list; the page
-      // hides it and shows the prompt itself, in a block of its own.
-      out.push(
-        // the whole prompt on one line: the page cuts it where its box ends
-        `## ${turn}. ${oneLine(text, 400) || 'User'}`,
-        '',
-        '<div class="user-prompt">',
-        '',
-        demoteHeadings(text),
-        '',
-        '</div>',
-        '',
-      )
-      continue
-    }
-
-    const text = m.text.trim()
-    // each of Claude's messages in a block the page marks with a bullet, as Claude Code does
-    if (text) out.push('<div class="assistant-msg">', '', demoteHeadings(text), '', '</div>', '')
-
-    for (const t of m.toolUses) {
-      const icon = t.isError ? '❌' : t.text === undefined && t.result === undefined ? '⏳' : '🔧'
-      out.push(
-        `<details class="tool"><summary>${icon} ${escapeSummary(toolLabel(t.tool, t.input))}</summary>`,
-        '',
-        fence(clip(JSON.stringify(t.input, null, 2), INPUT_MAX), 'json'),
-        '',
-      )
-      const result =
-        t.text ?? (t.result === undefined ? undefined : JSON.stringify(t.result, null, 2))
-      if (result !== undefined && result.trim()) {
-        out.push(fence(clip(result, TOOL_TEXT_MAX)), '')
-      }
-      out.push('</details>', '')
-    }
-  }
-
-  let md = out.join('\n')
-  if (md.length > FILE_MAX) {
-    md = `# ${title}\n\n> [!NOTE]\n> Older messages trimmed to fit.\n\n${md.slice(md.length - FILE_MAX)}`
-  }
-  return md
-}
-
-// ---- the files Claude changed: each with the turns that changed it. The
-// page lists them, and opens the Markdown ones from copies the mod keeps in
-// files/<hash>.js (a file:// page can load scripts, not read files).
-const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
-const MD_FILE = /\.(md|markdown|mdx)$/i
-const COPY_MAX = 2_000_000
-type EditedFile = { path: string; turns: number[]; edits: number; isMarkdown: boolean; copy?: string }
-
-function editedFiles(messages: readonly SessionMessage[]): EditedFile[] {
-  const files = new Map<string, EditedFile>()
-  let turn = 0
-  for (const m of messages) {
-    if (m.role === 'user') {
-      if (clean(m.text)) turn++
-      continue
-    }
-    for (const t of m.toolUses) {
-      if (!EDIT_TOOLS.has(t.tool) || t.isError) continue
-      const path = t.input.file_path ?? t.input.notebook_path
-      if (typeof path !== 'string' || !path) continue
-      const f = files.get(path) ?? { path, turns: [], edits: 0, isMarkdown: MD_FILE.test(path) }
-      f.edits++
-      if (f.turns.at(-1) !== turn) f.turns.push(turn)
-      files.set(path, f)
-    }
-  }
-  return [...files.values()]
-}
-
-// Copy each edited Markdown file the page may open, when its text changed.
-const copied = new Map<string, string>()
-async function copyMarkdown($: EngineInterface, target: string, files: EditedFile[]) {
-  for (const f of files) {
-    if (!f.isMarkdown) continue
-    const name = `files/${hashOf(f.path).toString(36)}.js`
-    const text = await $.fs.read(f.path).catch(() => undefined)
-    if (text === undefined || text.length > COPY_MAX) continue
-    f.copy = name
-    const stamp = `${hashOf(text)}:${text.length}`
-    if (copied.get(f.path) === stamp) continue
-    await $.fs.write(`${target}/${name}`, `window.__mdpFile(${JSON.stringify({ path: f.path, md: text })});\n`)
-    copied.set(f.path, stamp)
-  }
-}
-
-const hashOf = (s: string) => {
-  let h = 0
-  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0
-  return h
-}
-
-// The user's own stylesheet, read fresh each sync so edits to it show up;
-// empty when there is none.
-async function customCss($: EngineInterface): Promise<string> {
-  const set = typeof settings.customCss === 'string' ? settings.customCss.trim() : ''
-  const path = set ? set.replace(/^~(?=\/)/, home) : `${home}/.claude/markdown-preview/custom.css`
-  try {
-    return await $.fs.read(path)
-  } catch {
-    return set ? `/* markdown-preview: could not read ${path.replace(/\*\//g, '')} */\n` : ''
-  }
-}
-
-// The page's own files (index.html, app.css, app.js) live once, in
-// ~/.claude/markdown-preview/_assets/, shared by every conversation's page:
-// a session's folder holds only a stub index.html that sends the browser to
-// ../_assets/index.html?s=<session>, plus that session's theme.css,
-// custom.css, data.js and file copies. So whichever session is running
-// updates the page for every open preview, including ones whose session has
-// ended. version.js names the files' version and the plugin version that
-// wrote them; a page reloads when it changes, and a session never replaces
-// files written by a newer plugin version (another profile may run one).
-const SHARED = '_assets'
-const stub = (id: string) => `<!DOCTYPE html>
-<meta charset="UTF-8">
-<title>Markdown Preview</title>
-<script>location.replace('../${SHARED}/index.html?s=${encodeURIComponent(id)}' + location.hash)</script>
-`
-
-// The session's own files: the stub, theme.css from the mod's settings and
-// the user's custom.css. data.js carries their version, so an open page
-// reloads when they change.
-let assetsVersion = ''
-async function syncAssets($: EngineInterface, target: string) {
-  const id = target.split('/').at(-1)!
-  const files: Record<string, string> = {
-    'index.html': stub(id),
-    'theme.css': themeCss(settings),
-    'custom.css': await customCss($),
-  }
-  const version = hashOf(Object.values(files).join('\0')).toString(36)
-  if (version === assetsVersion) return
-  for (const [name, text] of Object.entries(files)) await $.fs.write(`${target}/${name}`, text)
-  assetsVersion = version
-}
-
-// The shared files, from the newest installed plugin version; edits to web/
-// alone do not reload the module, so this runs on a timer too. index.html's
-// links carry the version so the browser cannot keep a stale copy.
-let sharedVersion = ''
-async function syncShared($: EngineInterface) {
+// Start the daemon if none answers (from the newest installed root) and learn
+// its port and token.
+async function ensureDaemon($: EngineInterface): Promise<typeof info> {
   const root = await newestRoot($)
-  const files = await Promise.all(ASSETS.map(name => $.fs.read(`${root}/web/${name}`)))
-  const plugin = await $.fs.read(`${root}/.claude-plugin/plugin.json`)
-    .then(t => String(JSON.parse(t).version ?? ''), () => '')
-  const version = hashOf(files.join('\0')).toString(36)
-  if (version === sharedVersion) return
-  const dir = `${home}/.claude/markdown-preview/${SHARED}`
-  const there = await $.fs.read(`${dir}/version.js`).then(t => {
-    const m = /__mdpAssets\((.*)\)/.exec(t)
-    return m ? JSON.parse(m[1]!) as { version?: string; plugin?: string } : {}
-  }, () => ({} as { version?: string; plugin?: string }))
-  if (there.version !== version && !(there.plugin && SEMVER.test(there.plugin) && SEMVER.test(plugin) && newer(there.plugin, plugin))) {
-    for (const [i, name] of ASSETS.entries()) {
-      const text = name === 'index.html'
-        ? files[i]!.replace(/(href|src)="((?:app)\.(?:css|js))"/g, `$1="$2?v=${version}"`)
-        : files[i]!
-      await $.fs.write(`${dir}/${name}`, text)
-    }
-    await $.fs.write(`${dir}/version.js`, `window.__mdpAssets && window.__mdpAssets(${JSON.stringify({ version, plugin })});\n`)
-  }
-  sharedVersion = version
+  pluginVersion = await readVersion($, root)
+  const r = await $.process.run(['node', `${root}/dist/mdp.mjs`, 'daemon', '--ensure', '--version', pluginVersion], { timeoutMs: 20_000 })
+  if (r.exitCode !== 0) throw new Error(`mdp --ensure exited ${r.exitCode}: ${(r.stderr ?? '').trim().slice(0, 200)}`)
+  const parsed = JSON.parse(r.stdout.trim().split('\n').at(-1) ?? '')
+  info = { port: Number(parsed.port), token: String(parsed.token) }
+  return info
 }
 
-// The page's files come from the newest version of the plugin installed next
+// ---- the old file:// page: a shared _assets/app.js that loaded every
+// conversation's data.js. Replaced once by a notice, and version.js changed so
+// pages still open reload into it.
+const MOVED = 'mdp-moved-notice'
+const NOTICE_JS = `/* ${MOVED} */
+(function () {
+  function show() {
+    document.title = 'Markdown Preview moved';
+    document.body.innerHTML = '<div style="font:16px/1.6 system-ui,sans-serif;max-width:32em;margin:20vh auto;padding:0 1em;text-align:center">' +
+      '<h2>This preview moved</h2><p>Run <code>/mdp</code> in Claude Code to open the new one.</p></div>';
+  }
+  window.__mdpData = function () {}; window.__mdpAssets = function () {}; window.__mdpFile = function () {};
+  if (document.body) show(); else document.addEventListener('DOMContentLoaded', show);
+})();
+`
+async function replaceOldAssets($: EngineInterface) {
+  const dir = `${home}/.claude/markdown-preview/_assets`
+  const js = await $.fs.read(`${dir}/app.js`).catch(() => undefined)
+  if (js === undefined || js.includes(MOVED)) return
+  await $.fs.write(`${dir}/app.js`, NOTICE_JS)
+  await $.fs.write(`${dir}/version.js`, `window.__mdpAssets && window.__mdpAssets(${JSON.stringify({ version: MOVED, plugin: pluginVersion })});\n`)
+}
+
+// The daemon and CLI come from the newest version of the plugin installed next
 // to the running one (cache/<marketplace>/markdown-preview/<version>/), so an
-// update reaches an open page without restarting the session. A plugin loaded
+// update reaches the daemon without restarting the session. A plugin loaded
 // from a folder that is not a version (a local checkout) uses its own files.
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)$/
 const semver = (v: string) => (SEMVER.exec(v) ?? []).slice(1).map(Number)
@@ -273,7 +75,7 @@ async function newestRoot($: EngineInterface): Promise<string> {
   try {
     for (const entry of await $.fs.list(parent)) {
       if (entry.kind !== 'dir' || !SEMVER.test(entry.name) || !newer(entry.name, best)) continue
-      if (await $.fs.exists(`${parent}/${entry.name}/web/app.js`)) best = entry.name
+      if (await $.fs.exists(`${parent}/${entry.name}/dist/mdp.mjs`)) best = entry.name
     }
   } catch { return root }
   return `${parent}/${best}`
@@ -294,7 +96,6 @@ let meta: Meta | undefined
 let metaAt = 0
 let prKey = '' // branch the PR was looked up for, and when
 let prAt = 0
-let lastMd = ''
 const META_MS = 5_000
 const PR_MS = 120_000
 
@@ -332,9 +133,9 @@ const webUrl = (remote: string | null) => {
   return m ? `https://${m[1]}/${m[2]}` : null
 }
 
-async function readMeta($: EngineInterface): Promise<Meta> {
+async function readMeta($: EngineInterface, force = false): Promise<Meta> {
   const now = await $.clock.now()
-  if (meta && now - metaAt < META_MS) return meta
+  if (meta && !force && now - metaAt < META_MS) return meta
   const [id, cwd, repo] = await Promise.all([$.session.id(), $.session.cwd(), $.session.repo().catch(() => null)])
   const [title, branchOut] = await Promise.all([
     readTitle($, id),
@@ -359,25 +160,37 @@ async function readMeta($: EngineInterface): Promise<Meta> {
   return meta
 }
 
-async function refresh($: EngineInterface) {
-  if (!dir) return
-  const target = dir
-  writing = writing.then(async () => {
-    await syncAssets($, target)
-    const [messages, cwd, info] = await Promise.all([$.session.messages(), $.session.cwd(), readMeta($)])
-    const name = cwd.split('/').filter(Boolean).at(-1) ?? cwd
-    const md = toMarkdown(messages, info.title || `Conversation · ${name}`)
-    const files = editedFiles(messages)
-    await copyMarkdown($, target, files)
-    const data = `window.__mdpData(${JSON.stringify({ version: assetsVersion, meta: info, md, files, home })});\n`
-    if (data === lastWritten) return
-    await $.fs.write(`${target}/data.js`, data)
-    if (md !== lastMd) await $.fs.write(`${target}/conversation.md`, md)
-    lastWritten = data
-    lastMd = md
-  }).catch(err => $.ui.log(`write failed: ${String(err)}`, { to: 'debug' }))
-  await writing
+// The user's theme options, sent when they change (the daemon serves the CSS).
+let settings: Readonly<Record<string, unknown>> = {}
+const optionsOf = () => {
+  const o: Record<string, unknown> = {}
+  for (const k of ['theme', 'inlineCodeColor', 'strongColor', 'customCss']) if (settings[k] !== undefined) o[k] = settings[k]
+  return o
 }
+
+// `$` is only ever used as $.noun.event(...) inside a hook, so each hook
+// builds the pusher's dependencies from its own handle.
+const pusher = createPusher()
+const depsOf = ($: EngineInterface): PusherDeps => ({
+  session: async () => sessionId,
+  messages: async () => (await $.session.messages()).map(mirror),
+  meta: async force => readMeta($, force),
+  options: optionsOf,
+  version: () => pluginVersion,
+  post: async body => {
+    const r = await $.http.fetch('http://mdp/ingest', {
+      method: 'POST',
+      socketPath: sockPath(),
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    let json: { seq?: number } = {}
+    try { json = JSON.parse(r.text) } catch { /* not JSON: report the status */ }
+    return { status: r.status, seq: json.seq } satisfies PostResult
+  },
+  reensure: async () => { await ensureDaemon($) },
+  log: line => void $.ui.log(`markdown-preview: ${line}`, { to: 'debug' }),
+})
 
 export const register: Register = (on, options) => {
   settings = options ?? {}
@@ -389,58 +202,52 @@ export const register: Register = (on, options) => {
       description: 'Open the live Markdown preview of this conversation (in herdr-app, else the browser; --browser: the browser)',
     })
 
-    const [{ stdout }, id] = await Promise.all([
+    const [h, rd, id] = await Promise.all([
       $.process.run(['printenv', 'HOME']),
+      $.process.run(['printenv', 'MDP_RUN_DIR']).catch(() => ({ stdout: '' })),
       $.session.id(),
     ])
-    home = stdout.trim()
-    dir = `${home}/.claude/markdown-preview/${id}`
-    lastWritten = ''
-    lastMd = ''
-    copied.clear()
-    assetsVersion = ''
-    sharedVersion = ''
-    url = `file://${dir.split('/').map(encodeURIComponent).join('/')}/index.html`
+    home = h.stdout.trim()
+    runDir = rd.stdout.trim() || `${home}/.claude/markdown-preview/run`
+    sessionId = id
+    pusher.reset()
 
-    await Promise.all([syncAssets($, dir), syncShared($).catch(() => {})])
-    void refresh($)
-    // pick up a newer installed version (or edits to web/, theme or
-    // custom.css) while idle; the page reloads itself when version.js or
-    // data.js names new files
-    pollTimer?.cancel()
-    pollTimer = $.clock.every(5000, () => {
-      const before = assetsVersion
-      void syncShared($).catch(() => {})
-      void syncAssets($, dir!).then(() => { if (assetsVersion !== before) void refresh($) }, () => {})
-    })
-
+    try {
+      await ensureDaemon($)
+    } catch (err) {
+      $.ui.log(`markdown-preview: could not start the daemon: ${String(err)}`, { to: 'debug' })
+    }
+    await replaceOldAssets($).catch(err => $.ui.log(`markdown-preview: old page notice: ${String(err)}`, { to: 'debug' }))
+    void pusher.request(depsOf($))
     return started
   })
 
   on('command.run', { command: COMMAND }, async ($, e) => {
-    if (!url) return { text: 'The preview is not set up yet: try again in a moment.' }
+    if (!sessionId) return { text: 'The preview is not set up yet: try again in a moment.' }
     // `/mdp --browser` (or `browser`) skips the herdr-app pane
     const browser = (e.args ?? '').trim().split(/\s+/).some(w => w === '--browser' || w === 'browser' || w === '-b')
-    await refresh($)
-    // mdp opens it in a herdr-app web pane when Claude runs inside
-    // herdr-app, else in the browser; plain `open` if node is missing
+    let d: typeof info
+    try { d = await ensureDaemon($) } catch (err) { return { text: `Could not start the preview daemon: ${String(err)}` } }
+    await pusher.request(depsOf($)) // the session exists on the daemon before the page opens
+    const url = `http://127.0.0.1:${d!.port}/s/${sessionId}?k=${d!.token}`
+    // mdp opens it in a herdr-app web pane when Claude runs inside herdr-app, else in the browser
     const root = await newestRoot($)
-    const viaCli = await $.process.run(['node', `${root}/bin/mdp.mjs`, 'open', url, ...(browser ? ['--browser'] : [])])
+    const opened = await $.process.run(['node', `${root}/dist/mdp.mjs`, 'open', url, ...(browser ? ['--browser'] : [])])
       .then(r => r.exitCode === 0 ? r.stdout.trim() : null, () => null)
-    if (viaCli) return { text: viaCli }
-    const opened = await $.process.run(['open', url]).then(r => r.exitCode === 0, () => false)
-    return { text: opened ? `Opened ${url}` : `Open ${url} in your browser.` }
+    if (opened) return { text: opened }
+    const fallback = await $.process.run(['open', url]).then(r => r.exitCode === 0, () => false)
+    return { text: fallback ? 'Opened the preview in the browser.' : `Open ${url} in your browser.` }
   })
 
   on('tool.call', async ($, e, next) => {
     const ran = await next(e)
-    void refresh($)
+    void pusher.request(depsOf($))
     return ran
   })
 
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
-    if (e.agentId === undefined) void refresh($)
+    if (e.agentId === undefined) void pusher.request(depsOf($), { ended: true })
     return done
   })
 }

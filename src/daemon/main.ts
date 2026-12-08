@@ -1,6 +1,6 @@
 // mdp: `mdp daemon` runs the preview daemon in the foreground;
 // `mdp daemon --ensure` starts one detached if none answers and prints
-// {port, token, version} as JSON.
+// {port, token, version} as JSON; `mdp open <url|path> [--browser] [--down]` opens a page.
 // Options: --run-dir D (env MDP_RUN_DIR), --version X (env MDP_VERSION, else
 // the plugin.json next to this script), --idle-ms N (env MDP_IDLE_MS),
 // --sessions-dir D (env MDP_SESSIONS_DIR; default ~/.claude/markdown-preview/sessions),
@@ -12,6 +12,7 @@ import { createDaemon, ensure, DEFAULT_IDLE_MS } from './lifecycle.ts'
 import { AlreadyRunning } from './lock.ts'
 import { defaultRunDir } from './run.ts'
 import { SessionStore } from './store.ts'
+import { openCommand } from './open.ts'
 import { registerRoutes } from './routes.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -29,7 +30,8 @@ function opt(argv: string[], name: string): string | undefined {
 }
 
 export async function main(argv: string[]): Promise<number> {
-  if (argv[0] !== 'daemon') { console.error('usage: mdp daemon [--ensure] [--run-dir D] [--version X] [--idle-ms N]'); return 2 }
+  if (argv[0] === 'open') return openCommand(argv.slice(1))
+  if (argv[0] !== 'daemon') { console.error('usage: mdp daemon [--ensure] [--run-dir D] [--version X] [--idle-ms N]\n       mdp open <url|path> [--browser] [--down]'); return 2 }
   const runDir = opt(argv, '--run-dir') ?? defaultRunDir()
   const version = opt(argv, '--version') ?? process.env.MDP_VERSION ?? pluginVersion()
   const idle = Number(opt(argv, '--idle-ms') ?? process.env.MDP_IDLE_MS)

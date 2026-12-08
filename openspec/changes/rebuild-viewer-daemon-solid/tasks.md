@@ -32,16 +32,16 @@
 
 ## 5. Mod rewrite
 
-- [ ] 5.1 Rewrite `hooks/register.tsx`: on `session.start`, run `--ensure` from the newest installed root (reuse `newestRoot`); on `tool.call`/`turn.complete`, diff messages against the last acknowledged state and push coalesced deltas (one in flight, latest wins), resyncing on 409; verify with the plugin loaded via `--plugin-dir`, so a session's turns appear through `GET /api/s/<id>/index`
-- [ ] 5.2 Keep the throttled meta lookups (title from the transcript, branch, PR) and send them only when they change; send theme options; verify the index's meta matches the session
-- [ ] 5.3 Make `/mdp` (and `--browser`) ensure the daemon and open `/s/<id>` through `mdp open`; verify in herdr-app and in a browser
-- [ ] 5.4 Remove the writing of `data.js`, `conversation.md`, per-session assets and `_assets`, and replace the old shared `_assets/app.js` once with a "This preview moved: run /mdp" page; verify that an old open page shows the notice
-- [ ] 5.5 Add the `mdp push` fallback over stdin only if 1.2 showed the socket fetch is refused; verify the mod uses it when the fetch fails
+- [x] 5.1 Rewrite `hooks/register.tsx`: on `session.start`, run `--ensure` from the newest installed root (reuse `newestRoot`); on `tool.call`/`turn.complete`, diff messages against the last acknowledged state and push coalesced deltas (one in flight, latest wins), resyncing on 409; verify with the plugin loaded via `--plugin-dir`, so a session's turns appear through `GET /api/s/<id>/index`
+- [x] 5.2 Keep the throttled meta lookups (title from the transcript, branch, PR) and send them only when they change; send theme options; verify the index's meta matches the session
+- [x] 5.3 Make `/mdp` (and `--browser`) ensure the daemon and open `/s/<id>` through `mdp open`; verify in herdr-app and in a browser
+- [x] 5.4 Remove the writing of `data.js`, `conversation.md`, per-session assets and `_assets`, and replace the old shared `_assets/app.js` once with a "This preview moved: run /mdp" page; verify that an old open page shows the notice
+- [x] 5.5 Add the `mdp push` fallback over stdin only if 1.2 showed the socket fetch is refused; verify the mod uses it when the fetch fails (not needed per 1.2: the socket fetch works; a failed push logs to debug, re-runs `--ensure` once and retries on the next hook)
 
 ## 6. Page foundation
 
-- [ ] 6.1 Build the conversation shell: Solid app, header (title, workspace, branch link, PR, copyable id), theme and custom CSS loading, light/dark toggle and content width remembered; verify with a Playwright test against a fixture session
-- [ ] 6.2 Implement the data layer: index store, per-turn records (`unloaded | loading | data`), turn fetch by rev, the SSE client with backoff, `since` catch-up and reload on `version`; verify with Playwright: kill and restart the daemon, and the page catches up without a full reload
+- [x] 6.1 Build the conversation shell: Solid app, header (title, workspace, branch link, PR, copyable id), theme and custom CSS loading, light/dark toggle and content width remembered; verify with a Playwright test against a fixture session
+- [x] 6.2 Implement the data layer: index store, per-turn records (`unloaded | loading | data`), turn fetch by rev, the SSE client with backoff, `since` catch-up and reload on `version`; verify with Playwright: kill and restart the daemon, and the page catches up without a full reload
 - [x] 6.3 Implement the Markdown worker (marked plus highlight.js, block keys from source hashes) and main-thread sanitize and insert per block; verify with unit tests on block keys and a Playwright check that no long task over 50 ms occurs while rendering a fixture turn with large code blocks
 - [x] 6.4 Port alerts, heading demotion display, anchors, external link targets, code language badge and copy; verify against today's rendering on a fixture with each feature
 

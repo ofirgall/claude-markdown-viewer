@@ -3,6 +3,8 @@ import { defineConfig } from '@playwright/test'
 export default defineConfig({
   testDir: 'e2e',
   testMatch: '**/*.spec.ts',
+  globalSetup: './e2e/global-setup.ts',
+  workers: 1,
   use: { baseURL: 'http://127.0.0.1:4789' },
   projects: [{ name: 'chromium', use: { browserName: 'chromium' } }],
   webServer: {

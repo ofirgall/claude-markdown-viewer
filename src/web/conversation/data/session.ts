@@ -1,0 +1,222 @@
+// Session data layer (design D6): the index store, per-turn records (unloaded | loading | data),
+// loading by rev, and live updates from SSE. The virtual list reads it through `useTurn`.
+import { batch, createEffect, createRoot, type Accessor } from 'solid-js'
+import { createStore, produce, reconcile } from 'solid-js/store'
+import type { Item, SessionIndex, Turn } from '../../../shared/model'
+import { connectEvents, type SseClient, type SseStatus } from './sse'
+
+export type TurnRecord =
+  | { state: 'unloaded' }
+  | { state: 'loading'; /** rev wanted */ rev: number }
+  | { state: 'data'; rev: number; turn: Turn; /** a newer rev is being fetched */ stale: boolean }
+
+const UNLOADED: TurnRecord = { state: 'unloaded' }
+
+export interface SessionState {
+  /** null until the first index arrives */
+  index: SessionIndex | null
+  /** 'missing' while the daemon has no such session yet (it is retried) */
+  status: SseStatus | 'missing'
+  turns: Record<number, TurnRecord>
+}
+
+export interface Session {
+  readonly id: string
+  state: SessionState
+  /** Reactive record of turn `n`; reading it while `unloaded` starts the load. */
+  useTurn(n: number | Accessor<number>): Accessor<TurnRecord>
+  /** Load turn n if it is unloaded (no-op otherwise). */
+  ensureLoaded(n: number): void
+  /** Called for style events and (re)connect; see theme.ts. */
+  onStyle(fn: () => void): void
+  /** Called on every live/turn update that adds or changes items (for the "N new" pill later). */
+  onActivity(fn: (e: { n: number; live: boolean }) => void): void
+  close(): void
+}
+
+export interface SessionOptions {
+  fetch?: typeof fetch
+  maxConcurrent?: number
+  reload?: () => void
+  minDelay?: number
+  maxDelay?: number
+}
+
+export function createSession(id: string, opts: SessionOptions = {}): Session {
+  const doFetch = opts.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a))
+  const maxConcurrent = opts.maxConcurrent ?? 6
+  const base = `/api/s/${encodeURIComponent(id)}`
+  const [state, setState] = createStore<SessionState>({ index: null, status: 'connecting', turns: {} })
+  const styleFns: (() => void)[] = []
+  const activityFns: ((e: { n: number; live: boolean }) => void)[] = []
+  let sse: SseClient | undefined
+  let closed = false
+
+  // ---- fetching turns, a few at a time, latest request per turn wins
+  const gen = new Map<number, number>()
+  const queue: (() => void)[] = []
+  let running = 0
+  const pump = () => {
+    while (running < maxConcurrent && queue.length) {
+      running++
+      queue.shift()!()
+    }
+  }
+
+  const wantedRev = (n: number): number | undefined => {
+    const t = state.index?.turns[n - 1]
+    return t && t.n === n && t.sealed ? t.rev : undefined
+  }
+
+  function fetchTurn(n: number, rev: number | undefined): void {
+    const g = (gen.get(n) ?? 0) + 1
+    gen.set(n, g)
+    queue.push(async () => {
+      try {
+        // sealed turns are immutable per rev; the live turn is fetched without one
+        const res = await doFetch(`${base}/t/${n}${rev !== undefined ? `?rev=${rev}` : ''}`)
+        if (!res.ok) throw new Error(`turn ${n}: ${res.status}`)
+        const turn = (await res.json()) as Turn
+        if (closed || gen.get(n) !== g) return
+        const cur = state.turns[n]
+        // a live event that raced ahead of this response wins
+        if (cur?.state === 'data' && cur.rev > turn.rev) return
+        setState('turns', n, { state: 'data', rev: turn.rev, turn, stale: false })
+      } catch {
+        // stay `loading`/`stale` for a moment, then fall back so the next read retries
+        setTimeout(() => {
+          if (closed || gen.get(n) !== g) return
+          const cur = state.turns[n]
+          if (cur?.state === 'data') setStale(n, false)
+          else setState('turns', n, UNLOADED)
+        }, 2000)
+      } finally {
+        running--
+        pump()
+      }
+    })
+    pump()
+  }
+
+  const setStale = (n: number, stale: boolean) =>
+    setState('turns', n, produce(r => { if (r.state === 'data') r.stale = stale }))
+
+  function load(n: number): void {
+    setState('turns', n, { state: 'loading', rev: wantedRev(n) ?? 0 })
+    fetchTurn(n, wantedRev(n))
+  }
+
+  function refetch(n: number): void {
+    const cur = state.turns[n]
+    if (!cur || cur.state === 'unloaded') return
+    if (cur.state === 'data') setStale(n, true)
+    fetchTurn(n, wantedRev(n))
+  }
+
+  // ---- event handlers
+  const applyIndex = (idx: SessionIndex) => {
+    batch(() => {
+      setState('index', reconcile(idx, { key: 'n', merge: true }))
+      // a sealed turn whose rev moved (resync, compaction) is fetched again; one that vanished is dropped
+      for (const k of Object.keys(state.turns)) {
+        const n = Number(k)
+        const t = idx.turns[n - 1]
+        const rec = state.turns[n]!
+        if (!t || t.n !== n) {
+          gen.set(n, (gen.get(n) ?? 0) + 1)
+          setState('turns', n, UNLOADED)
+        } else if (rec.state === 'data' && t.sealed && rec.rev < t.rev) refetch(n)
+        else if (rec.state === 'data' && rec.turn.sealed !== t.sealed && t.sealed) refetch(n)
+      }
+    })
+  }
+
+  const applyTurn = ({ n }: { n: number; rev: number }) => {
+    refetch(n)
+    for (const f of activityFns) f({ n, live: false })
+  }
+
+  const applyLive = (e: { n: number; rev: number; fromItem: number; items: Item[] }) => {
+    const rec = state.turns[e.n]
+    if (rec?.state === 'data') {
+      if (e.rev <= rec.rev) return
+      if (e.fromItem > rec.turn.items.length) refetch(e.n) // a gap: take the whole turn
+      else {
+        batch(() => {
+          // tail splice: items before fromItem keep their store proxies (and so their DOM)
+          setState('turns', e.n, produce(r => {
+            if (r.state !== 'data') return
+            r.turn.items.splice(e.fromItem, r.turn.items.length - e.fromItem, ...e.items)
+            r.rev = e.rev
+            r.turn.rev = e.rev
+          }))
+        })
+      }
+    } else if (rec?.state === 'loading') {
+      fetchTurn(e.n, undefined) // the response in flight may predate this event
+    }
+    for (const f of activityFns) f({ n: e.n, live: true })
+  }
+
+  // ---- bootstrap: the index, then events from its seq
+  let retry: ReturnType<typeof setTimeout> | undefined
+  async function start(attempt = 0): Promise<void> {
+    if (closed) return
+    try {
+      const res = await doFetch(`${base}/index`)
+      if (res.status === 404) throw new Error('missing')
+      if (!res.ok) throw new Error(String(res.status))
+      const idx = (await res.json()) as SessionIndex
+      if (closed) return
+      applyIndex(idx)
+      sse = connectEvents(id, {
+        since: idx.seq,
+        reload: opts.reload,
+        minDelay: opts.minDelay,
+        maxDelay: opts.maxDelay,
+        onStatus: s => setState('status', s),
+        handlers: {
+          index: applyIndex,
+          turn: applyTurn,
+          live: applyLive,
+          style: () => styleFns.forEach(f => f()),
+        },
+      })
+    } catch (e) {
+      if (closed) return
+      setState('status', (e as Error).message === 'missing' ? 'missing' : 'offline')
+      retry = setTimeout(() => void start(attempt + 1), Math.min(5000, 500 * 2 ** attempt))
+    }
+  }
+  void start()
+
+  const self: Session = {
+    id,
+    state,
+    ensureLoaded(n) {
+      if ((state.turns[n]?.state ?? 'unloaded') === 'unloaded' && state.index?.turns[n - 1]) load(n)
+    },
+    useTurn(n) {
+      const get = typeof n === 'function' ? n : () => n
+      createEffect(() => {
+        const k = get()
+        // also re-runs when the index arrives or the record falls back to unloaded
+        if ((state.turns[k]?.state ?? 'unloaded') === 'unloaded' && state.index?.turns[k - 1]) load(k)
+      })
+      return () => state.turns[get()] ?? UNLOADED
+    },
+    onStyle: fn => void styleFns.push(fn),
+    onActivity: fn => void activityFns.push(fn),
+    close() {
+      closed = true
+      clearTimeout(retry)
+      sse?.close()
+    },
+  }
+  return self
+}
+
+/** createSession inside a reactive root that lives as long as the page. */
+export function createSessionRoot(id: string, opts?: SessionOptions): Session {
+  return createRoot(() => createSession(id, opts))
+}
