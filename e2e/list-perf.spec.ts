@@ -8,7 +8,7 @@ test.beforeEach(async () => { c = await setup() })
 test.afterEach(async () => { await teardown(c) })
 test.use({ viewport: { width: 1280, height: 800 } })
 
-test('scripted scroll through a 2 MB session: no long task over 50 ms, no frame over 100 ms', async ({ page }) => {
+test('scripted scroll through a 2 MB session: no long task over 50 ms, no frame over 100 ms', { tag: '@perf' }, async ({ page }) => {
   test.setTimeout(90_000)
   const msgs = bigSession(60)
   const p = new Pusher(c.d, SESSION)

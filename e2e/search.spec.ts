@@ -238,7 +238,7 @@ test('without the CSS Custom Highlight API, hits are marked with <mark> and remo
   await expect(page.locator('section[data-n="30"] .md-block').first()).toBeVisible()
 })
 
-test('searching and stepping through a 2 MB session causes no long task over 50 ms', async ({ page }) => {
+test('searching and stepping through a 2 MB session causes no long task over 50 ms', { tag: '@perf' }, async ({ page }) => {
   test.setTimeout(90_000)
   await open(page, c, bigSession(60))
   await settle(page, 800)

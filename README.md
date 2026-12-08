@@ -130,7 +130,7 @@ claude plugin validate /path/to/claude-markdown-viewer
 | `npm run dev` | Vite dev server for the pages (`src/web/`) |
 | `npm run typecheck` | `tsc` for `src/` and for the rest |
 | `npm test` | Vitest |
-| `npm run e2e` | Playwright (Chromium; the list-anchor and sticky specs also run in WebKit). Builds `dist/` first, or reuses it with `MDP_SKIP_BUILD=1`. First time: `npx playwright install chromium webkit` |
+| `npm run e2e` | Playwright (Chromium; the list-anchor and sticky specs also run in WebKit). Builds `dist/` first, or reuses it with `MDP_SKIP_BUILD=1`. First time: `npx playwright install chromium webkit`. The `@perf` specs (no long task over 50 ms) run locally only: with `CI` set they are skipped and the rest get two retries |
 
 Layout: `hooks/register.tsx` is the mod (it pushes to the daemon; `hooks/push.ts`), `src/daemon/` the daemon and the `mdp` CLI, `src/web/` the pages (Solid), `src/shared/` the types both sides use, `e2e/` the Playwright specs, `openspec/` the design and specs.
 

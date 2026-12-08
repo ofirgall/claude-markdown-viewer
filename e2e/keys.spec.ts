@@ -298,7 +298,7 @@ test.describe('toggles and yielding', () => {
   })
 })
 
-test('holding j, d, ] and turn keys on a 2 MB session cause no long task over 50 ms', async ({ page }) => {
+test('holding j, d, ] and turn keys on a 2 MB session cause no long task over 50 ms', { tag: '@perf' }, async ({ page }) => {
   test.setTimeout(90_000)
   await open(page, c, bigSession(60), '#turn-30')
   await settle(page, 800)

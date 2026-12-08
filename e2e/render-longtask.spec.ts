@@ -1,6 +1,6 @@
 import { test, expect } from './test'
 
-test('rendering a turn with large code blocks causes no long task over 50 ms', async ({ page }) => {
+test('rendering a turn with large code blocks causes no long task over 50 ms', { tag: '@perf' }, async ({ page }) => {
   await page.goto('/dev/render-harness.html')
   await page.waitForFunction(() => typeof (window as any).__render === 'function')
   const result = await page.evaluate(async () => {

@@ -5,6 +5,10 @@ export default defineConfig({
   testMatch: '**/*.spec.ts',
   globalSetup: './e2e/global-setup.ts',
   workers: 1,
+  // Shared CI runners are several times slower than a laptop and their timing varies: the @perf specs (no long task
+  // over 50 ms) run locally only, and timing-sensitive specs get retries there (reported as flaky, not hidden).
+  retries: process.env.CI ? 2 : 0,
+  grepInvert: process.env.CI ? /@perf/ : undefined,
   use: { baseURL: 'http://127.0.0.1:4789' },
   projects: [
     { name: 'chromium', use: { browserName: 'chromium' } },
