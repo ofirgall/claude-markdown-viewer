@@ -28,7 +28,7 @@ beforeEach(async () => {
   fs.writeFileSync(path.join(dir, 'secret.txt'), 'top secret')
   d = await createDaemon({ runDir: path.join(dir, 'r'), version: '1.0.0', idleMs: 60000 })
   store = new SessionStore({ root: path.join(dir, 's') })
-  routes = registerRoutes(d, { store, webRoot: web, heartbeatMs: 50, styleMs: 50 })
+  routes = registerRoutes(d, { store, webRoot: web, heartbeatMs: 50, styleMs: 50, fileMs: 40 })
 })
 afterEach(async () => {
   routes.close()
@@ -348,6 +348,25 @@ describe('4.2 SSE', () => {
     routes.emitFile('s1', '/x.md', 'hello')
     await c.wait(e => e.some(x => x.event === 'file'))
     expect(c.events.find(e => e.event === 'file')!.data.path).toBe('/x.md')
+    c.close()
+  })
+})
+
+describe('11.1 file events from disk', () => {
+  it('a `file` event follows a change of an edited Markdown file while a page streams; other files stay quiet', async () => {
+    const md = path.join(dir, 'live.md'), txt = path.join(dir, 'a.txt')
+    fs.writeFileSync(md, 'one'); fs.writeFileSync(txt, 'x')
+    await push({ session: 's1', messages: [user('p'), asst('a', tool('e1', 'Write', { file_path: md, content: 'x' }, 'ok'), tool('e2', 'Edit', { file_path: txt }, 'ok'))] })
+    const c = await sse('/api/s/s1/events')
+    await c.wait(e => e.length >= 1)
+    await sleep(150) // the first poll records the file's state
+    expect(c.events.some(e => e.event === 'file')).toBe(false)
+    fs.writeFileSync(txt, 'changed text')
+    fs.writeFileSync(md, 'two, longer')
+    await c.wait(e => e.some(x => x.event === 'file'), 1000)
+    const files = c.events.filter(e => e.event === 'file')
+    expect(files.map(f => f.data.path)).toEqual([md])
+    expect(files[0]!.data.hash).toMatch(/^[0-9a-f]{40}$/)
     c.close()
   })
 })

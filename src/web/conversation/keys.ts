@@ -4,7 +4,7 @@ import { scrollToEnd, scrollToTurn, toggleFollow, turnTotal, userScroll } from '
 import { cycleWidth } from './prefs'
 import { cancelStep, stepBlock } from './steps'
 import { closeSearch, openSearch } from './search/state'
-import { currentTurn, overlayOpen, searchOpen, setTurnsOpen, toggleAllTools, toggleFilesPinned, turnsOpen } from './ui'
+import { currentTurn, openFile, overlayOpen, searchOpen, setTurnsOpen, toggleAllTools, toggleFilesPinned, turnsOpen } from './ui'
 import { barBottom, headerH, LINE, sectionEl, START_GAP } from './viewport'
 
 // ---- the scroller: one rAF loop for held j/k (velocity grows while held) and eased glides for d/u/Space
@@ -119,6 +119,11 @@ const isButtonLike = (t: EventTarget | null): boolean =>
 export function installKeys(session: Session): () => void {
   const onDown = (e: KeyboardEvent) => {
     if (e.isComposing || overlayOpen()) return // the full-screen diagram owns ←/→/Esc
+    if (openFile()) { // the file view (FileView.tsx) owns Esc and the scrolling keys; the conversation keymap and search are off
+      if (e.ctrlKey || e.metaKey || e.altKey || isTextField(e.target)) return
+      if (e.key === 'w' && !e.repeat) { e.preventDefault(); cycleWidth() } else if (e.key === 'F' && !e.repeat) { e.preventDefault(); toggleFilesPinned() }
+      return
+    }
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
       e.preventDefault()
       openSearch()

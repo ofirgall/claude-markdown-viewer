@@ -1,10 +1,11 @@
 import { Show, createSignal, createEffect, type JSX } from 'solid-js'
 import type { Session } from './data/session'
 import { toggleFollow } from './nav'
+import { peekIn, peekOut } from './files'
 import { toggleSearch } from './search/state'
 import { cycleWidth, setWidth, theme, toggleTheme, width } from './prefs'
 import {
-  filesOpen, follow, searchOpen, setFilesOpen, setTurnsOpen, toggleAllTools, toolsOpen, turnsOpen,
+  filesPinned, follow, searchOpen, setTurnsOpen, toggleFilesPinned, toggleAllTools, toolsOpen, turnsOpen,
 } from './ui'
 import {
   BranchIcon, FilesIcon, FollowIcon, IdIcon, MoonIcon, PrIcon, SearchIcon, SunIcon, TurnsIcon, WidthIcon, WsIcon,
@@ -71,8 +72,8 @@ export function Header(p: { session: Session }) {
       </div>
       <button class="btn" classList={{ active: follow() }} title="Follow new messages (f)" data-testid="follow-btn" onClick={toggleFollow}><FollowIcon /></button>
       <Show when={(idx()?.files.length ?? 0) > 0}>
-        <div class="files-ctl">
-          <button class="btn btn-text" classList={{ active: filesOpen() }} title="Files Claude edited (F)" data-testid="files-btn" onClick={() => setFilesOpen(!filesOpen())}>
+        <div class="files-ctl" onMouseEnter={peekIn} onMouseLeave={peekOut}>
+          <button class="btn btn-text" classList={{ active: filesPinned() }} title="Files Claude edited: hover to peek, click or F to keep open" data-testid="files-btn" onClick={toggleFilesPinned}>
             <FilesIcon />
             <span>{idx()!.files.length}</span>
           </button>

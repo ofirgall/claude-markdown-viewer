@@ -29,6 +29,8 @@ export interface Session {
   ensureLoaded(n: number): void
   /** Called for style events and (re)connect; see theme.ts. */
   onStyle(fn: () => void): void
+  /** Called when an edited Markdown file changed on disk. */
+  onFile(fn: (e: { path: string; hash: string }) => void): () => void
   /** Called on every live/turn update. `added` is the number of new messages and tool calls it brought
    * (a new turn counts its prompt too); 0 for in-place changes such as a call finishing. */
   onActivity(fn: (e: { n: number; live: boolean; added: number }) => void): void
@@ -52,6 +54,7 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
   const base = `/api/s/${encodeURIComponent(id)}`
   const [state, setState] = createStore<SessionState>({ index: null, status: 'connecting', turns: {} })
   const styleFns: (() => void)[] = []
+  const fileFns = new Set<(e: { path: string; hash: string }) => void>()
   const activityFns: ((e: { n: number; live: boolean; added: number }) => void)[] = []
   let sse: SseClient | undefined
   let closed = false
@@ -193,6 +196,7 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
           turn: applyTurn,
           live: applyLive,
           style: () => styleFns.forEach(f => f()),
+          file: e => fileFns.forEach(f => f(e)),
         },
       })
     } catch (e) {
@@ -219,6 +223,7 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
       return () => state.turns[get()] ?? UNLOADED
     },
     onStyle: fn => void styleFns.push(fn),
+    onFile(fn) { fileFns.add(fn); return () => void fileFns.delete(fn) },
     onActivity: fn => void activityFns.push(fn),
     close() {
       closed = true

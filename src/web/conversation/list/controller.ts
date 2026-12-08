@@ -5,7 +5,7 @@ import { batch } from 'solid-js'
 import type { IndexTurn } from '../../../shared/model'
 import type { Session } from '../data/session'
 import { registerList, type ListNav, type ScrollOpts, type TurnScrollOpts } from '../nav'
-import { currentTurn, follow, setCurrentTurn, setFollowSignal, setNewCount, setTurnCount } from '../ui'
+import { currentTurn, fileNav, follow, openFile, setCurrentTurn, setFollowSignal, setNewCount, setTurnCount } from '../ui'
 import { createHeights, type Heights } from './heights'
 
 /** px between the header and a section's top when the list scrolls a turn to its start: the prompt is in the flow, not stuck. */
@@ -281,11 +281,13 @@ export function createListController(session: Session): ListController {
   const intent = () => { progUntil = 0; intentUntil = now() + 800 }
   const userMoves = intent
   const onWheel = (e: WheelEvent) => {
+    if (openFile()) return // over the file view: not the conversation's scroll
     intent()
     navTarget = null
     if (e.deltaY < 0 && window.scrollY > 0 && !e.ctrlKey) { followOff(); armed = false; pending = null }
   }
   const onKey = (e: KeyboardEvent) => {
+    if (openFile()) return
     if (e.metaKey || e.ctrlKey || e.altKey) return
     const t = e.target as HTMLElement | null
     if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return
@@ -431,13 +433,14 @@ export function createListController(session: Session): ListController {
     if (!hashEnabled || hashTimer) return
     hashTimer = setTimeout(() => {
       hashTimer = undefined
-      if (disposed) return
+      if (disposed || openFile()) return
       const want = follow() || !currentTurn() ? '' : `#turn-${currentTurn()}`
       if (location.hash !== want) history.replaceState(history.state, '', location.pathname + location.search + want)
     }, 200)
   }
 
   const onHash = () => {
+    if (performance.now() - fileNav.backAt < 400) return // Back from a file view: the entry's address may be a stale #turn-N; the page has not moved
     const m = /^#turn-(\d+)$/.exec(location.hash)
     if (m && Number(m[1]) !== currentTurn()) goTo(clamp(Number(m[1]), 1, secs.size), { align: 'start' }, true)
   }

@@ -42,6 +42,8 @@ export interface RouteOptions {
   ring?: number
   /** how often custom.css files are checked for changes while pages stream */
   styleMs?: number
+  /** how often the edited Markdown files of sessions with open pages are checked for changes; default 400 */
+  fileMs?: number
   /** the document registry file; default docs.json beside the run dir */
   docsFile?: string
 }
@@ -254,6 +256,30 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
   }, o.styleMs ?? 2000)
   timer.unref()
 
+  // edited Markdown files: poll their size and mtime while pages stream, and announce changes with a `file` event
+  // (polling rather than fs.watch: editors replace files, and the set of paths grows as Claude edits more)
+  const fstat = new Map<string, string>()
+  let polling = false
+  const fileTimer = setInterval(async () => {
+    if (polling) return
+    polling = true
+    try {
+      for (const id of hub.sessionsWithClients()) {
+        const files = (await store.files(id)).filter(f => f.isMarkdown).slice(0, 200)
+        await Promise.all(files.map(async f => {
+          const key = `${id}\0${f.path}`
+          const st = await fs.promises.stat(f.path).then(s => `${s.mtimeMs}:${s.size}`, () => '')
+          const had = fstat.get(key)
+          fstat.set(key, st)
+          if (had === undefined || had === st || !st) return
+          const text = await store.readEditedMarkdown(id, f.path)
+          if (text !== undefined) hub.broadcast(id, 'file', { path: f.path, hash: crypto.createHash('sha1').update(text).digest('hex') })
+        }))
+      }
+    } catch {} finally { polling = false }
+  }, o.fileMs ?? 400)
+  fileTimer.unref()
+
   return {
     hub,
     docs,
@@ -261,6 +287,6 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
       const hash = crypto.createHash('sha1').update(content).digest('hex')
       hub.broadcast(session, 'file', { path: p, hash })
     },
-    close() { clearInterval(timer); docs.close(); hub.close() },
+    close() { clearInterval(timer); clearInterval(fileTimer); docs.close(); hub.close() },
   }
 }

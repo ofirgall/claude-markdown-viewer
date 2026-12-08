@@ -207,3 +207,35 @@ details.tool-call.call-running .call-status{color:var(--accent)}
 mark.search-hit{background:rgba(250,204,21,.35);color:inherit;border-radius:2px}
 mark.search-hit.current{background:rgba(250,204,21,.85);color:#000}
 @media print{#searchBar{display:none!important}}
+
+/* edited files: the panel peeks from the right edge (hover on the strip or the header button) or stays pinned (F) */
+.files-edge{position:fixed;right:0;top:var(--header-h);bottom:0;width:10px;z-index:9}
+.files-panel{position:fixed;right:0;top:var(--header-h);bottom:0;width:min(360px,92vw);z-index:12;overflow-y:auto;overscroll-behavior:contain;
+  background:var(--panel);border-left:1px solid var(--stroke);box-shadow:-12px 0 28px -16px rgba(0,0,0,.5);
+  transform:translateX(100%);visibility:hidden;transition:transform .16s,visibility 0s linear .16s;
+  scrollbar-width:thin;scrollbar-color:var(--scroll-thumb) transparent}
+.files-panel.open{transform:none;visibility:visible;transition-delay:0s}
+.files-panel.pinned{box-shadow:none}
+.fp-head{display:flex;gap:.4rem;align-items:center;padding:.6rem .7rem .4rem;position:sticky;top:0;background:var(--panel);z-index:1}
+.fp-title{flex:1;min-width:0;font-size:.78rem;font-weight:600;color:var(--fg-muted)}
+.fp-btn{padding:.15rem .55rem;border:1px solid var(--stroke);border-radius:999px;background:none;color:var(--fg-muted);font:inherit;font-size:.72rem;cursor:pointer}
+.fp-btn:hover{color:var(--fg)}
+.fp-btn.active{color:var(--accent);border-color:var(--accent)}
+.files-panel ul{list-style:none;margin:0;padding:.2rem .4rem .8rem}
+.fp-file{display:block;width:100%;padding:.4rem .55rem;border:0;border-radius:7px;background:none;color:var(--fg);font:inherit;text-align:left;cursor:pointer}
+.fp-file:hover{background:rgba(127,127,127,.1)}
+.fp-file.active{background:color-mix(in srgb,var(--accent) 14%,transparent);box-shadow:inset 2px 0 0 var(--accent)}
+.fp-path{display:block;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.78rem;overflow-wrap:anywhere}
+.fp-meta{display:flex;gap:.5rem;font-size:.7rem;color:var(--fg-muted);min-height:1em}
+.fp-nomd{opacity:.8;font-style:italic}
+.fp-empty{padding:.6rem .9rem;font-size:.82rem;color:var(--fg-muted)}
+
+/* an edited file shown over the conversation, which stays mounted and keeps its scroll position underneath */
+.file-view{position:fixed;left:0;right:0;top:var(--header-h);bottom:0;z-index:11;overflow-y:auto;overscroll-behavior:contain;background:var(--bg)}
+.file-view[hidden]{display:none}
+.fv-bar{position:sticky;top:0;z-index:2;display:flex;gap:.8rem;align-items:center;padding:.45rem 1rem;background:var(--bg);border-bottom:1px solid var(--stroke)}
+.fv-path{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.8rem;color:var(--fg-muted)}
+.fv-content{max-width:calc(100vw * var(--w));margin:0 auto;padding:1.6rem 2rem 6rem}
+.fv-content .doc-body>.md-block:first-child>:first-child{margin-top:0}
+.fv-msg{max-width:calc(100vw * var(--w));margin:1.6rem auto 0;padding:.6rem 1rem;color:var(--fg-muted);font-size:.9rem}
+.fv-full{margin-top:.4rem;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.8rem;overflow-wrap:anywhere}

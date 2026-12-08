@@ -74,7 +74,7 @@
 
 ## 11. Edited files
 
-- [ ] 11.1 Implement the files panel (hover peek, pin with `F`, the current turn's files) and opening Markdown files live in the page with a return to the same scroll position; verify with Playwright: open a file, edit it on disk, the page updates within 1 s, and back restores the position
+- [x] 11.1 Implement the files panel (hover peek, pin with `F`, the current turn's files) and opening Markdown files live in the page with a return to the same scroll position; verify with Playwright: open a file, edit it on disk, the page updates within 1 s, and back restores the position
 
 ## 12. Document page and CLI
 

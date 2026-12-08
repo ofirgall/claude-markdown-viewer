@@ -7,7 +7,7 @@ import { fetchBlob } from '../data/blobs'
 import type { Session } from '../data/session'
 import { scrollToTurn, userScroll } from '../nav'
 import { prefs } from '../prefs'
-import { currentTurn, searchOpen, setSearchOpen, setToolOpen } from '../ui'
+import { currentTurn, openFile, searchOpen, setSearchOpen, setToolOpen } from '../ui'
 import { barBottom, headerH, sectionEl, stable, START_GAP, waitFor } from '../viewport'
 import { clearFallbackMarks, clearMarks, findMatches, hasHighlights, paint, rectOf, type Match } from './matches'
 
@@ -34,7 +34,7 @@ export function toggleKind(k: SearchKind): void {
   setKindsSignal(next)
 }
 
-export function openSearch(): void { setSearchOpen(true); setFocusTick(t => t + 1) }
+export function openSearch(): void { if (openFile()) return; /* off while a file shows */ setSearchOpen(true); setFocusTick(t => t + 1) }
 export function closeSearch(): void { setSearchOpen(false) }
 export const toggleSearch = (): void => (searchOpen() ? closeSearch() : openSearch())
 

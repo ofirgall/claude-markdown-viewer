@@ -2323,6 +2323,32 @@ function registerRoutes(d, o) {
 		}
 	}, o.styleMs ?? 2e3);
 	timer.unref();
+	const fstat = /* @__PURE__ */ new Map();
+	let polling = false;
+	const fileTimer = setInterval(async () => {
+		if (polling) return;
+		polling = true;
+		try {
+			for (const id of hub.sessionsWithClients()) {
+				const files = (await store.files(id)).filter((f) => f.isMarkdown).slice(0, 200);
+				await Promise.all(files.map(async (f) => {
+					const key = `${id}\0${f.path}`;
+					const st = await fs.promises.stat(f.path).then((s) => `${s.mtimeMs}:${s.size}`, () => "");
+					const had = fstat.get(key);
+					fstat.set(key, st);
+					if (had === void 0 || had === st || !st) return;
+					const text = await store.readEditedMarkdown(id, f.path);
+					if (text !== void 0) hub.broadcast(id, "file", {
+						path: f.path,
+						hash: crypto.createHash("sha1").update(text).digest("hex")
+					});
+				}));
+			}
+		} catch {} finally {
+			polling = false;
+		}
+	}, o.fileMs ?? 400);
+	fileTimer.unref();
 	return {
 		hub,
 		docs,
@@ -2335,6 +2361,7 @@ function registerRoutes(d, o) {
 		},
 		close() {
 			clearInterval(timer);
+			clearInterval(fileTimer);
 			docs.close();
 			hub.close();
 		}

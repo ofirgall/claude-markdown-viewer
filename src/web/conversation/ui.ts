@@ -21,8 +21,7 @@ export function setAllTools(open: boolean): void {
 export const toggleAllTools = (): void => setAllTools(!toolsOpen())
 /** A diagram is full screen: it owns ←/→/Esc, so the page keymap (group 10) must yield while this is true. */
 export const [overlayOpen, setOverlayOpen] = createSignal(false)
-export const [filesOpen, setFilesOpen] = createSignal(false)
-/** The files panel is pinned open (`F`); group 11 builds the panel and reads this. */
+/** The files panel is pinned open (`F` or the header button); otherwise it only peeks while the pointer is over its edge or the header button. */
 export const [filesPinned, setFilesPinned] = createSignal(false)
 export const toggleFilesPinned = (): void => { setFilesPinned(!filesPinned()) }
 export const [searchOpen, setSearchOpen] = createSignal(false)
@@ -34,3 +33,7 @@ export const [currentTurn, setCurrentTurn] = createSignal(0)
 export const [turnCount, setTurnCount] = createSignal(0)
 /** Messages and tool calls that arrived while follow was off (the "↓ N new" pill). */
 export const [newCount, setNewCount] = createSignal(0)
+/** The edited file shown in place of the conversation (the path), or null (files/state.ts). */
+export const [openFile, setOpenFile] = createSignal<string | null>(null)
+/** When the reader last came back from a file view (performance.now()): the list ignores the hashchange that Back may cause. */
+export const fileNav = { backAt: -1e9 }
