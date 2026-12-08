@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
-import type { Call, Item, Turn } from '../shared/model'
-import type { SessionMessage, ToolResultSummary, ToolUseSummary } from '../shared/messages'
-import { editPath } from './files'
+import type { Call, Item, Turn } from '../shared/model.ts'
+import type { SessionMessage, ToolResultSummary, ToolUseSummary } from '../shared/messages.ts'
+import { editPath } from './files.ts'
 
 export const sha1 = (s: string) => createHash('sha1').update(s).digest('hex')
 

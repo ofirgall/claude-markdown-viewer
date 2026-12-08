@@ -1,4 +1,4 @@
-import type { Turn, TurnCounts, TurnText, TextPart } from '../shared/model'
+import type { Turn, TurnCounts, TurnText, TextPart } from '../shared/model.ts'
 
 export interface Fence {
   lang: string

@@ -2,11 +2,11 @@
 // state and says what to persist. No HTTP, no disk.
 import type {
   ChangeSummary, IndexTurn, IngestBody, IngestResult, SessionIndex, SessionMeta, SessionOptions, Turn, TurnText,
-} from '../shared/model'
-import type { SessionMessage } from '../shared/messages'
-import { analyzeTurn } from './text'
-import { deriveFiles } from './files'
-import { buildTurn, hashMessage, oneLine, splitTurns } from './turns'
+} from '../shared/model.ts'
+import type { SessionMessage } from '../shared/messages.ts'
+import { analyzeTurn } from './text.ts'
+import { deriveFiles } from './files.ts'
+import { buildTurn, hashMessage, oneLine, splitTurns } from './turns.ts'
 
 /** An index entry plus what ingest needs to recompute: not served to pages. */
 export interface TurnRecord extends IndexTurn {

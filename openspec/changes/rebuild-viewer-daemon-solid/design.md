@@ -85,27 +85,34 @@ Call    { id, name, label, status: running|done|failed, inRef, outRef, inBytes, 
 
 ### D5. HTTP and SSE interface
 
+TCP routes (token + Host checked); every `/api/s/<id>/...` route is per session. Responses over 1 KB are brotli/gzip-compressed (`Vary: Accept-Encoding`); fonts are not.
+
 | Route | Caching |
 | --- | --- |
-| `GET /s/<id>` → conversation shell; `GET /f/<hash>` → document shell | `no-cache` (tiny) |
-| `GET /assets/<hash>.<ext>` → bundled app files | `immutable` (names are content hashes) |
-| `GET /api/s/<id>/index` | ETag = seq |
-| `GET /api/s/<id>/t/<n>?rev=<rev>` | sealed: `immutable`; live: `no-store` |
-| `GET /api/s/<id>/blob/<hash>` | `immutable` |
-| `GET /api/s/<id>/events?since=<seq>` | SSE |
-| `GET /api/s/<id>/file/<hash>` | ETag |
+| `GET /s/<id>` → conversation shell; `GET /f/<hash>` → document shell | `no-cache` + ETag |
+| `GET /assets/<path>` → bundled app files (content-hashed names, traversal-safe) | `public, max-age=31536000, immutable` |
+| `GET /api/s/<id>/index` | `no-cache`, ETag = `"<seq>"`, 304 on `If-None-Match` |
+| `GET /api/s/<id>/t/<n>?rev=<rev>` | sealed with `rev`: `immutable` (an older rev is served from its kept file, 404 if none); sealed without `rev`: `no-cache` + ETag = rev; live: `no-store` |
+| `GET /api/s/<id>/blob/<hash>` | `immutable`; over 1 MB only the first 1 MB (cut on a UTF-8 boundary) with `X-Mdp-Truncated: <fullBytes>`; `?full=1` serves all |
+| `GET /api/s/<id>/file?path=<abs path>` → an edited Markdown file | `no-cache`, ETag = content hash; 404 unless in the session's edited set and Markdown |
+| `GET /api/s/<id>/search?q=&in=` | `no-store` |
+| `GET /s/<id>/theme.css`, `GET /s/<id>/custom.css` | `no-cache` + ETag |
+| `GET /api/s/<id>/events?since=<seq>` (or `Last-Event-ID`) | SSE |
 
-SSE event types:
+Socket routes (no token): `POST /ingest` (IngestResult as JSON, status 200/400/409), `GET /health`, `POST /admin/exit`. The document data routes (`/api/f/<hash>/...`) come with group 12.
+
+SSE events (`id:` is the session seq; types in `src/shared/model.ts` as `SseEvents`):
 
 | Event | Payload |
 | --- | --- |
-| `index` | index diff |
+| `version` | `{ assets }`, first on every connect (no `id`) |
+| `index` | the full new index (it is small) |
 | `turn` | `{ n, rev }` |
 | `live` | `{ n, rev, fromItem, items }`, the changed tail inline, so a live update costs no extra request |
-| `file` | `{ hash }` |
-| `version` | `{ assets }` |
+| `file` | `{ path, hash }` |
+| `style` | `{}` when theme options or the custom CSS file change |
 
-Responses are gzip- or brotli-compressed when they are larger than 1 KB. `since` lets a reconnecting page catch up. Events older than a small ring buffer fall back to `index` plus refetching the changed turns.
+Each session keeps a ring of its last 256 events. `since` inside the ring replays only what was missed; older (or ahead of a restarted daemon) gets the current `index`, a `turn` event per sealed turn with `rev > since`, and a `live` event with the whole live turn. A heartbeat comment goes out every 15 s.
 
 ### D6. Page: Solid + Vite, two entries, one worker, lazy Mermaid
 
@@ -114,7 +121,7 @@ Responses are gzip- or brotli-compressed when they are larger than 1 KB. `since`
 - **The Markdown worker:** runs `marked` and `highlight.js` and returns, per block, `{ key, html, kind }`. The key is a hash of the block's source.
 - **The main thread:** sanitizes with DOMPurify, inserts each block once, and then never touches its inside. The live turn's tail diff works by block key: unchanged keys keep their DOM nodes.
 - **Mermaid:** loaded with `import()` on the first diagram that comes into view. SVGs are cached in a `Map` keyed by `theme + source` that lives for the whole page. The contrast fix and error view carry over from today's code (`fixContrast`, `showMermaidError`).
-- **Tool I/O:** fetched on expand through `/api/blob/<hash>`, highlighted in the worker.
+- **Tool I/O:** fetched on expand through `/api/s/<id>/blob/<hash>`, highlighted in the worker.
 
 *Alternatives:* Preact (VDOM re-renders on every delta), vanilla (hand-written state sync, which is today's maintenance cost).
 

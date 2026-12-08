@@ -1,4 +1,4 @@
-import type { SessionMessage, ToolUseSummary } from '../shared/messages'
+import type { SessionMessage, ToolUseSummary } from '../shared/messages.ts'
 
 export const user = (text: string): SessionMessage => ({ role: 'user', text, toolUses: [] })
 export const asst = (text: string, ...toolUses: ToolUseSummary[]): SessionMessage => ({ role: 'assistant', text, toolUses })

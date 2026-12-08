@@ -17,11 +17,11 @@
 import { access, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { EditedFile, IngestBody, IngestResult, SessionIndex, Turn, TurnText } from '../shared/model'
-import type { SessionMessage } from '../shared/messages'
-import { analyzeTurn } from './text'
-import { readEditedMarkdown } from './files'
-import { applyIngest, buildIndex, newState, type SessionState, type Writes } from './ingest'
+import type { EditedFile, IngestBody, IngestResult, SessionIndex, Turn, TurnText } from '../shared/model.ts'
+import type { SessionMessage } from '../shared/messages.ts'
+import { analyzeTurn } from './text.ts'
+import { readEditedMarkdown } from './files.ts'
+import { applyIngest, buildIndex, newState, type SessionState, type Writes } from './ingest.ts'
 
 export const defaultSessionsRoot = () => join(homedir(), '.claude', 'markdown-preview', 'sessions')
 

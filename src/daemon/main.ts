@@ -2,13 +2,17 @@
 // `mdp daemon --ensure` starts one detached if none answers and prints
 // {port, token, version} as JSON.
 // Options: --run-dir D (env MDP_RUN_DIR), --version X (env MDP_VERSION, else
-// the plugin.json next to this script), --idle-ms N (env MDP_IDLE_MS).
+// the plugin.json next to this script), --idle-ms N (env MDP_IDLE_MS),
+// --sessions-dir D (env MDP_SESSIONS_DIR; default ~/.claude/markdown-preview/sessions),
+// --web-root D (env MDP_WEB_ROOT; default dist/web beside the script).
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createDaemon, ensure, DEFAULT_IDLE_MS } from './lifecycle.ts'
 import { AlreadyRunning } from './lock.ts'
 import { defaultRunDir } from './run.ts'
+import { SessionStore } from './store.ts'
+import { registerRoutes } from './routes.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 
@@ -39,6 +43,9 @@ export async function main(argv: string[]): Promise<number> {
   }
   try {
     const d = await createDaemon({ runDir, idleMs, version })
+    const store = new SessionStore({ root: opt(argv, '--sessions-dir') ?? process.env.MDP_SESSIONS_DIR })
+    const routes = registerRoutes(d, { store, webRoot: opt(argv, '--web-root') ?? process.env.MDP_WEB_ROOT })
+    void d.closed.then(() => routes.close())
     console.error(`mdp daemon ${version} on 127.0.0.1:${d.port}`)
     for (const s of ['SIGINT', 'SIGTERM'] as const) process.on(s, () => void d.close())
     await d.closed

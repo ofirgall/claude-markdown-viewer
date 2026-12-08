@@ -1,5 +1,5 @@
 // Model types shared by the daemon and the pages (design D3, D4).
-import type { SessionMessage } from './messages'
+import type { SessionMessage } from './messages.ts'
 
 export type CallStatus = 'running' | 'done' | 'failed'
 
@@ -119,3 +119,31 @@ export type IngestResult =
   | { status: 200; seq: number; changed: ChangeSummary }
   | { status: 409; resync: true }
   | { status: 400; error: string }
+
+// ---- SSE events: GET /api/s/<id>/events?since=<seq> (daemon/sse.ts). `id:` is the session seq.
+export interface SseEvents {
+  /** the full new index (small) */
+  index: SessionIndex
+  /** a sealed turn changed or was just sealed: fetch t/<n>?rev=<rev> */
+  turn: { n: number; rev: number }
+  /** the live turn changed: items from `fromItem` on replace the page's items from there on */
+  live: { n: number; rev: number; fromItem: number; items: Item[] }
+  /** an edited Markdown file changed on disk */
+  file: { path: string; hash: string }
+  /** sent first on every connect: a hash of the page assets; the page reloads when it differs from the one it loaded with */
+  version: { assets: string }
+  /** theme options or the custom CSS changed: re-link theme.css/custom.css */
+  style: Record<string, never>
+}
+
+// ---- Search: GET /api/s/<id>/search?q=&in=prompts,responses,tools,code,diagrams
+export type SearchKind = 'prompts' | 'responses' | 'tools' | 'code' | 'diagrams'
+export interface SearchHit {
+  turn: number
+  count: number
+  kinds: Partial<Record<SearchKind, number>>
+}
+export interface SearchResult {
+  total: number
+  hits: SearchHit[]
+}

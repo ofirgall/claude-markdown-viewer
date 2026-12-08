@@ -1,5 +1,5 @@
 import { readFile, stat } from 'node:fs/promises'
-import type { EditedFile } from '../shared/model'
+import type { EditedFile } from '../shared/model.ts'
 
 export const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 export const MD_FILE = /\.(md|markdown|mdx)$/i

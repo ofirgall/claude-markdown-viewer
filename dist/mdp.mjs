@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 import fs from "node:fs";
-import path from "node:path";
+import path, { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 import http from "node:http";
-import crypto from "node:crypto";
+import crypto, { createHash } from "node:crypto";
 import net from "node:net";
-import os from "node:os";
+import os, { homedir } from "node:os";
+import { access, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import zlib from "node:zlib";
+import { promisify } from "node:util";
 // src/daemon/http.ts
 /**
 * HTTP building blocks for the daemon. API for other modules:
@@ -418,6 +421,1401 @@ async function ensure(opts) {
 		started
 	};
 }
+// src/daemon/text.ts
+var OPEN = /^[ \t]*(?:>[ \t]*)*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(`{3,}|~{3,})(.*)$/;
+var CLOSE = /^[ \t]*(?:>[ \t]*)*(`{3,}|~{3,})[ \t]*$/;
+/**
+* Fence-aware scan: the fenced blocks (``` or ~~~, any length; a closing fence
+* has the same character, at least as long, and no info string; an unclosed one
+* runs to the end) and the Markdown outside them.
+*/
+function scanFences(md) {
+	const fences = [];
+	const outside = [];
+	let open;
+	const finish = () => {
+		if (!open) return;
+		fences.push({
+			lang: open.lang,
+			body: open.body.join("\n"),
+			mermaid: open.lang.toLowerCase() === "mermaid"
+		});
+		open = void 0;
+	};
+	for (const line of md.split("\n")) {
+		if (open) {
+			const c = CLOSE.exec(line)?.[1];
+			if (c && c[0] === open.ch && c.length >= open.len) finish();
+			else open.body.push(line);
+			continue;
+		}
+		const m = OPEN.exec(line);
+		if (m && !(m[1][0] === "`" && m[2].includes("`"))) {
+			open = {
+				ch: m[1][0],
+				len: m[1].length,
+				lang: m[2].trim().split(/\s+/)[0] ?? "",
+				body: []
+			};
+			continue;
+		}
+		outside.push(line);
+	}
+	finish();
+	return {
+		fences,
+		outside: outside.join("\n")
+	};
+}
+/** Markdown to searchable plain text: links, emphasis, headings, quotes and inline code marks dropped. */
+function plain(md) {
+	return md.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/<[^>\n]+>/g, "").replace(/^[ \t]{0,3}#{1,6}[ \t]+/gm, "").replace(/^[ \t]*(?:>[ \t]*)+/gm, "").replace(/(\*\*|__|~~)/g, "").replace(/`+/g, "").replace(/[ \t]+\n/g, "\n").trim();
+}
+function parts(md, item, text, counts) {
+	const { fences, outside } = scanFences(md);
+	for (const f of fences) if (f.mermaid) {
+		counts.diagrams++;
+		text.diagrams.push({
+			item,
+			text: f.body
+		});
+	} else {
+		counts.code++;
+		text.code.push({
+			item,
+			text: f.body
+		});
+	}
+	return plain(outside);
+}
+/** Counts and plain text of a turn (prompt and assistant text; tool text is in blobs). */
+function analyzeTurn(turn) {
+	const counts = {
+		code: 0,
+		diagrams: 0
+	};
+	const text = {
+		prompts: "",
+		responses: [],
+		code: [],
+		diagrams: []
+	};
+	text.prompts = parts(turn.prompt, -1, text, counts);
+	turn.items.forEach((it, i) => {
+		if (it.kind !== "text") return;
+		const p = parts(it.md, i, text, counts);
+		if (p) text.responses.push({
+			item: i,
+			text: p
+		});
+	});
+	return {
+		counts,
+		text
+	};
+}
+// src/daemon/files.ts
+var EDIT_TOOLS = /* @__PURE__ */ new Set([
+	"Edit",
+	"Write",
+	"MultiEdit",
+	"NotebookEdit"
+]);
+var MD_FILE = /\.(md|markdown|mdx)$/i;
+/** The file an edit tool call changed, if it is one that counts. */
+function editPath(tool, input) {
+	if (!EDIT_TOOLS.has(tool)) return void 0;
+	const path = input.file_path ?? input.notebook_path;
+	return typeof path === "string" && path ? path : void 0;
+}
+/** Edited files from per-turn edit paths (one entry per successful edit call), in first-edit order. */
+function deriveFiles(turns) {
+	const files = /* @__PURE__ */ new Map();
+	for (const t of turns) for (const path of t.editPaths) {
+		const f = files.get(path) ?? {
+			path,
+			turns: [],
+			edits: 0,
+			isMarkdown: MD_FILE.test(path)
+		};
+		f.edits++;
+		if (f.turns.at(-1) !== t.n) f.turns.push(t.n);
+		files.set(path, f);
+	}
+	return [...files.values()];
+}
+/**
+* The content of a Markdown file Claude edited in the session. Only paths in the
+* edited set are served: anything else, a non-Markdown file, a file over 2 MB or
+* an unreadable one gives undefined.
+*/
+async function readEditedMarkdown(files, path) {
+	const f = files.find((x) => x.path === path);
+	if (!f || !f.isMarkdown) return void 0;
+	try {
+		const s = await stat(path);
+		if (!s.isFile() || s.size > 2e6) return void 0;
+		const text = await readFile(path, "utf8");
+		return text.length > 2e6 ? void 0 : text;
+	} catch {
+		return;
+	}
+}
+// src/daemon/turns.ts
+var sha1 = (s) => createHash("sha1").update(s).digest("hex");
+/** Strip system reminders and command wrapper tags from a prompt. */
+var clean = (s) => s.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").replace(/<\/?(command-name|command-message|command-args|local-command-stdout)>/g, "").trim();
+var oneLine = (s, max = 70) => {
+	const line = s.replace(/\s+/g, " ").trim();
+	return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+};
+var toolLabel = (tool, input) => {
+	const pick = input.command ?? input.file_path ?? input.pattern ?? input.url ?? input.query ?? input.description ?? input.skill ?? input.prompt;
+	return typeof pick === "string" ? `${tool} — ${oneLine(pick, 80)}` : tool;
+};
+var hashMessage = (m) => sha1(JSON.stringify(m));
+/**
+* Split messages into turns: a user message whose cleaned text is non-empty
+* starts one. Tool-result-only user messages never do. Messages before the first
+* prompt (a resumed or compacted session) form a first turn with an empty prompt.
+*/
+function splitTurns(messages, offset = 0) {
+	const groups = [];
+	messages.forEach((m, i) => {
+		if (m.role === "user" && clean(m.text) || groups.length === 0) groups.push({
+			start: offset + i,
+			messages: []
+		});
+		groups.at(-1).messages.push(m);
+	});
+	return groups;
+}
+var stringify = (v) => v === void 0 ? void 0 : JSON.stringify(v, null, 2);
+function buildCall(t, r, blobs) {
+	const isError = t.isError === true || r?.isError === true;
+	const out = t.text ?? r?.text ?? stringify(t.result ?? r?.result);
+	const input = JSON.stringify(t.input, null, 2) ?? "{}";
+	const inRef = sha1(input);
+	blobs.set(inRef, input);
+	const call = {
+		id: t.tool_use_id,
+		name: t.tool,
+		label: toolLabel(t.tool, t.input ?? {}),
+		status: isError ? "failed" : out === void 0 ? "running" : "done",
+		inRef,
+		inBytes: Buffer.byteLength(input),
+		outBytes: 0
+	};
+	if (out !== void 0) {
+		call.outRef = sha1(out);
+		call.outBytes = Buffer.byteLength(out);
+		blobs.set(call.outRef, out);
+	}
+	return call;
+}
+/** Model one turn (rev 0, unsealed: the caller stamps those) from its messages. */
+function buildTurn(n, messages) {
+	const results = /* @__PURE__ */ new Map();
+	for (const m of messages) for (const r of m.toolResults ?? []) results.set(r.tool_use_id, r);
+	let prompt = "";
+	const items = [];
+	const blobs = /* @__PURE__ */ new Map();
+	const editPaths = [];
+	let failed = false;
+	messages.forEach((m, i) => {
+		if (m.role === "user") {
+			if (i === 0) prompt = clean(m.text);
+			return;
+		}
+		const text = m.text.trim();
+		if (text) items.push({
+			kind: "text",
+			md: text
+		});
+		for (const t of m.toolUses ?? []) {
+			const call = buildCall(t, results.get(t.tool_use_id), blobs);
+			const last = items.at(-1);
+			if (last?.kind === "tools") last.calls.push(call);
+			else items.push({
+				kind: "tools",
+				calls: [call]
+			});
+			if (call.status === "failed") failed = true;
+			else {
+				const p = editPath(t.tool, t.input ?? {});
+				if (p) editPaths.push(p);
+			}
+		}
+	});
+	return {
+		turn: {
+			n,
+			rev: 0,
+			sealed: false,
+			prompt,
+			items,
+			failed
+		},
+		blobs,
+		editPaths,
+		hash: sha1(JSON.stringify([prompt, items]))
+	};
+}
+// src/daemon/ingest.ts
+var newState = (id) => ({
+	id,
+	seq: 0,
+	options: {},
+	hashes: [],
+	records: [],
+	tail: [],
+	liveStart: 0,
+	ended: false
+});
+var noWrites = () => ({
+	dirty: false,
+	blobs: /* @__PURE__ */ new Map(),
+	sealed: []
+});
+var same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+function titleOf(s) {
+	if (s.meta?.title) return s.meta.title;
+	const name = s.meta?.workspace.split("/").filter(Boolean).at(-1);
+	return name ? `Conversation · ${name}` : "Conversation";
+}
+var publicTurn = ({ n, rev, sealed, prompt, failed, counts, items }) => ({
+	n,
+	rev,
+	sealed,
+	prompt,
+	failed,
+	counts,
+	items
+});
+function buildIndex(s) {
+	return {
+		id: s.id,
+		seq: s.seq,
+		title: titleOf(s),
+		meta: s.meta ?? null,
+		options: s.options,
+		turnCount: s.records.length,
+		turns: s.records.map(publicTurn),
+		files: deriveFiles(s.records.map((r) => ({
+			n: r.n,
+			editPaths: r.editPaths
+		})))
+	};
+}
+function indexSig(s) {
+	return JSON.stringify([
+		titleOf(s),
+		s.meta ?? null,
+		s.options,
+		s.records.map((r) => r.sealed ? publicTurn(r) : [
+			r.n,
+			r.prompt,
+			r.failed,
+			r.counts
+		]),
+		deriveFiles(s.records.map((r) => ({
+			n: r.n,
+			editPaths: r.editPaths
+		})))
+	]);
+}
+/**
+* Apply one push. Mutates `state`; returns the result and what to persist.
+*
+* - `from` past the end, or `base !== seq` with `from !== 0`, or a `from` before
+*   the last turn's first message (its raw messages are no longer kept) gives
+*   409 resync, unless the push is a duplicate (its messages already match what
+*   is applied at `from`), which is accepted whatever its base.
+* - `from: 0` replaces everything, but the common prefix with the applied
+*   messages is skipped so a resync costs only the changed tail.
+* - A turn's `rev` is the session seq at which its content last changed (so a
+*   rewritten sealed turn always gets a file name never used before).
+* - Idempotent: a push that changes nothing returns the current seq and an empty
+*   change summary and does not bump seq.
+*/
+function applyIngest(s, body) {
+	if (!Array.isArray(body.messages) || !Number.isInteger(body.from) || body.from < 0) return {
+		result: {
+			status: 400,
+			error: "bad ingest body"
+		},
+		writes: noWrites()
+	};
+	const msgs = body.messages;
+	const hashes = msgs.map(hashMessage);
+	const len = s.hashes.length;
+	let from = body.from;
+	let messages = msgs;
+	let newHashes = hashes;
+	const dup = from <= len && from + hashes.length === len && hashes.every((h, i) => s.hashes[from + i] === h);
+	if (!dup) {
+		if (from > len || body.base !== s.seq && from !== 0) return resync();
+		if (from === 0) {
+			let p = 0;
+			while (p < len && p < hashes.length && s.hashes[p] === hashes[p]) p++;
+			if (p >= s.liveStart) {
+				from = p;
+				messages = msgs.slice(p);
+				newHashes = hashes.slice(p);
+			}
+		}
+		if (from !== 0 && from < s.liveStart) return resync();
+	}
+	const before = indexSig(s);
+	const nextSeq = s.seq + 1;
+	const oldRecords = s.records;
+	const oldSealed = oldRecords.map((r) => r.sealed);
+	const oldLive = s.live;
+	const writes = noWrites();
+	if (body.version) s.version = body.version;
+	if (body.meta !== void 0) s.meta = body.meta;
+	if (body.options !== void 0) s.options = body.options;
+	const changedN = /* @__PURE__ */ new Set();
+	const built = /* @__PURE__ */ new Map();
+	if (!dup) {
+		const regionStart = from === 0 ? 0 : s.liveStart;
+		const region = from === 0 ? messages : s.tail.slice(0, from - s.liveStart).concat(messages);
+		const firstN = from === 0 ? 1 : oldRecords.length;
+		const groups = splitTurns(region, regionStart);
+		const known = /* @__PURE__ */ new Set();
+		for (const it of oldLive?.items ?? []) if (it.kind === "tools") for (const c of it.calls) {
+			known.add(c.inRef);
+			if (c.outRef) known.add(c.outRef);
+		}
+		const records = oldRecords.slice(0, firstN - 1);
+		groups.forEach((g, i) => {
+			const n = firstN + i;
+			const b = buildTurn(n, g.messages);
+			const old = oldRecords[n - 1];
+			if (old && old.hash === b.hash) {
+				records.push({
+					...old,
+					start: g.start
+				});
+				built.set(n, b.turn);
+				return;
+			}
+			changedN.add(n);
+			const { counts } = analyzeTurn(b.turn);
+			records.push({
+				n,
+				rev: nextSeq,
+				sealed: false,
+				prompt: oneLine(b.turn.prompt, 400),
+				failed: b.turn.failed,
+				counts,
+				items: b.turn.items.length,
+				hash: b.hash,
+				start: g.start,
+				editPaths: b.editPaths
+			});
+			built.set(n, b.turn);
+			for (const [h, text] of b.blobs) if (!(oldLive?.n === n && known.has(h))) writes.blobs.set(h, text);
+		});
+		s.records = records;
+		s.hashes = s.hashes.slice(0, from).concat(newHashes);
+		const last = groups.at(-1);
+		s.liveStart = last?.start ?? 0;
+		s.tail = last?.messages ?? [];
+	}
+	const nLast = s.records.length;
+	if (nLast === 0) s.ended = false;
+	else {
+		if (changedN.has(nLast)) s.ended = false;
+		if (body.ended === true) s.ended = true;
+	}
+	for (const r of s.records) r.sealed = r.n < nLast || r.n === nLast && s.ended;
+	const sealedNow = s.records.filter((r) => r.sealed && (changedN.has(r.n) || !oldSealed[r.n - 1]));
+	const model = (r) => {
+		const t = built.get(r.n) ?? (oldLive?.n === r.n ? oldLive : void 0);
+		return t && {
+			...t,
+			rev: r.rev,
+			sealed: r.sealed
+		};
+	};
+	for (const r of sealedNow) {
+		const t = model(r);
+		if (t) writes.sealed.push({
+			turn: t,
+			text: analyzeTurn(t).text
+		});
+	}
+	const lastRec = s.records.at(-1);
+	s.live = lastRec && !lastRec.sealed ? model(lastRec) : void 0;
+	const lastChanged = !!lastRec && changedN.has(lastRec.n);
+	const liveChange = s.live && lastRec && lastChanged ? {
+		n: s.live.n,
+		rev: s.live.rev,
+		fromItem: fromItem(oldLive, s.live)
+	} : void 0;
+	const index = indexSig(s) !== before;
+	const turns = sealedNow.map((r) => r.n);
+	const any = index || turns.length > 0 || !!liveChange;
+	writes.dirty = !dup || any;
+	if (!any) return {
+		result: {
+			status: 200,
+			seq: s.seq,
+			changed: {
+				index: false,
+				turns: []
+			}
+		},
+		writes
+	};
+	s.seq = nextSeq;
+	const changed = {
+		index,
+		turns
+	};
+	if (liveChange) changed.live = liveChange;
+	return {
+		result: {
+			status: 200,
+			seq: s.seq,
+			changed
+		},
+		writes
+	};
+	function resync() {
+		return {
+			result: {
+				status: 409,
+				resync: true
+			},
+			writes: noWrites()
+		};
+	}
+}
+function fromItem(old, next) {
+	if (!old || old.n !== next.n || old.prompt !== next.prompt) return 0;
+	const k = Math.min(old.items.length, next.items.length);
+	for (let i = 0; i < k; i++) if (!same(old.items[i], next.items[i])) return i;
+	return k;
+}
+// src/daemon/store.ts
+var defaultSessionsRoot = () => join(homedir(), ".claude", "markdown-preview", "sessions");
+var ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+var HASH = /^[0-9a-f]{40}$/;
+var isSessionId = (id) => typeof id === "string" && ID.test(id);
+var tmpCounter = 0;
+async function writeAtomic(path, data) {
+	const tmp = `${path}.${process.pid}.${tmpCounter++}.tmp`;
+	await writeFile(tmp, data);
+	await rename(tmp, path);
+}
+var exists = (p) => access(p).then(() => true, () => false);
+async function writeIfAbsent(path, data) {
+	if (!await exists(path)) await writeAtomic(path, data);
+}
+var readJson = async (path) => {
+	try {
+		return JSON.parse(await readFile(path, "utf8"));
+	} catch {
+		return;
+	}
+};
+var SessionStore = class {
+	root;
+	lruMax;
+	sessions = /* @__PURE__ */ new Map();
+	cache = /* @__PURE__ */ new Map();
+	textCache = /* @__PURE__ */ new Map();
+	constructor(opts = {}) {
+		this.root = opts.root ?? defaultSessionsRoot();
+		this.lruMax = opts.lru ?? 50;
+	}
+	dir(id) {
+		return join(this.root, id);
+	}
+	/** Ids of the sessions on disk. */
+	async list() {
+		return (await readdir(this.root).catch(() => [])).filter((n) => ID.test(n));
+	}
+	/** Whether the session exists in memory or on disk. */
+	async has(id) {
+		if (!isSessionId(id)) return false;
+		return this.sessions.has(id) || exists(join(this.dir(id), "state.json"));
+	}
+	/** Apply a push (serialized per session) and persist it. */
+	async ingest(body) {
+		if (!isSessionId(body?.session)) return {
+			status: 400,
+			error: "bad session id"
+		};
+		const l = await this.load(body.session);
+		const run = l.queue.then(async () => {
+			const { result, writes } = applyIngest(l.state, body);
+			if (writes.dirty) await this.persist(l, writes);
+			return result;
+		});
+		l.queue = run.catch(() => {});
+		return run;
+	}
+	async index(id) {
+		const l = await this.get(id);
+		return l && buildIndex(l.state);
+	}
+	/** A turn: the live one from memory, a sealed one from the LRU or disk. With `rev`, that revision if it is on disk. */
+	async turn(id, n, rev) {
+		const l = await this.get(id);
+		const rec = l?.state.records[n - 1];
+		if (!l || !rec) return void 0;
+		if (rev === void 0 || rev === rec.rev) {
+			if (!rec.sealed) return l.state.live;
+			return this.sealedTurn(id, n, rec.rev);
+		}
+		return this.sealedTurn(id, n, rev);
+	}
+	/** Per-kind plain text of a turn (live: computed now; sealed: cached next to its file). */
+	async turnText(id, n, rev) {
+		const l = await this.get(id);
+		const rec = l?.state.records[n - 1];
+		if (!l || !rec) return void 0;
+		if (!rec.sealed && (rev === void 0 || rev === rec.rev)) return l.state.live && analyzeTurn(l.state.live).text;
+		const r = rev ?? rec.rev;
+		const key = `${id}/${n}.${r}`;
+		const hit = this.textCache.get(key);
+		if (hit) return hit;
+		const text = await readJson(join(this.dir(id), "t", `${n}.${r}.text.json`));
+		if (text) this.remember(this.textCache, key, text);
+		return text;
+	}
+	/** A tool input/output blob of the session. */
+	async blob(id, hash) {
+		if (!isSessionId(id) || !HASH.test(hash)) return void 0;
+		return readFile(join(this.dir(id), "blobs", hash)).catch(() => void 0);
+	}
+	async files(id) {
+		return (await this.index(id))?.files ?? [];
+	}
+	/** Content of a Markdown file Claude edited in the session; undefined for anything else. */
+	async readEditedMarkdown(id, path) {
+		return readEditedMarkdown(await this.files(id), path);
+	}
+	async get(id) {
+		return await this.has(id) ? this.load(id) : void 0;
+	}
+	load(id) {
+		let p = this.sessions.get(id);
+		if (!p) {
+			p = this.read(id);
+			this.sessions.set(id, p);
+			p.catch(() => this.sessions.delete(id));
+		}
+		return p;
+	}
+	async read(id) {
+		const dir = this.dir(id);
+		const saved = await readJson(join(dir, "state.json"));
+		if (!saved) return {
+			state: newState(id),
+			fresh: true,
+			blobs: /* @__PURE__ */ new Set(),
+			queue: Promise.resolve()
+		};
+		return {
+			state: {
+				...saved,
+				tail: await readJson(join(dir, "live.msgs.json")) ?? [],
+				live: await readJson(join(dir, "live.json"))
+			},
+			fresh: false,
+			blobs: /* @__PURE__ */ new Set(),
+			queue: Promise.resolve()
+		};
+	}
+	async persist(l, w) {
+		const { state } = l;
+		const dir = this.dir(state.id);
+		if (l.fresh) {
+			await rm(join(dir, "t"), {
+				recursive: true,
+				force: true
+			});
+			l.fresh = false;
+		}
+		await mkdir(join(dir, "blobs"), { recursive: true });
+		await mkdir(join(dir, "t"), { recursive: true });
+		for (const [hash, text] of w.blobs) {
+			if (l.blobs.has(hash)) continue;
+			await writeIfAbsent(join(dir, "blobs", hash), text);
+			l.blobs.add(hash);
+		}
+		for (const { turn, text } of w.sealed) {
+			const base = join(dir, "t", `${turn.n}.${turn.rev}`);
+			await writeIfAbsent(`${base}.text.json`, JSON.stringify(text));
+			await writeIfAbsent(`${base}.json`, JSON.stringify(turn));
+			this.remember(this.cache, `${state.id}/${turn.n}.${turn.rev}`, turn);
+			this.remember(this.textCache, `${state.id}/${turn.n}.${turn.rev}`, text);
+		}
+		if (state.live) await writeAtomic(join(dir, "live.json"), JSON.stringify(state.live));
+		else await rm(join(dir, "live.json"), { force: true });
+		await writeAtomic(join(dir, "live.msgs.json"), JSON.stringify(state.tail));
+		const { tail: _t, live: _l, ...saved } = state;
+		await writeAtomic(join(dir, "state.json"), JSON.stringify(saved));
+		await writeAtomic(join(dir, "index.json"), JSON.stringify(buildIndex(state)));
+	}
+	async sealedTurn(id, n, rev) {
+		const key = `${id}/${n}.${rev}`;
+		const hit = this.cache.get(key);
+		if (hit) return hit;
+		const turn = await readJson(join(this.dir(id), "t", `${n}.${rev}.json`));
+		if (turn) this.remember(this.cache, key, turn);
+		return turn;
+	}
+	remember(m, key, v) {
+		m.delete(key);
+		m.set(key, v);
+		while (m.size > this.lruMax) m.delete(m.keys().next().value);
+	}
+};
+// src/daemon/compress.ts
+var gzip = promisify(zlib.gzip);
+var brotli = promisify(zlib.brotliCompress);
+var IMMUTABLE = "public, max-age=31536000, immutable";
+var etagOf = (data) => `"${crypto.createHash("sha1").update(data).digest("hex")}"`;
+function matches(header, etag) {
+	if (!header) return false;
+	return header.split(",").some((p) => {
+		const t = p.trim().replace(/^W\//, "");
+		return t === "*" || t === etag;
+	});
+}
+function pick(accept) {
+	if (!accept) return null;
+	const ok = (name) => new RegExp(`(^|[\\s,])${name}\\s*(;\\s*q=(?!0(\\.0*)?(,|$)))?\\s*(,|$)`, "i").test(accept);
+	return ok("br") ? "br" : ok("gzip") ? "gzip" : null;
+}
+async function reply(req, res, r) {
+	const headers = {
+		"content-type": r.type,
+		"cache-control": r.cache,
+		vary: "Accept-Encoding",
+		...r.headers
+	};
+	if (r.etag) {
+		headers.etag = r.etag;
+		if (matches(req.headers["if-none-match"], r.etag)) {
+			res.writeHead(304, headers);
+			res.end();
+			return;
+		}
+	}
+	let body = typeof r.body === "string" ? Buffer.from(r.body) : r.body;
+	const enc = r.compress === false || body.length < 1024 ? null : pick(req.headers["accept-encoding"]);
+	if (enc) {
+		body = enc === "br" ? await brotli(body, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } }) : await gzip(body);
+		headers["content-encoding"] = enc;
+	}
+	headers["content-length"] = body.length;
+	res.writeHead(r.status ?? 200, headers);
+	res.end(req.method === "HEAD" ? void 0 : body);
+}
+var frame = (name, data, id) => `${id === void 0 ? "" : `id: ${id}\n`}event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
+var SseHub = class {
+	rings = /* @__PURE__ */ new Map();
+	timers = /* @__PURE__ */ new Set();
+	opts;
+	constructor(opts) {
+		this.opts = opts;
+	}
+	ring(session, floor) {
+		let r = this.rings.get(session);
+		if (!r) this.rings.set(session, r = {
+			entries: [],
+			floor,
+			clients: /* @__PURE__ */ new Set()
+		});
+		return r;
+	}
+	/** Buffer an event and send it to the session's subscribers. */
+	emit(session, seq, name, data) {
+		const r = this.ring(session, seq - 1);
+		const f = frame(name, data, seq);
+		r.entries.push({
+			seq,
+			frame: f
+		});
+		const max = this.opts.ring ?? 256;
+		while (r.entries.length > max) r.floor = Math.max(r.floor, r.entries.shift().seq);
+		for (const c of r.clients) c.write(f);
+	}
+	clients(session) {
+		return this.rings.get(session)?.clients.size ?? 0;
+	}
+	sessionsWithClients() {
+		return [...this.rings].filter(([, r]) => r.clients.size).map(([s]) => s);
+	}
+	broadcast(session, name, data, seq) {
+		const r = this.rings.get(session);
+		if (!r) return;
+		const f = frame(name, data, seq);
+		for (const c of r.clients) c.write(f);
+	}
+	/**
+	* Open a stream. `seq` is the session's current seq (0 if unknown); `fresh` builds the
+	* events for a client that cannot be caught up from the buffer.
+	*/
+	async subscribe(session, since, seq, req, res, fresh) {
+		res.writeHead(200, {
+			"content-type": "text/event-stream; charset=utf-8",
+			"cache-control": "no-cache, no-transform",
+			connection: "keep-alive",
+			"x-accel-buffering": "no"
+		});
+		res.write(`retry: 2000\n${frame("version", { assets: this.opts.version() })}`);
+		const r = this.ring(session, seq);
+		let held = [];
+		const client = {
+			write: (s) => held ? held.push(s) : void res.write(s),
+			end: () => void res.end()
+		};
+		r.clients.add(client);
+		if (since !== void 0) {
+			if (since <= seq && since >= r.floor) {
+				for (const e of r.entries) if (e.seq > since) res.write(e.frame);
+			} else for (const f of await fresh(since)) res.write(f);
+		}
+		for (const f of held) res.write(f);
+		held = null;
+		this.opts.onOpen?.();
+		const beat = setInterval(() => res.write(": ping\n\n"), this.opts.heartbeatMs ?? 15e3);
+		beat.unref();
+		this.timers.add(beat);
+		let closed = false;
+		const done = () => {
+			if (closed) return;
+			closed = true;
+			clearInterval(beat);
+			this.timers.delete(beat);
+			r.clients.delete(client);
+			this.opts.onClose?.();
+		};
+		req.on("close", done);
+		res.on("close", done);
+	}
+	close() {
+		for (const t of this.timers) clearInterval(t);
+		for (const r of this.rings.values()) for (const c of r.clients) c.end();
+	}
+};
+// src/daemon/search.ts
+var KINDS = [
+	"prompts",
+	"responses",
+	"tools",
+	"code",
+	"diagrams"
+];
+function parseKinds(s) {
+	if (!s) return KINDS;
+	const k = s.split(",").map((x) => x.trim()).filter((x) => KINDS.includes(x));
+	return k.length ? [...new Set(k)] : KINDS;
+}
+/** Non-overlapping occurrences of `needle` (already lower-cased) in the lower-cased text. */
+function countIn(hay, needle) {
+	if (!needle || hay.length < needle.length) return 0;
+	const h = hay.toLowerCase();
+	let n = 0;
+	for (let i = h.indexOf(needle); i >= 0; i = h.indexOf(needle, i + needle.length)) n++;
+	return n;
+}
+var countParts = (ps, q) => ps.reduce((a, p) => a + countIn(p.text, q), 0);
+async function toolCount(store, id, calls, q) {
+	let n = 0;
+	for (const c of calls) {
+		n += countIn(`${c.name} ${c.label}`, q);
+		for (const ref of [c.inRef, c.outRef]) {
+			if (!ref) continue;
+			const b = await store.blob(id, ref);
+			if (b) n += countIn(b.toString("utf8"), q);
+		}
+	}
+	return n;
+}
+async function search(store, id, query, kinds) {
+	const idx = await store.index(id);
+	if (!idx) return void 0;
+	const q = query.slice(0, 200).toLowerCase();
+	if (!q) return {
+		total: 0,
+		hits: []
+	};
+	const want = new Set(kinds);
+	const turns = idx.turns.map((t) => t.n);
+	const hits = [];
+	let next = 0;
+	const results = /* @__PURE__ */ new Map();
+	const one = async (n) => {
+		const k = {};
+		const text = want.has("prompts") || want.has("responses") || want.has("code") || want.has("diagrams") ? await store.turnText(id, n) : void 0;
+		if (text) {
+			if (want.has("prompts")) k.prompts = countIn(text.prompts, q);
+			if (want.has("responses")) k.responses = countParts(text.responses, q);
+			if (want.has("code")) k.code = countParts(text.code, q);
+			if (want.has("diagrams")) k.diagrams = countParts(text.diagrams, q);
+		}
+		if (want.has("tools")) {
+			const turn = await store.turn(id, n);
+			if (turn) k.tools = await toolCount(store, id, turn.items.flatMap((it) => it.kind === "tools" ? it.calls : []), q);
+		}
+		let count = 0;
+		for (const key of Object.keys(k)) if (!k[key]) delete k[key];
+		else count += k[key];
+		if (count) results.set(n, {
+			turn: n,
+			count,
+			kinds: k
+		});
+	};
+	await Promise.all(Array.from({ length: 8 }, async () => {
+		while (next < turns.length) await one(turns[next++]);
+	}));
+	for (const n of turns) {
+		const h = results.get(n);
+		if (h) hits.push(h);
+	}
+	return {
+		total: hits.reduce((a, h) => a + h.count, 0),
+		hits
+	};
+}
+// src/shared/themes.ts
+var THEMES = {
+	"catppuccin-mocha": {
+		mode: "dark",
+		pair: "catppuccin-latte",
+		bg: "#1e1e2e",
+		panel: "#181825",
+		stroke: "#313244",
+		fg: "#cdd6f4",
+		muted: "#a6adc8",
+		code: "#181825",
+		red: "#f38ba8",
+		yellow: "#f9e2af",
+		green: "#a6e3a1",
+		cyan: "#94e2d5",
+		blue: "#89b4fa",
+		purple: "#cba6f7"
+	},
+	"catppuccin-latte": {
+		mode: "light",
+		pair: "catppuccin-mocha",
+		bg: "#eff1f5",
+		panel: "#e6e9ef",
+		stroke: "#ccd0da",
+		fg: "#4c4f69",
+		muted: "#6c6f85",
+		code: "#e6e9ef",
+		red: "#d20f39",
+		yellow: "#df8e1d",
+		green: "#40a02b",
+		cyan: "#179299",
+		blue: "#1e66f5",
+		purple: "#8839ef"
+	},
+	"tokyo-night": {
+		mode: "dark",
+		pair: "tokyo-day",
+		bg: "#1a1b26",
+		panel: "#16161e",
+		stroke: "#292e42",
+		fg: "#c0caf5",
+		muted: "#737aa2",
+		code: "#16161e",
+		red: "#f7768e",
+		yellow: "#e0af68",
+		green: "#9ece6a",
+		cyan: "#7dcfff",
+		blue: "#7aa2f7",
+		purple: "#bb9af7"
+	},
+	"tokyo-day": {
+		mode: "light",
+		pair: "tokyo-night",
+		bg: "#e1e2e7",
+		panel: "#d0d5e3",
+		stroke: "#c4c8da",
+		fg: "#3760bf",
+		muted: "#6172b0",
+		code: "#d0d5e3",
+		red: "#f52a65",
+		yellow: "#8c6c3e",
+		green: "#587539",
+		cyan: "#007197",
+		blue: "#2e7de9",
+		purple: "#9854f1"
+	},
+	"gruvbox-dark": {
+		mode: "dark",
+		pair: "gruvbox-light",
+		bg: "#282828",
+		panel: "#32302f",
+		stroke: "#504945",
+		fg: "#ebdbb2",
+		muted: "#a89984",
+		code: "#32302f",
+		red: "#fb4934",
+		yellow: "#fabd2f",
+		green: "#b8bb26",
+		cyan: "#8ec07c",
+		blue: "#83a598",
+		purple: "#d3869b"
+	},
+	"gruvbox-light": {
+		mode: "light",
+		pair: "gruvbox-dark",
+		bg: "#fbf1c7",
+		panel: "#f2e5bc",
+		stroke: "#d5c4a1",
+		fg: "#3c3836",
+		muted: "#7c6f64",
+		code: "#f2e5bc",
+		red: "#9d0006",
+		yellow: "#b57614",
+		green: "#79740e",
+		cyan: "#427b58",
+		blue: "#076678",
+		purple: "#8f3f71"
+	},
+	"rose-pine": {
+		mode: "dark",
+		pair: "rose-pine-dawn",
+		bg: "#191724",
+		panel: "#1f1d2e",
+		stroke: "#26233a",
+		fg: "#e0def4",
+		muted: "#908caa",
+		code: "#1f1d2e",
+		red: "#eb6f92",
+		yellow: "#f6c177",
+		green: "#9ccfd8",
+		cyan: "#9ccfd8",
+		blue: "#31748f",
+		purple: "#c4a7e7"
+	},
+	"rose-pine-dawn": {
+		mode: "light",
+		pair: "rose-pine",
+		bg: "#faf4ed",
+		panel: "#fffaf3",
+		stroke: "#dfdad9",
+		fg: "#575279",
+		muted: "#797593",
+		code: "#f2e9e1",
+		red: "#b4637a",
+		yellow: "#ea9d34",
+		green: "#56949f",
+		cyan: "#56949f",
+		blue: "#286983",
+		purple: "#907aa9"
+	},
+	dracula: {
+		mode: "dark",
+		pair: "catppuccin-latte",
+		bg: "#282a36",
+		panel: "#21222c",
+		stroke: "#44475a",
+		fg: "#f8f8f2",
+		muted: "#6272a4",
+		code: "#21222c",
+		red: "#ff5555",
+		yellow: "#f1fa8c",
+		green: "#50fa7b",
+		cyan: "#8be9fd",
+		blue: "#bd93f9",
+		purple: "#ff79c6"
+	},
+	nord: {
+		mode: "dark",
+		pair: "catppuccin-latte",
+		bg: "#2e3440",
+		panel: "#3b4252",
+		stroke: "#434c5e",
+		fg: "#eceff4",
+		muted: "#9aa3b5",
+		code: "#3b4252",
+		red: "#bf616a",
+		yellow: "#ebcb8b",
+		green: "#a3be8c",
+		cyan: "#88c0d0",
+		blue: "#81a1c1",
+		purple: "#b48ead"
+	}
+};
+var DEFAULT_THEME = "github";
+var VARIANTS = { "github-dark-ofir": {
+	mode: "dark",
+	vars: {
+		"inline-code": "#cba6f7",
+		strong: "#7a9cff",
+		"user-bg": "color-mix(in srgb, #cba6f7 16%, transparent)",
+		"user-mark": "#cba6f7",
+		"assistant-mark": "#cba6f7"
+	}
+} };
+var safeColor = (s) => typeof s === "string" && /^(#[0-9a-fA-F]{3,8}|[a-zA-Z]+|(rgb|rgba|hsl|hsla|oklch|lab|lch)\([0-9.,%\s/+-]+\))$/.test(s.trim()) ? s.trim() : "";
+function vars(p) {
+	const dark = p.mode === "dark";
+	const v = {
+		bg: p.bg,
+		panel: p.panel,
+		stroke: p.stroke,
+		fg: p.fg,
+		"fg-muted": p.muted,
+		link: p.blue,
+		accent: p.blue,
+		"code-bg": p.code,
+		"blockquote-border": p.stroke,
+		"table-border": p.stroke,
+		"table-row-alt": dark ? "rgba(255,255,255,.03)" : "rgba(0,0,0,.025)",
+		"scroll-thumb": `color-mix(in srgb, ${p.muted} 45%, transparent)`,
+		"badge-bg": `color-mix(in srgb, ${p.fg} 6%, transparent)`,
+		"badge-fg": p.muted,
+		skeleton: `color-mix(in srgb, ${p.fg} 4%, transparent)`,
+		"skeleton-shine": `color-mix(in srgb, ${p.fg} 8%, transparent)`,
+		"err-fg": p.red,
+		"err-bg": `color-mix(in srgb, ${p.red} 12%, transparent)`,
+		"err-border": `color-mix(in srgb, ${p.red} 35%, transparent)`,
+		"color-h1": p.blue,
+		"color-h2": p.purple,
+		"color-h3": p.green,
+		"color-h4": p.cyan,
+		"color-h5": p.yellow,
+		"color-h6": p.green,
+		"color-note": p.blue,
+		"color-tip": p.green,
+		"color-important": p.purple,
+		"color-warning": p.yellow,
+		"color-caution": p.red,
+		"user-bg": `color-mix(in srgb, ${p.purple} 8%, transparent)`,
+		"assistant-mark": p.purple,
+		"diff-add": p.green,
+		"diff-mod": p.yellow,
+		"diff-del": p.red
+	};
+	return Object.entries(v).map(([k, val]) => `--${k}:${val};`).join("");
+}
+function themeCss(options) {
+	const name = typeof options.theme === "string" && (THEMES[options.theme] || VARIANTS[options.theme]) ? options.theme : DEFAULT_THEME;
+	const main = THEMES[name];
+	const variant = VARIANTS[name];
+	const pair = main && THEMES[main.pair];
+	const dark = main?.mode === "dark" ? main : pair;
+	const light = main?.mode === "light" ? main : pair;
+	const inline = safeColor(options.inlineCodeColor);
+	const strong = safeColor(options.strongColor);
+	return [
+		`/* generated by markdown-preview from its settings: theme ${name} */`,
+		`:root{--configured-theme:${name};${main || variant ? `--configured-mode:${(main ?? variant).mode};` : ""}}`,
+		dark ? `:root,[data-theme="dark"]{${vars(dark)}}` : "",
+		light ? `[data-theme="light"]{${vars(light)}}` : "",
+		variant ? `[data-theme="${variant.mode}"]{${Object.entries(variant.vars).map(([k, v]) => `--${k}:${v};`).join("")}}` : "",
+		inline ? `:root{--inline-code:${inline};}` : "",
+		strong ? `:root{--strong:${strong};}` : "",
+		""
+	].join("\n");
+}
+// src/daemon/routes.ts
+var BLOB_LIMIT = 1e6;
+var here$1 = path.dirname(fileURLToPath(import.meta.url));
+/** dist/web next to the bundled dist/mdp.mjs, or ../../dist/web when run from src/daemon. */
+function defaultWebRoot() {
+	for (const p of [path.join(here$1, "web"), path.resolve(here$1, "../../dist/web")]) if (fs.existsSync(path.join(p, "conversation.html"))) return p;
+	return path.join(here$1, "web");
+}
+var MIME = {
+	".js": "text/javascript; charset=utf-8",
+	".mjs": "text/javascript; charset=utf-8",
+	".css": "text/css; charset=utf-8",
+	".html": "text/html; charset=utf-8",
+	".json": "application/json",
+	".map": "application/json",
+	".svg": "image/svg+xml",
+	".woff2": "font/woff2",
+	".woff": "font/woff",
+	".wasm": "application/wasm",
+	".png": "image/png",
+	".ico": "image/x-icon",
+	".txt": "text/plain; charset=utf-8"
+};
+var NO_COMPRESS = /* @__PURE__ */ new Set([
+	".woff2",
+	".woff",
+	".png"
+]);
+var SID = "([A-Za-z0-9][A-Za-z0-9._-]{0,127})";
+var home = os.homedir();
+function customCssPath(options) {
+	const set = typeof options?.customCss === "string" ? options.customCss.trim() : "";
+	return set ? set.replace(/^~(?=\/)/, home) : path.join(home, ".claude", "markdown-preview", "custom.css");
+}
+async function readBody(req) {
+	const chunks = [];
+	for await (const c of req) chunks.push(c);
+	return Buffer.concat(chunks);
+}
+var num = (s) => s !== null && /^\d+$/.test(s) ? Number(s) : void 0;
+function registerRoutes(d, o) {
+	const { store } = o;
+	const webRoot = o.webRoot ?? defaultWebRoot();
+	const assetsVersion = () => {
+		const h = crypto.createHash("sha1");
+		try {
+			for (const f of ["conversation.html", "document.html"]) h.update(fs.readFileSync(path.join(webRoot, f)));
+			for (const f of fs.readdirSync(path.join(webRoot, "assets")).sort()) h.update(f);
+		} catch {}
+		return h.digest("hex").slice(0, 16);
+	};
+	const hub = new SseHub({
+		heartbeatMs: o.heartbeatMs,
+		ring: o.ring,
+		version: assetsVersion,
+		onOpen: () => d.sseClientOpened(),
+		onClose: () => d.sseClientClosed()
+	});
+	const chains = /* @__PURE__ */ new Map();
+	const optionsSeen = /* @__PURE__ */ new Map();
+	async function emitChanges(id, seq, ch) {
+		const idx = await store.index(id);
+		if (!idx) return;
+		const opts = JSON.stringify(idx.options);
+		const styleChanged = optionsSeen.has(id) && optionsSeen.get(id) !== opts;
+		optionsSeen.set(id, opts);
+		if (ch.index) hub.emit(id, seq, "index", idx);
+		for (const n of ch.turns) {
+			const t = idx.turns[n - 1];
+			if (t) hub.emit(id, seq, "turn", {
+				n,
+				rev: t.rev
+			});
+		}
+		if (ch.live) {
+			const turn = await store.turn(id, ch.live.n);
+			if (turn && !turn.sealed) hub.emit(id, seq, "live", {
+				n: turn.n,
+				rev: turn.rev,
+				fromItem: ch.live.fromItem,
+				items: turn.items.slice(ch.live.fromItem)
+			});
+		}
+		if (styleChanged) hub.emit(id, seq, "style", {});
+	}
+	d.sock.post("/ingest", async ({ req, res }) => {
+		let body;
+		try {
+			body = JSON.parse((await readBody(req)).toString("utf8"));
+		} catch {
+			return send(res, 400, {
+				status: 400,
+				error: "bad json"
+			});
+		}
+		d.touch();
+		const id = body?.session;
+		if (!isSessionId(id)) return send(res, 400, {
+			status: 400,
+			error: "bad session id"
+		});
+		const run = (chains.get(id) ?? Promise.resolve()).then(async () => {
+			const r = await store.ingest(body);
+			if (r.status === 200) await emitChanges(id, r.seq, r.changed);
+			return r;
+		});
+		chains.set(id, run.catch(() => {}));
+		const r = await run;
+		send(res, r.status, r);
+	});
+	const shell = (file) => async ({ req, res }) => {
+		let html;
+		try {
+			html = fs.readFileSync(path.join(webRoot, file));
+		} catch {
+			return send(res, 503, "page not built: run npm run build");
+		}
+		await reply(req, res, {
+			type: MIME[".html"],
+			body: html,
+			cache: "no-cache",
+			etag: etagOf(html)
+		});
+	};
+	d.tcp.get(new RegExp(`^/s/${SID}$`), shell("conversation.html"));
+	d.tcp.get(/^\/f\/[0-9a-f]{8,64}$/, shell("document.html"));
+	const assetRoot = path.join(webRoot, "assets");
+	d.tcp.get(/^\/assets\/(.+)$/, async ({ req, res, match }) => {
+		let rel;
+		try {
+			rel = decodeURIComponent(match[1]);
+		} catch {
+			return send(res, 400, "bad request");
+		}
+		const file = path.resolve(assetRoot, rel);
+		if (rel.includes("\0") || !file.startsWith(assetRoot + path.sep)) return send(res, 404, "not found");
+		let data;
+		try {
+			data = fs.readFileSync(file);
+		} catch {
+			return send(res, 404, "not found");
+		}
+		const ext = path.extname(file).toLowerCase();
+		await reply(req, res, {
+			type: MIME[ext] ?? "application/octet-stream",
+			body: data,
+			cache: IMMUTABLE,
+			compress: !NO_COMPRESS.has(ext)
+		});
+	});
+	const notFound = (res) => send(res, 404, "not found");
+	d.tcp.get(new RegExp(`^/api/s/${SID}/index$`), async ({ req, res, match }) => {
+		const idx = await store.index(match[1]);
+		if (!idx) return notFound(res);
+		await reply(req, res, {
+			type: "application/json",
+			body: JSON.stringify(idx),
+			cache: "no-cache",
+			etag: `"${idx.seq}"`
+		});
+	});
+	d.tcp.get(new RegExp(`^/api/s/${SID}/t/(\\d+)$`), async ({ req, res, url, match }) => {
+		const id = match[1], n = Number(match[2]);
+		const revParam = url.searchParams.get("rev");
+		const rev = num(revParam);
+		if (revParam !== null && rev === void 0) return send(res, 400, "bad rev");
+		const t = await store.turn(id, n, rev);
+		if (!t) return notFound(res);
+		const body = JSON.stringify(t);
+		if (!t.sealed) return reply(req, res, {
+			type: "application/json",
+			body,
+			cache: "no-store"
+		});
+		await reply(req, res, {
+			type: "application/json",
+			body,
+			cache: rev === void 0 ? "no-cache" : IMMUTABLE,
+			etag: `"${t.rev}"`
+		});
+	});
+	d.tcp.get(new RegExp(`^/api/s/${SID}/blob/([0-9a-f]{40})$`), async ({ req, res, url, match }) => {
+		const blob = await store.blob(match[1], match[2]);
+		if (!blob) return notFound(res);
+		const full = url.searchParams.get("full") === "1";
+		const headers = {};
+		let body = blob;
+		if (!full && blob.length > 1e6) {
+			let end = BLOB_LIMIT;
+			while (end > 0 && (blob[end] & 192) === 128) end--;
+			body = blob.subarray(0, end);
+			headers["x-mdp-truncated"] = String(blob.length);
+		}
+		await reply(req, res, {
+			type: "text/plain; charset=utf-8",
+			body,
+			cache: IMMUTABLE,
+			headers
+		});
+	});
+	d.tcp.get(new RegExp(`^/api/s/${SID}/file$`), async ({ req, res, url, match }) => {
+		const p = url.searchParams.get("path");
+		const text = p ? await store.readEditedMarkdown(match[1], p) : void 0;
+		if (text === void 0) return notFound(res);
+		await reply(req, res, {
+			type: "text/markdown; charset=utf-8",
+			body: text,
+			cache: "no-cache",
+			etag: etagOf(text)
+		});
+	});
+	d.tcp.get(new RegExp(`^/api/s/${SID}/search$`), async ({ req, res, url, match }) => {
+		const r = await search(store, match[1], url.searchParams.get("q") ?? "", parseKinds(url.searchParams.get("in")));
+		if (!r) return notFound(res);
+		await reply(req, res, {
+			type: "application/json",
+			body: JSON.stringify(r),
+			cache: "no-store"
+		});
+	});
+	const optionsOf = async (id) => (await store.index(id))?.options ?? {};
+	d.tcp.get(new RegExp(`^/s/${SID}/theme\\.css$`), async ({ req, res, match }) => {
+		const css = themeCss(await optionsOf(match[1]));
+		await reply(req, res, {
+			type: MIME[".css"],
+			body: css,
+			cache: "no-cache",
+			etag: etagOf(css)
+		});
+	});
+	d.tcp.get(new RegExp(`^/s/${SID}/custom\\.css$`), async ({ req, res, match }) => {
+		const p = customCssPath(await optionsOf(match[1]));
+		let css = "";
+		try {
+			css = await fs.promises.readFile(p, "utf8");
+		} catch {}
+		await reply(req, res, {
+			type: MIME[".css"],
+			body: css,
+			cache: "no-cache",
+			etag: etagOf(css)
+		});
+	});
+	d.tcp.get(new RegExp(`^/api/s/${SID}/events$`), async ({ req, res, url, match }) => {
+		const id = match[1];
+		const idx = await store.index(id);
+		if (!idx) return notFound(res);
+		const since = num(url.searchParams.get("since")) ?? num(req.headers["last-event-id"] ?? null);
+		await hub.subscribe(id, since, idx.seq, req, res, async (s) => {
+			const cur = await store.index(id);
+			const out = [frame("index", cur, cur.seq)];
+			for (const t of cur.turns) if (t.sealed && t.rev > s) out.push(frame("turn", {
+				n: t.n,
+				rev: t.rev
+			}, cur.seq));
+			else if (!t.sealed) {
+				const live = await store.turn(id, t.n);
+				if (live) out.push(frame("live", {
+					n: live.n,
+					rev: live.rev,
+					fromItem: 0,
+					items: live.items
+				}, cur.seq));
+			}
+			return out;
+		});
+	});
+	const mtimes = /* @__PURE__ */ new Map();
+	const timer = setInterval(async () => {
+		for (const id of hub.sessionsWithClients()) {
+			const p = customCssPath(await optionsOf(id));
+			const m = await fs.promises.stat(p).then((s) => s.mtimeMs, () => 0);
+			const key = `${id}\0${p}`;
+			if (mtimes.has(key) && mtimes.get(key) !== m) hub.broadcast(id, "style", {});
+			mtimes.set(key, m);
+		}
+	}, o.styleMs ?? 2e3);
+	timer.unref();
+	return {
+		hub,
+		emitFile(session, p, content) {
+			const hash = crypto.createHash("sha1").update(content).digest("hex");
+			hub.broadcast(session, "file", {
+				path: p,
+				hash
+			});
+		},
+		close() {
+			clearInterval(timer);
+			hub.close();
+		}
+	};
+}
 // src/daemon/main.ts
 var here = path.dirname(fileURLToPath(import.meta.url));
 function pluginVersion() {
@@ -462,6 +1860,11 @@ async function main(argv) {
 			idleMs,
 			version
 		});
+		const routes = registerRoutes(d, {
+			store: new SessionStore({ root: opt(argv, "--sessions-dir") ?? process.env.MDP_SESSIONS_DIR }),
+			webRoot: opt(argv, "--web-root") ?? process.env.MDP_WEB_ROOT
+		});
+		d.closed.then(() => routes.close());
 		console.error(`mdp daemon ${version} on 127.0.0.1:${d.port}`);
 		for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => void d.close());
 		await d.closed;

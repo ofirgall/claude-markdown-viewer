@@ -21,14 +21,14 @@
 - [x] 3.2 Implement `POST /ingest` (session, base seq, from index, messages, meta, options, version) with idempotent apply, `409 resync` on a seq mismatch, and per-message content-addressed tool I/O blobs; verify with tests for a repeated push, a gap and a resync, and a compaction (`from` going back)
 - [x] 3.3 Implement sealing (a later turn starts, or `ended`) and the on-disk store (`index.json`, `t/<n>.json` written once, `blobs/<hash>`, `live.json`) with load on startup; verify with a test that writes, restarts and reads back, and checks sealed files' mtimes never change
 - [x] 3.4 Compute per-turn code-block and diagram counts and per-kind plain text for search when sealing; verify with unit tests on a turn with code, Mermaid and tools
-- [ ] 3.5 Implement edited-file tracking (Edit/Write/MultiEdit/NotebookEdit paths and their turns) and serving Markdown file content; verify with a model unit test and an HTTP test
+- [x] 3.5 Implement edited-file tracking (Edit/Write/MultiEdit/NotebookEdit paths and their turns) and serving Markdown file content; verify with a model unit test and an HTTP test
 
 ## 4. Daemon: HTTP API and SSE
 
-- [ ] 4.1 Implement the routes from design D5 with their cache headers (immutable sealed turns, blobs and assets; `no-store` live turn; ETag index) and gzip/brotli above 1 KB; verify with HTTP tests that check headers and that a sealed turn's bytes never change
-- [ ] 4.2 Implement the SSE stream per session (`index`, `turn`, `live` with the changed tail, `file`, `version`, `style`), a ring buffer and `since=` catch-up; verify with a test where a push reaches a subscriber within 100 ms and a reconnect with an old `since` gets only the missed events
-- [ ] 4.3 Implement `GET /api/s/<id>/search` across prompts, responses, tools (blobs), code and diagrams; verify with tests per filter and on a fixture of a 10 MB session
-- [ ] 4.4 Implement truncated serving of blobs above 1 MB with a full-content route; verify with a test
+- [x] 4.1 Implement the routes from design D5 with their cache headers (immutable sealed turns, blobs and assets; `no-store` live turn; ETag index) and gzip/brotli above 1 KB; verify with HTTP tests that check headers and that a sealed turn's bytes never change
+- [x] 4.2 Implement the SSE stream per session (`index`, `turn`, `live` with the changed tail, `file`, `version`, `style`), a ring buffer and `since=` catch-up; verify with a test where a push reaches a subscriber within 100 ms and a reconnect with an old `since` gets only the missed events
+- [x] 4.3 Implement `GET /api/s/<id>/search` across prompts, responses, tools (blobs), code and diagrams; verify with tests per filter and on a fixture of a 10 MB session
+- [x] 4.4 Implement truncated serving of blobs above 1 MB with a full-content route; verify with a test
 
 ## 5. Mod rewrite
 
@@ -42,8 +42,8 @@
 
 - [ ] 6.1 Build the conversation shell: Solid app, header (title, workspace, branch link, PR, copyable id), theme and custom CSS loading, light/dark toggle and content width remembered; verify with a Playwright test against a fixture session
 - [ ] 6.2 Implement the data layer: index store, per-turn records (`unloaded | loading | data`), turn fetch by rev, the SSE client with backoff, `since` catch-up and reload on `version`; verify with Playwright: kill and restart the daemon, and the page catches up without a full reload
-- [ ] 6.3 Implement the Markdown worker (marked plus highlight.js, block keys from source hashes) and main-thread sanitize and insert per block; verify with unit tests on block keys and a Playwright check that no long task over 50 ms occurs while rendering a fixture turn with large code blocks
-- [ ] 6.4 Port alerts, heading demotion display, anchors, external link targets, code language badge and copy; verify against today's rendering on a fixture with each feature
+- [x] 6.3 Implement the Markdown worker (marked plus highlight.js, block keys from source hashes) and main-thread sanitize and insert per block; verify with unit tests on block keys and a Playwright check that no long task over 50 ms occurs while rendering a fixture turn with large code blocks
+- [x] 6.4 Port alerts, heading demotion display, anchors, external link targets, code language badge and copy; verify against today's rendering on a fixture with each feature
 
 ## 7. Virtual conversation list
 
