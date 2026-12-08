@@ -1,9 +1,10 @@
 import { Show, createSignal, createEffect, type JSX } from 'solid-js'
 import type { Session } from './data/session'
 import { toggleFollow } from './nav'
+import { toggleSearch } from './search/state'
 import { cycleWidth, setWidth, theme, toggleTheme, width } from './prefs'
 import {
-  filesOpen, follow, searchOpen, setFilesOpen, setSearchOpen, setTurnsOpen, toggleAllTools, toolsOpen, turnsOpen,
+  filesOpen, follow, searchOpen, setFilesOpen, setTurnsOpen, toggleAllTools, toolsOpen, turnsOpen,
 } from './ui'
 import {
   BranchIcon, FilesIcon, FollowIcon, IdIcon, MoonIcon, PrIcon, SearchIcon, SunIcon, TurnsIcon, WidthIcon, WsIcon,
@@ -77,7 +78,7 @@ export function Header(p: { session: Session }) {
           </button>
         </div>
       </Show>
-      <button class="btn" classList={{ active: searchOpen() }} title="Search (/ or Ctrl+F)" data-testid="search-btn" onClick={() => setSearchOpen(!searchOpen())}><SearchIcon /></button>
+      <button class="btn" classList={{ active: searchOpen() }} title="Search (/ or Ctrl+F)" data-testid="search-btn" onClick={toggleSearch}><SearchIcon /></button>
       <button class="btn" title="Toggle light/dark" data-testid="theme-btn" onClick={toggleTheme}>
         <Show when={theme() === 'dark'} fallback={<SunIcon />}><MoonIcon /></Show>
       </button>

@@ -168,7 +168,8 @@ export function createListController(session: Session): ListController {
   endSentinel.setAttribute('aria-hidden', 'true')
   const ioEnd = new IntersectionObserver(es => {
     for (const e of es) {
-      endVisible = e.isIntersecting
+      // measured again: an entry can describe the page from before a jump that has happened since
+      endVisible = e.isIntersecting && endSentinel.getBoundingClientRect().top <= window.innerHeight + 1
       if (endVisible && armed && !follow()) followOn()
     }
   })
@@ -332,7 +333,8 @@ export function createListController(session: Session): ListController {
     alignTo(n, align, smooth)
     if (arm) {
       // landing with the end already in view counts as reaching it
-      requestAnimationFrame(() => requestAnimationFrame(() => { if (armed && endVisible && !follow()) followOn() }))
+      // (measured now: the observer's flag can still be from before the jump and would put follow back on right after `g`)
+      requestAnimationFrame(() => requestAnimationFrame(() => { if (armed && !follow() && endSentinel.getBoundingClientRect().top <= window.innerHeight + 1) followOn() }))
     }
   }
 

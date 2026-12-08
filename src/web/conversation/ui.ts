@@ -22,6 +22,9 @@ export const toggleAllTools = (): void => setAllTools(!toolsOpen())
 /** A diagram is full screen: it owns ←/→/Esc, so the page keymap (group 10) must yield while this is true. */
 export const [overlayOpen, setOverlayOpen] = createSignal(false)
 export const [filesOpen, setFilesOpen] = createSignal(false)
+/** The files panel is pinned open (`F`); group 11 builds the panel and reads this. */
+export const [filesPinned, setFilesPinned] = createSignal(false)
+export const toggleFilesPinned = (): void => { setFilesPinned(!filesPinned()) }
 export const [searchOpen, setSearchOpen] = createSignal(false)
 
 /** Follow mode: the end of the newest turn stays in view as output arrives. */

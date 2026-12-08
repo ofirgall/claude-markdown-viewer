@@ -42,6 +42,7 @@ function Section(p: { entry: IndexTurn; ctrl: ListController; session: Session }
       data-n={n}
       data-mounted={mounted()}
       data-state={mounted() ? 'mounted' : 'standin'}
+      data-ready={mounted() && ready()}
       data-testid="turn"
       classList={{ failed: p.entry.failed }}
       style={{

@@ -67,10 +67,10 @@
 
 ## 10. Navigation and search
 
-- [ ] 10.1 Implement the keymap (design D10): `h`/`←`, `l`/`→` with go-to-turn-start-first, `j`/`k` smooth scrolling with rAF and held-key velocity, `d`/`u`, `Space`/`Shift+Space` accounting for the header and stuck prompt, `g`/`G`, and the toggles; verify every conversation-navigation scenario in Playwright
-- [ ] 10.2 Implement cross-turn `]`/`[` and `}`/`{` using the index counts; verify by stepping past a turn's last code block in Playwright
-- [ ] 10.3 Implement the search UI (scope, filters with Alt shortcuts, tips, count) on the daemon search API, marking hits in mounted turns and stepping into unmounted ones; verify with Playwright on a hit in an unmounted turn
-- [ ] 10.4 Ensure keys yield to text fields and modifiers, and that the full-screen diagram owns `←`/`→`/`Esc`; verify with Playwright
+- [x] 10.1 Implement the keymap (design D10): `h`/`←`, `l`/`→` with go-to-turn-start-first, `j`/`k` smooth scrolling with rAF and held-key velocity, `d`/`u`, `Space`/`Shift+Space` accounting for the header and stuck prompt, `g`/`G`, and the toggles; verify every conversation-navigation scenario in Playwright
+- [x] 10.2 Implement cross-turn `]`/`[` and `}`/`{` using the index counts; verify by stepping past a turn's last code block in Playwright
+- [x] 10.3 Implement the search UI (scope, filters with Alt shortcuts, tips, count) on the daemon search API, marking hits in mounted turns and stepping into unmounted ones; verify with Playwright on a hit in an unmounted turn
+- [x] 10.4 Ensure keys yield to text fields and modifiers, and that the full-screen diagram owns `←`/`→`/`Esc`; verify with Playwright
 
 ## 11. Edited files
 
