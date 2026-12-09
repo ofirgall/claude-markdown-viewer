@@ -50,7 +50,7 @@ The keyboard model of the conversation page: moving between turns and through th
 - **THEN** the page goes to the first code block of the next turn that has one
 
 ### Requirement: Toggles
-`t` SHALL toggle the turns list, `f` follow mode, `e` expanding all tool calls, `w` the content width presets, `F` pinning the files panel, `/` and `Ctrl+F` search, `r` reload.
+`t` SHALL toggle the turns list, `f` follow mode, `e` expanding all tool calls, `w` the content width presets, `F` pinning the files panel, `H` pinning the header open, `/` and `Ctrl+F` search, `r` reload.
 
 #### Scenario: f while scrolled up
 - **WHEN** the reader presses `f` with follow mode off

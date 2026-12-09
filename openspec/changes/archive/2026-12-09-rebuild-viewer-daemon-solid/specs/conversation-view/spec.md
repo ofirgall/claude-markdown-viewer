@@ -162,11 +162,15 @@ The page SHALL list the files Claude edited in the current turn in a side panel 
 - **THEN** the conversation shows at the position it had before
 
 ### Requirement: Header and appearance
-The header SHALL show the title, workspace, branch (linked to the repository), pull request and session id (copy on click). The page SHALL support the configured theme and custom stylesheet, a light/dark toggle and an adjustable content width, all remembered.
+The header SHALL show the title, workspace, branch (linked to the repository), pull request and session id (copy on click). The header SHALL be collapsed to a thin strip by default and open over the page on hover without moving the content; the reader SHALL be able to pin it open. The page SHALL support the configured theme and custom stylesheet, a light/dark toggle and an adjustable content width, all remembered, including whether the header is pinned.
 
 #### Scenario: Theme toggle
 - **WHEN** the reader toggles light/dark
 - **THEN** the page and its diagrams switch theme and the choice is remembered
+
+#### Scenario: Collapsed header
+- **WHEN** the reader moves the pointer onto the strip at the top
+- **THEN** the header opens over the page, the content does not move, and it closes when the pointer leaves
 
 ### Requirement: Fast first view
 The page SHALL show the end of the newest turn without waiting for older turns or the diagram renderer to load.
