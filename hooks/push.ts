@@ -27,6 +27,8 @@ export interface PushBody {
   options?: Record<string, unknown>
   version?: string
   ended?: true
+  /** the session's agents-bridge agent key (prompt-bridge D4) */
+  agent?: string
 }
 
 export type PostResult = { status: number; seq?: number }
@@ -190,6 +192,8 @@ export interface PusherDeps {
   meta: (force: boolean) => Promise<unknown>
   options: () => Record<string, unknown>
   version: () => string
+  /** the session's agent key, when it runs in a host pane */
+  agent?: () => string | undefined
   /** POST to the daemon; throws when it cannot be reached */
   post: (body: PushBody) => Promise<PostResult>
   /** start the daemon again after a connection failure */
@@ -220,6 +224,8 @@ export function createPusher() {
         session, version: deps.version(), messages, meta, options: deps.options(), ended: wantEnded, full,
       })
       if (plan.empty) return
+      const agent = deps.agent?.()
+      if (agent) plan.body.agent = agent
       let res: PostResult
       try {
         res = await deps.post(plan.body)

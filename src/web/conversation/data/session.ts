@@ -2,7 +2,7 @@
 // loading by rev, and live updates from SSE. The virtual list reads it through `useTurn`.
 import { batch, createEffect, createRoot, type Accessor } from 'solid-js'
 import { createStore, produce, reconcile } from 'solid-js/store'
-import type { Item, SessionIndex, Turn } from '../../../shared/model'
+import type { Item, SessionIndex, SseEvents, Turn } from '../../../shared/model'
 import { connectEvents, type SseClient, type SseStatus } from './sse'
 
 export type TurnRecord =
@@ -18,6 +18,8 @@ export interface SessionState {
   /** 'missing' while the daemon has no such session yet (it is retried) */
   status: SseStatus | 'missing'
   turns: Record<number, TurnRecord>
+  /** the prompt bridge's view of the agent (from the fetched index; the SSE index carries none), kept apart so index updates keep it */
+  prompt: SessionIndex['prompt'] | null
 }
 
 export interface Session {
@@ -31,6 +33,8 @@ export interface Session {
   onStyle(fn: () => void): void
   /** Called when an edited Markdown file changed on disk. */
   onFile(fn: (e: { path: string; hash: string }) => void): () => void
+  /** Called when the linked agent's draft changed (the `draft` event). */
+  onDraft(fn: (e: SseEvents['draft']) => void): void
   /** Called on every live/turn update. `added` is the number of new messages and tool calls it brought
    * (a new turn counts its prompt too); 0 for in-place changes such as a call finishing. */
   onActivity(fn: (e: { n: number; live: boolean; added: number }) => void): void
@@ -52,9 +56,10 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
   const doFetch = opts.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a))
   const maxConcurrent = opts.maxConcurrent ?? 6
   const base = `/api/s/${encodeURIComponent(id)}`
-  const [state, setState] = createStore<SessionState>({ index: null, status: 'connecting', turns: {} })
+  const [state, setState] = createStore<SessionState>({ index: null, status: 'connecting', turns: {}, prompt: null })
   const styleFns: (() => void)[] = []
   const fileFns = new Set<(e: { path: string; hash: string }) => void>()
+  const draftFns: ((e: SseEvents['draft']) => void)[] = []
   const activityFns: ((e: { n: number; live: boolean; added: number }) => void)[] = []
   let sse: SseClient | undefined
   let closed = false
@@ -121,7 +126,13 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
   }
 
   // ---- event handlers
-  const applyIndex = (idx: SessionIndex) => {
+  const applyDraft = (e: SseEvents['draft']) => {
+    if (e.ops) setState('prompt', { reachable: Object.values(e.ops).some(Boolean), ops: e.ops })
+    for (const f of draftFns) f(e)
+  }
+  const applyIndex = (full: SessionIndex) => {
+    const { prompt, ...idx } = full
+    if (prompt) setState('prompt', prompt)
     const prevCount = state.index?.turns.length
     batch(() => {
       setState('index', reconcile(idx, { key: 'n', merge: true }))
@@ -197,6 +208,8 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
           live: applyLive,
           style: () => styleFns.forEach(f => f()),
           file: e => fileFns.forEach(f => f(e)),
+          draft: applyDraft,
+          prompt: p => setState('prompt', p),
         },
       })
     } catch (e) {
@@ -224,6 +237,7 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
     },
     onStyle: fn => void styleFns.push(fn),
     onFile(fn) { fileFns.add(fn); return () => void fileFns.delete(fn) },
+    onDraft: fn => void draftFns.push(fn),
     onActivity: fn => void activityFns.push(fn),
     close() {
       closed = true

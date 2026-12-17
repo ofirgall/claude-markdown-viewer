@@ -75,6 +75,8 @@ export interface SessionIndex {
   turnCount: number
   turns: IndexTurn[]
   files: EditedFile[]
+  /** the prompt bridge's view of the agent linked to this session (GET index only) */
+  prompt?: { reachable: boolean; ops: Record<'read' | 'fill' | 'submit' | 'steer', 'plugin' | 'editor' | null> }
 }
 
 /** A piece of a turn's text; item is the index into Turn.items, -1 for the prompt. */
@@ -104,6 +106,8 @@ export interface IngestBody {
   version?: string
   /** the live turn is complete: seal it */
   ended?: boolean
+  /** the session's agents-bridge agent key (`app:<id>[@scope]`, `herdr:<id>[@scope]`), when it runs in a host pane (prompt-bridge D4) */
+  agent?: string
 }
 
 export interface ChangeSummary {
@@ -132,6 +136,10 @@ export interface SseEvents {
   file: { path: string; hash: string }
   /** sent first on every connect: a hash of the page assets; the page reloads when it differs from the one it loaded with */
   version: { assets: string }
+  /** the draft of the agent linked to this session changed */
+  draft: { text: string; rev: number; ops?: Record<'read' | 'fill' | 'submit' | 'steer', 'plugin' | 'editor' | null>; changedBy?: string }
+  /** the session's agent became reachable or unreachable (the bridge went away, or the push named an agent) */
+  prompt: { reachable: boolean; ops: Record<'read' | 'fill' | 'submit' | 'steer', 'plugin' | 'editor' | null> }
   /** a document page's file changed on disk (GET /api/f/<hash>) */
   doc: { hash: string }
   /** a document's file was removed */

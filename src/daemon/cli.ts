@@ -6,29 +6,35 @@ import { ensure } from './lifecycle.ts'
 import { defaultRunDir, sockPathOf } from './run.ts'
 import { sockRequest } from './socket.ts'
 import { openUrl } from './open.ts'
+import { ensureBridge, callerLine } from './bridge-discovery.ts'
+import { createDaemonLog } from './daemon-log.ts'
 
 export const USAGE = `usage: mdp <file.md> [--browser] [--down] [--no-open]   show a Markdown file, live
        mdp url <file.md>                              print the page's address
        mdp open <url|path> [--browser] [--down]       open a page (a path is shown as a document)
        some-cmd | mdp [-]                             show piped Markdown (a snapshot)
+       mdp bridge --ensure [--by <name>]              find agents-bridge (starting it when installed); print {port,token,editor},
+                                                      {"missing":true} or {"error":"..."} as one JSON line
        mdp daemon [--ensure] [--run-dir D] [--version X] [--idle-ms N]`
 
-export interface CliContext { version: string; script: string }
+export interface CliContext { version: string; script: string; /** default process.env; `mdp bridge` reads PATH and AGENTS_BRIDGE_DIR from it */ env?: NodeJS.ProcessEnv }
 
-interface Args { flags: Set<string>; rest: string[]; runDir: string }
+interface Args { flags: Set<string>; rest: string[]; runDir: string; by?: string }
 function parse(argv: string[]): Args {
   const flags = new Set<string>()
   const rest: string[] = []
   let runDir = defaultRunDir()
+  let by: string | undefined
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!
     if (a === '--run-dir') runDir = argv[++i] ?? runDir
+    else if (a === '--by') by = argv[++i]
     else if (a.startsWith('--')) flags.add(a)
     else rest.push(a)
   }
   flags.delete('--full') // gh markdown-preview's flag: the page is always full
   flags.delete('--fg') // the per-file watcher is gone: the daemon watches while a page is open
-  return { flags, rest, runDir }
+  return { flags, rest, runDir, by }
 }
 
 const maskToken = (u: string) => u.replace(/([?&]k=)[^&#]*/, '$1…')
@@ -61,6 +67,14 @@ export async function cli(argv: string[], c: CliContext): Promise<number> {
   try {
     if (a.flags.has('--help') || a.flags.has('-h')) { console.log(USAGE); return 0 }
     const [cmd, ...more] = a.rest
+    if (cmd === 'bridge') {
+      if (!a.flags.has('--ensure')) { console.error(USAGE); return 2 }
+      const log = createDaemonLog(argv.includes('--run-dir') ? a.runDir : (c.env?.MDP_RUN_DIR || a.runDir), 'mdp-bridge-ensure')
+      log(callerLine(a.by)) // first line: who asked
+      const r = await ensureBridge({ env: c.env, log })
+      console.log(JSON.stringify(r))
+      return 'error' in r ? 1 : 0
+    }
     if (cmd === 'open') {
       const target = more[0]
       if (!target) { console.error(USAGE); return 2 }

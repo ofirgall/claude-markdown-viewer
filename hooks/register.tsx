@@ -1,4 +1,5 @@
 import type { EngineInterface, Register } from 'claude-code'
+import { agentKeyFromEnv, createBridgeClient, type Ensured } from './bridge-client'
 import { createPusher, mirror, type PostResult, type PusherDeps } from './push'
 
 // Pushes the conversation to the preview daemon (dist/mdp.mjs) over its Unix
@@ -13,6 +14,7 @@ let runDir = ''
 let info: { port: number; token: string } | undefined
 let sessionId = ''
 let pluginVersion = '0.0.0'
+let agentKey: string | undefined // the session's agents-bridge key (SPEC 5.2), when it runs in a host pane
 
 const sockPath = () => `${runDir}/ingest.sock`
 
@@ -177,6 +179,7 @@ const depsOf = ($: EngineInterface): PusherDeps => ({
   meta: async force => readMeta($, force),
   options: optionsOf,
   version: () => pluginVersion,
+  agent: () => agentKey,
   post: async body => {
     const r = await $.http.fetch('http://mdp/ingest', {
       method: 'POST',
@@ -191,6 +194,59 @@ const depsOf = ($: EngineInterface): PusherDeps => ({
   reensure: async () => { await ensureDaemon($) },
   log: line => void $.ui.log(`markdown-preview: ${line}`, { to: 'debug' }),
 })
+
+// ---- the prompt bridge (bridge-client.ts): fill, read and submit the prompt box on the page's behalf,
+// as a plugin client of agents-bridge over loopback HTTP (/v1/stream and /v1/rpc)
+let bridge: ReturnType<typeof createBridgeClient> | undefined
+
+async function readAgentKey($: EngineInterface): Promise<string | undefined> {
+  const env: Record<string, string> = {}
+  await Promise.all(['AGENTS_BRIDGE_AGENT', 'HERDR_PANE_ID', 'HERDR_SOCKET_PATH', 'HC_TERMINAL_ID', 'HC_TERMINAL_SOCKET'].map(async name => {
+    const r = await $.process.run(['printenv', name]).catch(() => undefined)
+    if (r && r.exitCode === 0 && r.stdout.trim()) env[name] = r.stdout.trim() // printenv exits 1 for an unset variable
+  }))
+  return agentKeyFromEnv(env)
+}
+
+// the Claude process id for the hello name, when this runtime exposes one
+const claudePid: number | undefined = (globalThis as { process?: { pid?: number } }).process?.pid
+
+async function startBridge($: EngineInterface) {
+  bridge?.stop()
+  const b = createBridgeClient({
+    sessionId,
+    agent: agentKey,
+    ensure: async () => {
+      const root = await newestRoot($)
+      const r = await $.process.run(['node', `${root}/dist/mdp.mjs`, 'bridge', '--ensure', '--by', `claude-mod session=${sessionId || '?'}`], { timeoutMs: 20_000 })
+      const parsed = JSON.parse(r.stdout.trim().split('\n').at(-1) ?? '')
+      if (parsed.missing) return { missing: true } satisfies Ensured
+      if (parsed.error || r.exitCode !== 0) throw new Error(`mdp bridge --ensure: ${parsed.error ?? `exit ${r.exitCode}`}`)
+      return { port: Number(parsed.port), token: String(parsed.token) } satisfies Ensured
+    },
+    post: async (url, headers, body) => {
+      const r = await $.http.fetch(url, { method: 'POST', headers, body })
+      return { status: r.status, text: r.text }
+    },
+    stream: async function* (url, headers, signal) {
+      const feed = $.http.stream(url, { headers, timeoutMs: 60_000 }, { signal })
+      for await (const piece of feed) if (piece.text) yield piece.text
+      const end = await feed.result // the body of a 401 or 403 is no stream
+      if (!end.ok) throw new Error(`stream: status ${end.status}`)
+    },
+    sleep: (ms, signal) => $.clock.sleep(ms, { signal }),
+    now: () => $.clock.now(),
+    prompt: {
+      read: () => $.prompt.read(),
+      fill: a => $.prompt.fill(a),
+      submit: a => $.prompt.submit(a),
+    },
+    pid: claudePid,
+    log: line => void $.ui.log(`markdown-preview: ${new Date().toISOString()} ${line}`, { to: 'debug' }),
+  })
+  bridge = b
+  void b.start()
+}
 
 export const register: Register = (on, options) => {
   settings = options ?? {}
@@ -211,6 +267,7 @@ export const register: Register = (on, options) => {
     runDir = rd.stdout.trim() || `${home}/.claude/markdown-preview/run`
     sessionId = id
     pusher.reset()
+    agentKey = await readAgentKey($)
 
     try {
       await ensureDaemon($)
@@ -219,7 +276,27 @@ export const register: Register = (on, options) => {
     }
     await replaceOldAssets($).catch(err => $.ui.log(`markdown-preview: old page notice: ${String(err)}`, { to: 'debug' }))
     void pusher.request(depsOf($))
+    await startBridge($).catch(err => $.ui.log(`markdown-preview: prompt bridge: ${String(err)}`, { to: 'debug' }))
     return started
+  })
+
+  on('session.end', async ($, e, next) => {
+    bridge?.stop()
+    return next(e)
+  })
+
+  // /resume, /clear, /branch, /rewind: session.end for the old conversation, then this, and no session.start.
+  // Bind the new id, push it, and register it with the bridge again (session.end stopped the client).
+  on('session.load', async ($, e, next) => {
+    const loaded = await next(e)
+    if (!loaded.id) return loaded
+    if (loaded.id !== sessionId) {
+      sessionId = loaded.id
+      pusher.reset()
+      void pusher.request(depsOf($))
+    }
+    await startBridge($).catch(err => $.ui.log(`markdown-preview: prompt bridge: ${String(err)}`, { to: 'debug' }))
+    return loaded
   })
 
   on('command.run', { command: COMMAND }, async ($, e) => {

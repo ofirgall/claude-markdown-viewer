@@ -6,13 +6,15 @@ import os from 'node:os'
 import { fileURLToPath } from 'node:url'
 import type http from 'node:http'
 import type { Daemon } from './lifecycle.ts'
-import { send, type Ctx } from './http.ts'
+import { send, hasCookie, cookieTrouble, type Ctx } from './http.ts'
+import { BridgeError } from './bridge-error.ts'
 import { IMMUTABLE, etagOf, reply } from './compress.ts'
 import { SseHub, frame } from './sse.ts'
 import { registerDocs, type DocRegistry } from './docs.ts'
 import { search, parseKinds } from './search.ts'
 import { isSessionId, type SessionStore } from './store.ts'
 import { themeCss } from '../shared/themes.ts'
+import type { DraftChanged, DraftGetResult, DraftState, OpsInfo } from '../shared/prompt-protocol.ts'
 import type { ChangeSummary, IngestBody, SessionIndex } from '../shared/model.ts'
 
 export const BLOB_LIMIT = 1_000_000
@@ -33,8 +35,40 @@ const MIME: Record<string, string> = {
 }
 const NO_COMPRESS = new Set(['.woff2', '.woff', '.png'])
 
+/**
+ * What the page's draft routes need from the prompt bridge. The production implementation is the
+ * agents-bridge client (bridge-client.ts); the route tests use an in-memory fake. Every method that
+ * can't reach the bridge rejects with BridgeError('unavailable'); a stale write rejects with
+ * BridgeError('conflict', ..., {text, rev}). Sessions are addressed by id (the `session:<id>` alias).
+ */
+export interface PromptBackend {
+  /** Is the viewer connected to the bridge right now? */
+  connected(): boolean
+  draftGet(session: string): Promise<DraftGetResult>
+  draftPut(session: string, text: string, base: number, force?: boolean): Promise<DraftState>
+  /** Send the given text, or the current draft when omitted; resolves with the cleared draft. */
+  submit(session: string, text?: string): Promise<DraftState>
+  steer(session: string, text?: string): Promise<DraftState>
+  /** The last known ops of the session's agent (cached from the bridge), undefined when unknown or disconnected. */
+  ops(session: string): OpsInfo | undefined
+  /** Draft changes, already addressed to the sessions they concern. Returns the unsubscribe. */
+  subscribe(fn: (e: PromptDraftEvent) => void): () => void
+  /** The mod's push named the session's agent key (IngestBody.agent). True when that changed the mapping. */
+  noteAgent?(session: string, agent: string): boolean
+  /** Called when the connection to the bridge goes up or down. Returns the unsubscribe. */
+  onState?(fn: (connected: boolean) => void): () => void
+  /** Learn the session's agent and ops from the bridge if that has not happened on this connection (best effort). */
+  warm?(session: string): Promise<void>
+}
+/** A `draft.changed` for one session's agent (the backend does the agent-to-session mapping, design D4). */
+export interface PromptDraftEvent { session: string; data: DraftChanged }
+
+const NO_OPS: OpsInfo = { read: null, fill: null, submit: null, steer: null }
+
 export interface RouteOptions {
   store: SessionStore
+  /** daemon.log: the page's draft and send requests, their result, and why one was refused; never a token or draft text */
+  log?: (line: string) => void
   /** where conversation.html, document.html and assets/ live */
   webRoot?: string
   heartbeatMs?: number
@@ -46,6 +80,8 @@ export interface RouteOptions {
   fileMs?: number
   /** the document registry file; default docs.json beside the run dir */
   docsFile?: string
+  /** enables the draft and submit routes, the `draft` event and `prompt` on the index; none: no composer */
+  prompt?: PromptBackend
 }
 export interface Routes {
   hub: SseHub
@@ -116,6 +152,7 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
     d.touch()
     const id = body?.session
     if (!isSessionId(id)) return send(res, 400, { status: 400, error: 'bad session id' })
+    if (typeof body.agent === 'string' && bridge?.noteAgent?.(id, body.agent) && hub.clients(id)) hub.broadcast(id, 'prompt', promptInfo(id)!)
     const run = (chains.get(id) ?? Promise.resolve()).then(async () => {
       const r = await store.ingest(body)
       if (r.status === 200) await emitChanges(id, r.seq, r.changed)
@@ -147,13 +184,109 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
     await reply(req, res, { type: MIME[ext] ?? 'application/octet-stream', body: data, cache: IMMUTABLE, compress: !NO_COMPRESS.has(ext) })
   })
 
+  // ---- prompt bridge: the page's side (design D3)
+  const bridge = o.prompt
+  const promptInfo = (id: string): SessionIndex['prompt'] | undefined => {
+    if (!bridge) return undefined
+    const ops = bridge.connected() ? bridge.ops(id) : undefined
+    return ops ? { reachable: Object.values(ops).some(Boolean), ops } : { reachable: false, ops: NO_OPS }
+  }
+  if (bridge) {
+    const off = bridge.subscribe(e => {
+      const dc = e.data
+      hub.broadcast(e.session, 'draft', { text: dc.text, rev: dc.rev, ops: dc.ops, ...(dc.by ? { changedBy: dc.by } : {}) })
+    })
+    // the connection went down: every open page hides its composer; it came back: every open page gets the draft and ops again
+    const offState = bridge.onState?.(connected => {
+      for (const id of hub.sessionsWithClients()) {
+        if (!connected) { hub.broadcast(id, 'prompt', { reachable: false, ops: NO_OPS }); continue }
+        bridge.draftGet(id).then(r => hub.broadcast(id, 'draft', { text: r.text, rev: r.rev, ops: r.ops }), () => {})
+      }
+    })
+    void d.closed.then(() => { off(); offState?.() })
+  }
+
+  // bridge error code -> page status (design D3)
+  const HTTP_OF: Record<string, number> = { conflict: 409, bad_request: 400, unsupported: 400, not_applied: 422, unavailable: 503, expired: 503, no_driver: 503, unauthorized: 503, version: 503 }
+  const plog = (line: string) => { try { o.log?.(line) } catch { /* a log must not break a route */ } }
+  /** one line per page draft/send request: what, for which session, the outcome and the time; no text */
+  const timed = async (what: string, session: string, res: http.ServerResponse, run: () => Promise<unknown>) => {
+    const t0 = Date.now()
+    try {
+      const out = await run() as { rev?: number } | undefined
+      plog(`page ${what} session=${session}: ok${typeof out?.rev === 'number' ? ` rev=${out.rev}` : ''} in ${Date.now() - t0} ms`)
+      send(res, 200, out)
+    } catch (e) {
+      const code = e instanceof BridgeError ? e.code : 'internal'
+      plog(`page ${what} session=${session}: ${HTTP_OF[code] ?? 500} ${code}${e instanceof Error ? `: ${e.message}` : ''} in ${Date.now() - t0} ms`)
+      bridgeFail(res, e)
+    }
+  }
+  const bridgeFail = (res: http.ServerResponse, e: unknown) => {
+    if (!(e instanceof BridgeError)) throw e
+    const data = e.data as Record<string, unknown> | undefined
+    send(res, HTTP_OF[e.code] ?? 500, { error: e.code, message: e.message, ...(e.code === 'conflict' ? { text: data?.text, rev: data?.rev } : data ? { data } : {}) })
+  }
+  /**
+   * The checks for the page's draft routes: the cookie (the `?k=` token is not enough), the
+   * `X-MDP: 1` header, and for writes an Origin equal to the address the page was reached on
+   * (the Host check already limited that to 127.0.0.1 / localhost on our port).
+   */
+  const guard = ({ req, res }: Ctx, write: boolean): boolean => {
+    const refuse = (status: number, why: string) => { plog(`page ${req.method} ${req.url?.split('?')[0]}: ${status} ${why}`); send(res, status, { error: status === 401 ? 'unauthorized' : why }); return false }
+    if (!hasCookie(req, d.token, d.port)) return refuse(401, cookieTrouble(req, d.token, d.port))
+    if (req.headers['x-mdp'] !== '1') return refuse(403, 'missing X-MDP header')
+    if (write && req.headers.origin !== `http://${req.headers.host}`) return refuse(403, `bad origin ${String(req.headers.origin)}`)
+    return true
+  }
+  const jsonBody = async (ctx: Ctx): Promise<Record<string, unknown> | undefined> => {
+    const chunks: Buffer[] = []
+    let n = 0
+    for await (const c of ctx.req) { n += (c as Buffer).length; if (n > 2_000_000) break; chunks.push(c as Buffer) }
+    try {
+      const v = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+      if (v && typeof v === 'object' && !Array.isArray(v) && n <= 2_000_000) return v
+    } catch {}
+    send(ctx.res, 400, { error: 'bad_request', message: 'bad json' })
+    return undefined
+  }
+
+  if (bridge) {
+    d.tcp.get(new RegExp(`^/api/s/${SID}/draft$`), async ctx => {
+      if (!guard(ctx, false)) return
+      const id = ctx.match![1]!
+      await timed('draft.get', id, ctx.res, () => bridge.draftGet(id))
+    })
+    d.tcp.post(new RegExp(`^/api/s/${SID}/draft$`), async ctx => {
+      if (!guard(ctx, true)) return
+      const b = await jsonBody(ctx)
+      if (!b) return
+      if (typeof b.text !== 'string' || !Number.isInteger(b.base)) return send(ctx.res, 400, { error: 'bad_request', message: 'text and base are required' })
+      const id = ctx.match![1]!, text = b.text
+      await timed(`draft.put base=${b.base}${b.force === true ? ' force' : ''} len=${text.length}`, id, ctx.res, () => bridge.draftPut(id, text, b.base as number, b.force === true))
+    })
+    d.tcp.post(new RegExp(`^/api/s/${SID}/submit$`), async ctx => {
+      if (!guard(ctx, true)) return
+      const b = await jsonBody(ctx)
+      if (!b) return
+      const mode = b.mode ?? 'submit'
+      if ((mode !== 'submit' && mode !== 'steer') || (b.text !== undefined && typeof b.text !== 'string')) return send(ctx.res, 400, { error: 'bad_request', message: 'mode must be submit or steer; text a string' })
+      const id = ctx.match![1]!, text = b.text as string | undefined
+      await timed(`${mode}${text === undefined ? '' : ` len=${text.length}`}`, id, ctx.res, () => mode === 'steer' ? bridge.steer(id, text) : bridge.submit(id, text))
+    })
+  }
+
   // ---- API
   const notFound = (res: http.ServerResponse) => send(res, 404, 'not found')
 
   d.tcp.get(new RegExp(`^/api/s/${SID}/index$`), async ({ req, res, match }) => {
     const idx = await store.index(match![1]!)
     if (!idx) return notFound(res)
-    await reply(req, res, { type: 'application/json', body: JSON.stringify(idx), cache: 'no-cache', etag: `"${idx.seq}"` })
+    await bridge?.warm?.(match![1]!)
+    const prompt = promptInfo(match![1]!)
+    // the bridge state changes without a push, so it is part of the validator
+    const tag = prompt ? `${idx.seq}.${crypto.createHash('sha1').update(JSON.stringify(prompt)).digest('hex').slice(0, 8)}` : String(idx.seq)
+    await reply(req, res, { type: 'application/json', body: JSON.stringify(prompt ? { ...idx, prompt } : idx), cache: 'no-cache', etag: `"${tag}"` })
   })
 
   d.tcp.get(new RegExp(`^/api/s/${SID}/t/(\\d+)$`), async ({ req, res, url, match }) => {

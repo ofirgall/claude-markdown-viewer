@@ -24,6 +24,8 @@ export interface DaemonOptions {
   version: string
   /** Preferred TCP port; defaults to the one in daemon.json. */
   port?: number
+  /** one line per refused request (daemon.log); never a token */
+  log?: (line: string) => void
 }
 
 export interface Daemon {
@@ -63,7 +65,7 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
   const sockServer = createSocketServer(sock)
   await acquire(sockServer, sockPath) // the lock
 
-  const tcpServer = createTcpServer(tcp, token, () => port)
+  const tcpServer = createTcpServer(tcp, token, () => port, opts.log)
   const want = opts.port ?? prev?.port ?? 0
   if (!(want && await listenTcp(tcpServer, want))) await listenTcp(tcpServer, 0)
   port = (tcpServer.address() as net.AddressInfo).port

@@ -50,7 +50,7 @@ button.meta-chip{cursor:pointer;font-family:ui-monospace,SFMono-Regular,Menlo,mo
 :root{--header-h:49px;--sticky-h:2.9rem}
 /* the list keeps the screen still itself (list/controller.ts) */
 html,body{overflow-anchor:none}
-#content{max-width:calc(100vw * var(--w));margin:0 auto;padding:2rem 2rem 6rem}
+#content{max-width:calc(100vw * var(--w));margin:0 auto;padding:2rem 2rem calc(6rem + var(--composer-h,0px))}
 .status-msg{color:var(--fg-muted);padding:2rem 0;text-align:center}
 /* padding-bottom (not margin) holds the sticky prompt bar, so the next turn's prompt arrives right behind it */
 .turn{position:relative;margin:0;padding-bottom:3rem;scroll-margin-top:calc(var(--header-h) + 6px)}
@@ -98,13 +98,13 @@ html.cv .turn-items>.assistant-msg,html.cv .turn-items>details.tool-group{conten
 @media(prefers-reduced-motion:reduce){.turn-skeleton i{animation:none}}
 
 /* "↓ N new" pill and the turn counter */
-.new-pill{position:fixed;left:50%;bottom:1.3rem;z-index:20;transform:translate(-50%,10px);opacity:0;visibility:hidden;
+.new-pill{position:fixed;left:50%;bottom:calc(1.3rem + var(--composer-h,0px));z-index:20;transform:translate(-50%,10px);opacity:0;visibility:hidden;
   display:inline-flex;align-items:center;padding:.5rem 1rem;border-radius:999px;cursor:pointer;
   background:var(--accent);color:var(--bg);border:0;font:inherit;font-size:.82rem;font-weight:600;font-variant-numeric:tabular-nums;
   box-shadow:0 10px 26px -8px rgba(0,0,0,.55);transition:opacity .18s,transform .18s,visibility 0s linear .18s}
 .new-pill.shown{opacity:1;visibility:visible;transform:translate(-50%,0);transition-delay:0s}
 .new-pill:hover{filter:brightness(1.1)}
-.turn-counter{position:fixed;right:1rem;bottom:.9rem;z-index:15;padding:.2rem .65rem;border-radius:999px;
+.turn-counter{position:fixed;right:1rem;bottom:calc(.9rem + var(--composer-h,0px));z-index:15;padding:.2rem .65rem;border-radius:999px;
   font-size:.72rem;color:var(--fg-muted);font-variant-numeric:tabular-nums;pointer-events:none;
   background:color-mix(in srgb,var(--panel) 80%,transparent);border:1px solid var(--stroke);
   -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);opacity:0;visibility:hidden;transition:opacity .2s}
@@ -250,3 +250,21 @@ mark.search-hit.current{background:rgba(250,204,21,.85);color:#000}
 .fv-content .doc-body>.md-block:first-child>:first-child{margin-top:0}
 .fv-msg{max-width:calc(100vw * var(--w));margin:1.6rem auto 0;padding:.6rem 1rem;color:var(--fg-muted);font-size:.9rem}
 .fv-full{margin-top:.4rem;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.8rem;overflow-wrap:anywhere}
+
+/* composer: pinned under the list (Composer.tsx); its height is --composer-h, which the list's bottom padding adds */
+.composer{position:fixed;left:0;right:0;bottom:0;z-index:14;padding:.5rem 1.2rem .6rem;background:var(--panel);border-top:1px solid var(--stroke);
+  display:flex;flex-direction:column;gap:.35rem;max-height:60vh}
+.composer>*{width:100%;max-width:calc(100vw * var(--w));margin:0 auto}
+body.turns-open .composer{left:280px}
+.composer textarea{box-sizing:border-box;resize:none;font:inherit;font-size:.9rem;line-height:1.4;padding:.35rem .6rem;border:1px solid var(--stroke);border-radius:8px;
+  background:var(--bg);color:var(--fg);min-height:calc(1.4em + .7rem);max-height:33vh;overflow-y:auto;outline:none}
+.composer.focused textarea{border-color:var(--accent)}
+.composer.sending textarea{opacity:.6}
+.composer-hint{font-size:.7rem;color:var(--fg-muted)}
+.composer-note{font-size:.75rem;color:var(--fg-muted)}
+.composer-note.err{color:var(--err-fg)}
+.composer-conflict{font-size:.8rem;border:1px solid var(--err-border);border-radius:8px;padding:.5rem .7rem;overflow:auto;max-height:30vh}
+.cc-cols{display:grid;grid-template-columns:1fr 1fr;gap:.6rem;margin:.4rem 0}
+.cc-label{font-size:.7rem;color:var(--fg-muted)}
+.cc-cols pre{margin:0;white-space:pre-wrap;word-break:break-word;font-size:.78rem}
+.cc-actions{display:flex;gap:.5rem}

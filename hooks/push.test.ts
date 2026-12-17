@@ -111,7 +111,7 @@ describe('planPush', () => {
   })
 })
 
-function harness(over: Partial<{ post: (b: PushBody) => Promise<PostResult> }> = {}) {
+function harness(over: Partial<{ post: (b: PushBody) => Promise<PostResult>; agent: () => string | undefined }> = {}) {
   let messages: Msg[] = [u('1'), a('a')]
   let seq = 0
   const posts: PushBody[] = []
@@ -123,6 +123,7 @@ function harness(over: Partial<{ post: (b: PushBody) => Promise<PostResult> }> =
     meta: async () => ({ title: 't' }),
     options: () => ({ theme: 'x' }),
     version: () => '1.0.0',
+    agent: over.agent,
     post: over.post ?? (async b => { posts.push(b); return { status: 200, seq: ++seq } }),
     reensure: async () => { ensured++ },
     log: (l: string) => logs.push(l),
@@ -133,6 +134,15 @@ function harness(over: Partial<{ post: (b: PushBody) => Promise<PostResult> }> =
 }
 
 describe('createPusher', () => {
+  it('puts the session\'s agent key on the push body, and nothing without one', async () => {
+    const withKey = harness({ agent: () => 'app:T' })
+    await withKey.pusher.request()
+    expect(withKey.posts[0]!.agent).toBe('app:T')
+    const without = harness()
+    await without.pusher.request()
+    expect('agent' in without.posts[0]!).toBe(false)
+  })
+
   it('pushes, acknowledges, then sends only the tail', async () => {
     const h = harness()
     await h.pusher.request()

@@ -16,6 +16,9 @@ import { defaultRunDir } from './run.ts'
 import { SessionStore } from './store.ts'
 import { cli } from './cli.ts'
 import { registerRoutes } from './routes.ts'
+import { BridgeClient } from './bridge-client.ts'
+import { createDaemonLog } from './daemon-log.ts'
+import { BridgeBackend } from './bridge-backend.ts'
 
 const self = fileURLToPath(import.meta.url)
 const here = path.dirname(self)
@@ -46,10 +49,15 @@ export async function main(argv: string[]): Promise<number> {
     } catch (e) { console.error(`mdp: ${(e as Error).message}`); return 1 }
   }
   try {
-    const d = await createDaemon({ runDir, idleMs, version })
+    const fileLog = createDaemonLog(runDir, 'mdp-viewer')
+    const d = await createDaemon({ runDir, idleMs, version, log: fileLog })
     const store = new SessionStore({ root: opt(argv, '--sessions-dir') ?? process.env.MDP_SESSIONS_DIR })
-    const routes = registerRoutes(d, { store, webRoot: opt(argv, '--web-root') ?? process.env.MDP_WEB_ROOT, docsFile: opt(argv, '--docs-file') ?? process.env.MDP_DOCS_FILE })
-    void d.closed.then(() => routes.close())
+    // the daemon only connects to agents-bridge (it never starts it), and keeps trying while it is not there
+    const client = new BridgeClient({ log: line => { console.error(line); fileLog(line) } })
+    const backend = new BridgeBackend(client)
+    client.start()
+    const routes = registerRoutes(d, { store, prompt: backend, log: fileLog, webRoot: opt(argv, '--web-root') ?? process.env.MDP_WEB_ROOT, docsFile: opt(argv, '--docs-file') ?? process.env.MDP_DOCS_FILE })
+    void d.closed.then(() => { routes.close(); backend.dispose(); client.close() })
     console.error(`mdp daemon ${version} on 127.0.0.1:${d.port}`)
     for (const s of ['SIGINT', 'SIGTERM'] as const) process.on(s, () => void d.close())
     await d.closed

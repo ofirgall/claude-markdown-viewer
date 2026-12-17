@@ -21,7 +21,7 @@ function pluginRoot(base: string, name: string, version: string): string {
 /** What the mod runs on every session start and /mdp. */
 function ensure(root: string, d: Dirs): { port: number; token: string; version: string } {
   const out = execFileSync('node', [path.join(root, 'dist', 'mdp.mjs'), 'daemon', '--ensure', '--run-dir', d.runDir], {
-    env: { ...process.env, MDP_SESSIONS_DIR: d.sessionsDir, MDP_IDLE_MS: '600000' },
+    env: { ...process.env, MDP_SESSIONS_DIR: d.sessionsDir, AGENTS_BRIDGE_DIR: d.bridgeDir, MDP_IDLE_MS: '600000' },
     timeout: 30_000,
   }).toString()
   return JSON.parse(out.trim().split('\n').at(-1)!)

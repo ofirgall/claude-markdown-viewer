@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path, { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import http from "node:http";
 import crypto, { createHash } from "node:crypto";
 import net from "node:net";
@@ -86,6 +86,7 @@ function send(res, status, body = "", type) {
 	res.end(isObj ? JSON.stringify(body) : body);
 }
 var COOKIE = "mdpk";
+var cookieName = (port) => `${COOKIE}_${port}`;
 function cookieOf(req, name) {
 	for (const part of (req.headers.cookie ?? "").split(";")) {
 		const i = part.indexOf("=");
@@ -99,8 +100,19 @@ function tokenEq(a, token) {
 	const y = crypto.createHash("sha256").update(token).digest();
 	return crypto.timingSafeEqual(x, y);
 }
+/** Does the request carry the token as its cookie (a `?k=` token alone does not count)? */
+function hasCookie(req, token, port) {
+	return tokenEq(cookieOf(req, cookieName(port)), token);
+}
+/** Why a request has no valid cookie, for the log (never the token itself). */
+function cookieTrouble(req, token, port) {
+	const v = cookieOf(req, cookieName(port));
+	const names = (req.headers.cookie ?? "").split(";").map((p) => p.split("=")[0].trim()).filter((n) => n.startsWith(COOKIE));
+	if (v === null) return `no ${cookieName(port)} cookie${names.length ? ` (has ${names.join(",")})` : ""}`;
+	return tokenEq(v, token) ? "cookie ok" : `${cookieName(port)} cookie holds another token (a restarted daemon or a stale page)`;
+}
 /** The TCP server: Host check (403), token check (401), then the router. */
-function createTcpServer(router, token, getPort) {
+function createTcpServer(router, token, getPort, log) {
 	return http.createServer(async (req, res) => {
 		const port = getPort();
 		const host = req.headers.host;
@@ -111,8 +123,9 @@ function createTcpServer(router, token, getPort) {
 		} catch {
 			return send(res, 400, "bad request");
 		}
-		if (tokenEq(url.searchParams.get("k"), token)) {
-			const cookie = `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/`;
+		const k = url.searchParams.get("k");
+		if (tokenEq(k, token)) {
+			const cookie = `${cookieName(port)}=${token}; HttpOnly; SameSite=Strict; Path=/`;
 			if (req.method === "GET" && (req.headers.accept ?? "").includes("text/html")) {
 				url.searchParams.delete("k");
 				res.writeHead(302, {
@@ -124,7 +137,10 @@ function createTcpServer(router, token, getPort) {
 				return;
 			}
 			res.setHeader("set-cookie", cookie);
-		} else if (!tokenEq(cookieOf(req, "mdpk"), token)) return send(res, 401, "unauthorized");
+		} else if (!tokenEq(cookieOf(req, cookieName(port)), token)) {
+			log?.(`http: 401 ${req.method} ${url.pathname}: ${k ? "wrong ?k= token" : cookieTrouble(req, token, port)}`);
+			return send(res, 401, "unauthorized");
+		}
 		await router.dispatch(req, res, url);
 	});
 }
@@ -308,7 +324,7 @@ async function createDaemon(opts) {
 	let port = 0;
 	const sockServer = createSocketServer(sock);
 	await acquire(sockServer, sockPath);
-	const tcpServer = createTcpServer(tcp, token, () => port);
+	const tcpServer = createTcpServer(tcp, token, () => port, opts.log);
 	const want = opts.port ?? prev?.port ?? 0;
 	if (!(want && await listenTcp(tcpServer, want))) await listenTcp(tcpServer, 0);
 	port = tcpServer.address().port;
@@ -1117,19 +1133,310 @@ function openUrl(url, { browser = false, down = false } = {}) {
 	}).unref();
 	return { how: "browser" };
 }
+// src/shared/prompt-protocol.ts
+/** SPEC 8.2: a different major is refused at hello; minors are additive. */
+var PROTOCOL = {
+	major: 1,
+	minor: 0
+};
+/** SPEC 5.1: `session:` keys take no scope; an empty scope is no scope. */
+function agentKey(host, id, scope) {
+	return `${host}:${id}${scope && host !== "session" ? `@${scope}` : ""}`;
+}
+/** Undefined for a malformed key (SPEC 5.1; the bridge answers `bad_request` for those). */
+function parseAgentKey(key) {
+	const m = /^([a-z][a-z0-9-]{0,31}):(.+)$/s.exec(key);
+	if (!m) return void 0;
+	const host = m[1];
+	const rest = m[2];
+	if (host === "session") return {
+		host,
+		id: rest
+	};
+	const at = rest.indexOf("@");
+	const id = at < 0 ? rest : rest.slice(0, at);
+	if (!id) return void 0;
+	return at < 0 || at === rest.length - 1 ? {
+		host,
+		id
+	} : {
+		host,
+		id,
+		scope: rest.slice(at + 1)
+	};
+}
+/** The alias the viewer addresses a session by (SPEC 5.3). */
+var sessionKey = (id) => agentKey("session", id);
+/** Client-to-daemon op names the viewer and the mod send (SPEC 8.5). */
+var REQ = {
+	hello: "hello",
+	subscribe: "subscribe",
+	draftGet: "draft.get",
+	draftPut: "draft.put",
+	historyList: "history.list",
+	agentSubmit: "agent.submit",
+	agentSteer: "agent.steer",
+	pluginRegister: "plugin.register"
+};
+/** SPEC 8.2: the version check a client applies to the bridge's `hello` result or `version` error. */
+var versionOk = (v) => typeof v === "object" && v !== null && v.major === PROTOCOL.major;
+// src/daemon/bridge-discovery.ts
+var BRIDGE_FILE = "bridge.json";
+var LIVE_CHECK_MS = 1e3;
+/** SPEC 4.1: the first match wins. */
+function stateDir(o = {}) {
+	const env = o.env ?? process.env;
+	const platform = o.platform ?? process.platform;
+	const home = o.home ?? os.homedir();
+	if (env.AGENTS_BRIDGE_DIR) return env.AGENTS_BRIDGE_DIR;
+	if (platform === "darwin") return path.posix.join(home, "Library", "Application Support", "agents-bridge");
+	if (platform === "win32") return path.win32.join(env.LOCALAPPDATA || path.win32.join(home, "AppData", "Local"), "agents-bridge");
+	return path.posix.join(env.XDG_STATE_HOME || path.posix.join(home, ".local", "state"), "agents-bridge");
+}
+var bridgeFilePath = (o) => path.join(stateDir(o), BRIDGE_FILE);
+/** SPEC 4.3. Undefined when the file is missing, unreadable or not a bridge.json (a half-written one is never seen: the bridge renames it into place). */
+function readBridgeFile(o) {
+	try {
+		const j = JSON.parse(fs.readFileSync(bridgeFilePath(o), "utf8"));
+		if (!j || typeof j !== "object" || !Number.isInteger(j.port) || j.port <= 0 || typeof j.token !== "string" || !j.token) return void 0;
+		return j;
+	} catch {
+		return;
+	}
+}
+/** One JSON-lines `hello` (role ui) against the bridge named by `f`, answered within `timeoutMs`. */
+function checkLive(f, timeoutMs = LIVE_CHECK_MS) {
+	return new Promise((resolve) => {
+		const c = net.connect({
+			host: "127.0.0.1",
+			port: f.port
+		});
+		let buf = "";
+		let done = false;
+		const finish = (r) => {
+			if (done) return;
+			done = true;
+			clearTimeout(timer);
+			c.destroy();
+			resolve(r);
+		};
+		const timer = setTimeout(() => finish({
+			ok: false,
+			reason: "down"
+		}), timeoutMs);
+		c.setEncoding("utf8");
+		c.once("error", () => finish({
+			ok: false,
+			reason: "down"
+		}));
+		c.once("close", () => finish({
+			ok: false,
+			reason: "down"
+		}));
+		c.once("connect", () => {
+			c.write(JSON.stringify({
+				t: "req",
+				id: 1,
+				op: "hello",
+				args: {
+					version: PROTOCOL,
+					role: "ui",
+					name: "mdp-probe",
+					token: f.token
+				}
+			}) + "\n");
+		});
+		c.on("data", (chunk) => {
+			buf += chunk;
+			const nl = buf.indexOf("\n");
+			if (nl < 0) return;
+			let m;
+			try {
+				m = JSON.parse(buf.slice(0, nl));
+			} catch {
+				return finish({
+					ok: false,
+					reason: "down"
+				});
+			}
+			if (m.t !== "res") return finish({
+				ok: false,
+				reason: "down"
+			});
+			if (m.ok) return finish(versionOk(m.result?.version) ? { ok: true } : {
+				ok: false,
+				reason: "version",
+				speaks: m.result?.version
+			});
+			const e = m.error;
+			if (e?.code === "unauthorized") return finish({
+				ok: false,
+				reason: "unauthorized"
+			});
+			if (e?.code === "version") return finish({
+				ok: false,
+				reason: "version",
+				speaks: e.data?.speaks
+			});
+			finish({
+				ok: false,
+				reason: "down"
+			});
+		});
+	});
+}
+/** Read bridge.json and check it is live. */
+async function findBridge(o = {}) {
+	const file = readBridgeFile(o);
+	if (!file) return { state: "missing" };
+	const r = await checkLive(file, o.timeoutMs);
+	if (r.ok) return {
+		state: "live",
+		file
+	};
+	if (r.reason === "version") return {
+		state: "version",
+		file,
+		speaks: r.speaks
+	};
+	return {
+		state: "stale",
+		reason: r.reason
+	};
+}
+/** Run `agents-bridge serve --detach` found on PATH. 'absent' when there is no such program. */
+function startBridge(env, timeoutMs, log) {
+	return new Promise((resolve) => {
+		log(`running agents-bridge serve --detach (launcher pid=${execFile("agents-bridge", ["serve", "--detach"], {
+			env,
+			timeout: timeoutMs,
+			windowsHide: true
+		}, (err, _out, stderr) => {
+			if (!err) return resolve("started");
+			if (err.code === "ENOENT") return resolve("absent");
+			resolve({ error: `agents-bridge serve --detach failed: ${String(stderr).trim().split("\n")[0] || err.message}` });
+		}).pid ?? "?"}, parent pid=${process.pid})`);
+	});
+}
+/**
+* `mdp bridge --ensure` (design D2): the live bridge's {port, token, editor}; when there is none, start it from PATH
+* and look again; {missing} when agents-bridge isn't installed, or speaks another protocol major.
+*/
+async function ensureBridge(o = {}) {
+	const env = o.env ?? process.env;
+	const log = o.log ?? (() => {});
+	const find = () => findBridge({
+		...o,
+		env
+	});
+	const result = (f) => ({
+		port: f.port,
+		token: f.token,
+		editor: f.editor ?? ""
+	});
+	let r = await find();
+	if (r.state === "live") {
+		log(`found live bridge port=${r.file.port}`);
+		return result(r.file);
+	}
+	if (r.state === "version") {
+		log("bridge speaks another protocol major: missing");
+		return { missing: true };
+	}
+	log(`no live bridge (${r.state === "stale" ? `stale bridge.json: ${r.reason}` : "no bridge.json"}); starting one`);
+	const started = await startBridge(env, o.startMs ?? 3e3, log);
+	if (started === "absent") {
+		log("agents-bridge not found on PATH: missing");
+		return { missing: true };
+	}
+	if (started !== "started") {
+		log(`error: ${started.error}`);
+		return started;
+	}
+	const deadline = Date.now() + (o.startMs ?? 3e3);
+	for (;;) {
+		r = await find();
+		if (r.state === "live") {
+			log(`started bridge, live on port=${r.file.port}`);
+			return result(r.file);
+		}
+		if (r.state === "version") {
+			log("started bridge speaks another protocol major: missing");
+			return { missing: true };
+		}
+		if (Date.now() >= deadline) {
+			log("error: agents-bridge did not come up");
+			return { error: "agents-bridge did not come up" };
+		}
+		await new Promise((res) => setTimeout(res, 100));
+	}
+}
+var CMD_MAX = 120;
+/** The parent process's command line (`ps -o command= -p <ppid>`), one line, truncated; undefined on Windows or on failure. */
+function parentCommand(ppid = process.ppid, platform = process.platform) {
+	if (platform === "win32") return void 0;
+	try {
+		const cmd = execFileSync("ps", [
+			"-o",
+			"command=",
+			"-p",
+			String(ppid)
+		], {
+			encoding: "utf8",
+			timeout: 1e3,
+			stdio: [
+				"ignore",
+				"pipe",
+				"ignore"
+			]
+		}).replace(/\s+/g, " ").trim();
+		return cmd ? cmd.length > CMD_MAX ? `${cmd.slice(0, CMD_MAX)}...` : cmd : void 0;
+	} catch {
+		return;
+	}
+}
+/** The first log line of an ensure: who called (parent pid and command, and the caller's own `--by` name when given). */
+function callerLine(by, ppid = process.ppid, cmd = parentCommand(ppid)) {
+	return `caller: ppid=${ppid}${cmd ? ` cmd="${cmd}"` : ""}${by ? ` by="${by.replace(/[\r\n]+/g, " ").slice(0, 80)}"` : ""}`;
+}
+// src/daemon/daemon-log.ts
+var LOG_FILE = "daemon.log";
+/** A line logger appending `<ISO time with ms> [<tag> pid=<pid>] <line>` to <runDir>/daemon.log. */
+function createDaemonLog(runDir, tag, o = {}) {
+	const file = path.join(runDir, LOG_FILE);
+	const max = o.maxBytes ?? 1048576;
+	const pid = o.pid ?? process.pid;
+	return (line) => {
+		try {
+			const text = `${(o.now?.() ?? /* @__PURE__ */ new Date()).toISOString()} [${tag} pid=${pid}] ${line.replace(/[\r\n]+/g, " ")}\n`;
+			fs.mkdirSync(runDir, {
+				recursive: true,
+				mode: 448
+			});
+			try {
+				if (fs.statSync(file).size + text.length > max) fs.renameSync(file, `${file}.1`);
+			} catch {}
+			fs.appendFileSync(file, text, { mode: 384 });
+		} catch {}
+	};
+}
 // src/daemon/cli.ts
 var USAGE = `usage: mdp <file.md> [--browser] [--down] [--no-open]   show a Markdown file, live
        mdp url <file.md>                              print the page's address
        mdp open <url|path> [--browser] [--down]       open a page (a path is shown as a document)
        some-cmd | mdp [-]                             show piped Markdown (a snapshot)
+       mdp bridge --ensure [--by <name>]              find agents-bridge (starting it when installed); print {port,token,editor},
+                                                      {"missing":true} or {"error":"..."} as one JSON line
        mdp daemon [--ensure] [--run-dir D] [--version X] [--idle-ms N]`;
 function parse(argv) {
 	const flags = /* @__PURE__ */ new Set();
 	const rest = [];
 	let runDir = defaultRunDir();
+	let by;
 	for (let i = 0; i < argv.length; i++) {
 		const a = argv[i];
 		if (a === "--run-dir") runDir = argv[++i] ?? runDir;
+		else if (a === "--by") by = argv[++i];
 		else if (a.startsWith("--")) flags.add(a);
 		else rest.push(a);
 	}
@@ -1138,7 +1445,8 @@ function parse(argv) {
 	return {
 		flags,
 		rest,
-		runDir
+		runDir,
+		by
 	};
 }
 var maskToken = (u) => u.replace(/([?&]k=)[^&#]*/, "$1…");
@@ -1183,6 +1491,20 @@ async function cli(argv, c) {
 			return 0;
 		}
 		const [cmd, ...more] = a.rest;
+		if (cmd === "bridge") {
+			if (!a.flags.has("--ensure")) {
+				console.error(USAGE);
+				return 2;
+			}
+			const log = createDaemonLog(argv.includes("--run-dir") ? a.runDir : c.env?.MDP_RUN_DIR || a.runDir, "mdp-bridge-ensure");
+			log(callerLine(a.by));
+			const r = await ensureBridge({
+				env: c.env,
+				log
+			});
+			console.log(JSON.stringify(r));
+			return "error" in r ? 1 : 0;
+		}
 		if (cmd === "open") {
 			const target = more[0];
 			if (!target) {
@@ -1232,6 +1554,19 @@ async function cli(argv, c) {
 		return 1;
 	}
 }
+// src/daemon/bridge-error.ts
+var BridgeError = class BridgeError extends Error {
+	code;
+	data;
+	constructor(code, message, data) {
+		super(message);
+		this.code = code;
+		this.data = data;
+	}
+	static from(e) {
+		return new BridgeError(e.code, e.message, e.data);
+	}
+};
 // src/daemon/compress.ts
 var gzip = promisify(zlib.gzip);
 var brotli = promisify(zlib.brotliCompress);
@@ -2056,6 +2391,12 @@ var NO_COMPRESS = /* @__PURE__ */ new Set([
 	".woff",
 	".png"
 ]);
+var NO_OPS = {
+	read: null,
+	fill: null,
+	submit: null,
+	steer: null
+};
 var SID = "([A-Za-z0-9][A-Za-z0-9._-]{0,127})";
 var home = os.homedir();
 function customCssPath(options) {
@@ -2129,6 +2470,7 @@ function registerRoutes(d, o) {
 			status: 400,
 			error: "bad session id"
 		});
+		if (typeof body.agent === "string" && bridge?.noteAgent?.(id, body.agent) && hub.clients(id)) hub.broadcast(id, "prompt", promptInfo(id));
 		const run = (chains.get(id) ?? Promise.resolve()).then(async () => {
 			const r = await store.ingest(body);
 			if (r.status === 200) await emitChanges(id, r.seq, r.changed);
@@ -2178,15 +2520,168 @@ function registerRoutes(d, o) {
 			compress: !NO_COMPRESS.has(ext)
 		});
 	});
+	const bridge = o.prompt;
+	const promptInfo = (id) => {
+		if (!bridge) return void 0;
+		const ops = bridge.connected() ? bridge.ops(id) : void 0;
+		return ops ? {
+			reachable: Object.values(ops).some(Boolean),
+			ops
+		} : {
+			reachable: false,
+			ops: NO_OPS
+		};
+	};
+	if (bridge) {
+		const off = bridge.subscribe((e) => {
+			const dc = e.data;
+			hub.broadcast(e.session, "draft", {
+				text: dc.text,
+				rev: dc.rev,
+				ops: dc.ops,
+				...dc.by ? { changedBy: dc.by } : {}
+			});
+		});
+		const offState = bridge.onState?.((connected) => {
+			for (const id of hub.sessionsWithClients()) {
+				if (!connected) {
+					hub.broadcast(id, "prompt", {
+						reachable: false,
+						ops: NO_OPS
+					});
+					continue;
+				}
+				bridge.draftGet(id).then((r) => hub.broadcast(id, "draft", {
+					text: r.text,
+					rev: r.rev,
+					ops: r.ops
+				}), () => {});
+			}
+		});
+		d.closed.then(() => {
+			off();
+			offState?.();
+		});
+	}
+	const HTTP_OF = {
+		conflict: 409,
+		bad_request: 400,
+		unsupported: 400,
+		not_applied: 422,
+		unavailable: 503,
+		expired: 503,
+		no_driver: 503,
+		unauthorized: 503,
+		version: 503
+	};
+	const plog = (line) => {
+		try {
+			o.log?.(line);
+		} catch {}
+	};
+	/** one line per page draft/send request: what, for which session, the outcome and the time; no text */
+	const timed = async (what, session, res, run) => {
+		const t0 = Date.now();
+		try {
+			const out = await run();
+			plog(`page ${what} session=${session}: ok${typeof out?.rev === "number" ? ` rev=${out.rev}` : ""} in ${Date.now() - t0} ms`);
+			send(res, 200, out);
+		} catch (e) {
+			const code = e instanceof BridgeError ? e.code : "internal";
+			plog(`page ${what} session=${session}: ${HTTP_OF[code] ?? 500} ${code}${e instanceof Error ? `: ${e.message}` : ""} in ${Date.now() - t0} ms`);
+			bridgeFail(res, e);
+		}
+	};
+	const bridgeFail = (res, e) => {
+		if (!(e instanceof BridgeError)) throw e;
+		const data = e.data;
+		send(res, HTTP_OF[e.code] ?? 500, {
+			error: e.code,
+			message: e.message,
+			...e.code === "conflict" ? {
+				text: data?.text,
+				rev: data?.rev
+			} : data ? { data } : {}
+		});
+	};
+	/**
+	* The checks for the page's draft routes: the cookie (the `?k=` token is not enough), the
+	* `X-MDP: 1` header, and for writes an Origin equal to the address the page was reached on
+	* (the Host check already limited that to 127.0.0.1 / localhost on our port).
+	*/
+	const guard = ({ req, res }, write) => {
+		const refuse = (status, why) => {
+			plog(`page ${req.method} ${req.url?.split("?")[0]}: ${status} ${why}`);
+			send(res, status, { error: status === 401 ? "unauthorized" : why });
+			return false;
+		};
+		if (!hasCookie(req, d.token, d.port)) return refuse(401, cookieTrouble(req, d.token, d.port));
+		if (req.headers["x-mdp"] !== "1") return refuse(403, "missing X-MDP header");
+		if (write && req.headers.origin !== `http://${req.headers.host}`) return refuse(403, `bad origin ${String(req.headers.origin)}`);
+		return true;
+	};
+	const jsonBody = async (ctx) => {
+		const chunks = [];
+		let n = 0;
+		for await (const c of ctx.req) {
+			n += c.length;
+			if (n > 2e6) break;
+			chunks.push(c);
+		}
+		try {
+			const v = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+			if (v && typeof v === "object" && !Array.isArray(v) && n <= 2e6) return v;
+		} catch {}
+		send(ctx.res, 400, {
+			error: "bad_request",
+			message: "bad json"
+		});
+	};
+	if (bridge) {
+		d.tcp.get(new RegExp(`^/api/s/${SID}/draft$`), async (ctx) => {
+			if (!guard(ctx, false)) return;
+			const id = ctx.match[1];
+			await timed("draft.get", id, ctx.res, () => bridge.draftGet(id));
+		});
+		d.tcp.post(new RegExp(`^/api/s/${SID}/draft$`), async (ctx) => {
+			if (!guard(ctx, true)) return;
+			const b = await jsonBody(ctx);
+			if (!b) return;
+			if (typeof b.text !== "string" || !Number.isInteger(b.base)) return send(ctx.res, 400, {
+				error: "bad_request",
+				message: "text and base are required"
+			});
+			const id = ctx.match[1], text = b.text;
+			await timed(`draft.put base=${b.base}${b.force === true ? " force" : ""} len=${text.length}`, id, ctx.res, () => bridge.draftPut(id, text, b.base, b.force === true));
+		});
+		d.tcp.post(new RegExp(`^/api/s/${SID}/submit$`), async (ctx) => {
+			if (!guard(ctx, true)) return;
+			const b = await jsonBody(ctx);
+			if (!b) return;
+			const mode = b.mode ?? "submit";
+			if (mode !== "submit" && mode !== "steer" || b.text !== void 0 && typeof b.text !== "string") return send(ctx.res, 400, {
+				error: "bad_request",
+				message: "mode must be submit or steer; text a string"
+			});
+			const id = ctx.match[1], text = b.text;
+			await timed(`${mode}${text === void 0 ? "" : ` len=${text.length}`}`, id, ctx.res, () => mode === "steer" ? bridge.steer(id, text) : bridge.submit(id, text));
+		});
+	}
 	const notFound = (res) => send(res, 404, "not found");
 	d.tcp.get(new RegExp(`^/api/s/${SID}/index$`), async ({ req, res, match }) => {
 		const idx = await store.index(match[1]);
 		if (!idx) return notFound(res);
+		await bridge?.warm?.(match[1]);
+		const prompt = promptInfo(match[1]);
+		const tag = prompt ? `${idx.seq}.${crypto.createHash("sha1").update(JSON.stringify(prompt)).digest("hex").slice(0, 8)}` : String(idx.seq);
 		await reply(req, res, {
 			type: "application/json",
-			body: JSON.stringify(idx),
+			body: JSON.stringify(prompt ? {
+				...idx,
+				prompt
+			} : idx),
 			cache: "no-cache",
-			etag: `"${idx.seq}"`
+			etag: `"${tag}"`
 		});
 	});
 	d.tcp.get(new RegExp(`^/api/s/${SID}/t/(\\d+)$`), async ({ req, res, url, match }) => {
@@ -2367,6 +2862,414 @@ function registerRoutes(d, o) {
 		}
 	};
 }
+var BACKOFF_MS = [
+	500,
+	1e3,
+	2e3,
+	5e3
+];
+var HELLO_TIMEOUT_MS = 3e3;
+var BridgeClient = class {
+	opts;
+	socket;
+	up = false;
+	closed = true;
+	connecting = false;
+	retry;
+	failures = 0;
+	nextId = 1;
+	pending = /* @__PURE__ */ new Map();
+	changeFns = /* @__PURE__ */ new Set();
+	eventFns = /* @__PURE__ */ new Set();
+	watcher;
+	debounce;
+	warned = /* @__PURE__ */ new Set();
+	lastPort;
+	constructor(opts = {}) {
+		this.opts = opts;
+	}
+	/** Is the session open (hello done, subscribed)? */
+	get connected() {
+		return this.up;
+	}
+	/** Called when `connected` changes. Returns the unsubscribe. */
+	onChange(fn) {
+		this.changeFns.add(fn);
+		return () => {
+			this.changeFns.delete(fn);
+		};
+	}
+	/** Called with every event the bridge sends (all agents). Returns the unsubscribe. */
+	onEvent(fn) {
+		this.eventFns.add(fn);
+		return () => {
+			this.eventFns.delete(fn);
+		};
+	}
+	/** Begin connecting, and keep at it until `close`. */
+	start() {
+		if (!this.closed) return;
+		this.closed = false;
+		this.failures = 0;
+		if (this.opts.watch !== false) this.watch();
+		this.attempt();
+	}
+	close() {
+		this.closed = true;
+		clearTimeout(this.retry);
+		this.retry = void 0;
+		clearTimeout(this.debounce);
+		this.watcher?.close();
+		this.watcher = void 0;
+		this.drop(this.socket, "client closed");
+	}
+	/** One request. Rejects with BridgeError: the bridge's code, or `unavailable` when disconnected, on timeout or when the session drops. */
+	request(op, args = {}) {
+		const s = this.socket;
+		if (!this.up || !s) return Promise.reject(new BridgeError("unavailable", "not connected to agents-bridge"));
+		const began = Date.now();
+		return this.send(s, op, args, op.startsWith("agent.") ? this.opts.agentRequestTimeoutMs ?? 3e4 : this.opts.requestTimeoutMs ?? 1e4).catch((e) => {
+			this.log(`request ${op} failed after ${Date.now() - began} ms: ${e instanceof BridgeError ? e.code : "error"}`);
+			throw e;
+		});
+	}
+	draftGet(agent) {
+		return this.request(REQ.draftGet, { agent });
+	}
+	draftPut(agent, text, base, force) {
+		return this.request(REQ.draftPut, {
+			agent,
+			text,
+			base,
+			...force ? { force: true } : {}
+		});
+	}
+	/** `text` omitted: the bridge sends its current draft. */
+	submit(agent, text) {
+		return this.request(REQ.agentSubmit, {
+			agent,
+			...text !== void 0 ? { text } : {}
+		});
+	}
+	steer(agent, text) {
+		return this.request(REQ.agentSteer, {
+			agent,
+			...text !== void 0 ? { text } : {}
+		});
+	}
+	/** The alias for a session id. */
+	sessionAgent(id) {
+		return sessionKey(id);
+	}
+	log(line) {
+		this.opts.log?.(`mdp bridge: ${line}`);
+	}
+	warnOnce(key, line) {
+		if (!this.warned.has(key)) {
+			this.warned.add(key);
+			this.log(line);
+		}
+	}
+	send(s, op, args, timeoutMs) {
+		return new Promise((resolve, reject) => {
+			const id = this.nextId++;
+			const timer = setTimeout(() => {
+				this.pending.delete(id);
+				reject(new BridgeError("unavailable", `${op} timed out`));
+			}, timeoutMs);
+			this.pending.set(id, {
+				resolve,
+				reject,
+				timer
+			});
+			s.write(JSON.stringify({
+				t: "req",
+				id,
+				op,
+				args
+			}) + "\n", (e) => {
+				if (!e) return;
+				clearTimeout(timer);
+				this.pending.delete(id);
+				reject(new BridgeError("unavailable", `write failed: ${e.message}`));
+			});
+		});
+	}
+	setUp(v) {
+		if (this.up === v) return;
+		this.up = v;
+		for (const f of [...this.changeFns]) try {
+			f(v);
+		} catch (e) {
+			this.log(`change listener failed: ${e.message}`);
+		}
+	}
+	/** Forget a socket: fail its requests, report the drop, and (unless closed) schedule the next attempt. */
+	drop(s, why) {
+		if (!s) return;
+		s.destroy();
+		if (s !== this.socket) return;
+		this.socket = void 0;
+		if (this.up) this.log(`disconnected: ${why}`);
+		for (const [id, p] of this.pending) {
+			clearTimeout(p.timer);
+			this.pending.delete(id);
+			p.reject(new BridgeError("unavailable", "connection to agents-bridge lost"));
+		}
+		const wasUp = this.up;
+		this.setUp(false);
+		if (!this.closed) this.schedule(wasUp ? 0 : this.failures);
+	}
+	schedule(failures) {
+		if (this.closed) return;
+		const b = this.opts.backoffMs ?? BACKOFF_MS;
+		clearTimeout(this.retry);
+		const wait = b[Math.min(failures, b.length - 1)] ?? 5e3;
+		if (failures <= b.length) this.log(`reconnect in ${wait} ms (failure ${failures})`);
+		this.retry = setTimeout(() => {
+			this.retry = void 0;
+			this.attempt();
+		}, wait);
+		this.retry.unref?.();
+	}
+	fail() {
+		this.failures++;
+		this.schedule(this.failures);
+	}
+	async attempt() {
+		if (this.closed || this.connecting || this.up) return;
+		this.connecting = true;
+		clearTimeout(this.retry);
+		this.retry = void 0;
+		try {
+			this.watch();
+			const f = readBridgeFile(this.opts);
+			if (!f) {
+				this.warnOnce("nofile", `no usable ${BRIDGE_FILE} in ${stateDir(this.opts)}`);
+				return this.fail();
+			}
+			if (this.lastPort !== f.port) {
+				this.log(`${BRIDGE_FILE} port=${f.port}${this.lastPort ? ` (was ${this.lastPort})` : ""}`);
+				this.lastPort = f.port;
+			}
+			this.warned.delete("nofile");
+			const s = await this.open(f.port);
+			if (!s) {
+				this.warnOnce(`refused${f.port}`, `connect to 127.0.0.1:${f.port} failed`);
+				return this.fail();
+			}
+			this.log(`connected to 127.0.0.1:${f.port}`);
+			if (this.closed) {
+				s.destroy();
+				return;
+			}
+			this.socket = s;
+			this.read(s);
+			try {
+				const name = this.opts.name ?? `mdp-viewer pid=${process.pid}`;
+				const h = await this.send(s, REQ.hello, {
+					version: PROTOCOL,
+					role: "ui",
+					name,
+					token: f.token
+				}, HELLO_TIMEOUT_MS);
+				if (!versionOk(h.version)) throw new BridgeError("version", "protocol major mismatch", { speaks: [h.version?.major] });
+				this.log(`hello ok as ${JSON.stringify(name)} session=${h.session ?? "?"}`);
+				await this.send(s, REQ.subscribe, {}, HELLO_TIMEOUT_MS);
+			} catch (e) {
+				if (!(e instanceof BridgeError && (e.code === "version" || e.code === "unauthorized"))) this.log(`handshake failed: ${e instanceof BridgeError ? e.code : e.message}`);
+				if (e instanceof BridgeError && e.code === "version") this.warnOnce("version", `agents-bridge speaks protocol major ${JSON.stringify(e.data?.speaks)}, this viewer speaks ${PROTOCOL.major}: treating the bridge as missing`);
+				else if (e instanceof BridgeError && e.code === "unauthorized") this.log("agents-bridge refused the token (a stale bridge.json?)");
+				if (this.socket === s) {
+					this.socket = void 0;
+					s.destroy();
+				}
+				return this.fail();
+			}
+			if (this.socket !== s || this.closed) return;
+			this.failures = 0;
+			this.warned.clear();
+			this.log("subscribed; connection up");
+			this.setUp(true);
+		} finally {
+			this.connecting = false;
+		}
+	}
+	open(port) {
+		return new Promise((resolve) => {
+			const s = net.connect({
+				host: "127.0.0.1",
+				port
+			});
+			const t = setTimeout(() => {
+				s.destroy();
+				resolve(void 0);
+			}, HELLO_TIMEOUT_MS);
+			s.once("connect", () => {
+				clearTimeout(t);
+				s.removeAllListeners("error");
+				resolve(s);
+			});
+			s.once("error", () => {
+				clearTimeout(t);
+				resolve(void 0);
+			});
+		});
+	}
+	read(s) {
+		let buf = "";
+		s.setEncoding("utf8");
+		s.on("data", (chunk) => {
+			buf += chunk;
+			for (let nl = buf.indexOf("\n"); nl >= 0; nl = buf.indexOf("\n")) {
+				const line = buf.slice(0, nl).trim();
+				buf = buf.slice(nl + 1);
+				if (line) this.onMessage(s, line);
+			}
+			if (buf.length > 4194304) this.drop(s, "message too large");
+		});
+		s.on("error", (e) => this.drop(s, `socket error: ${e.message}`));
+		s.on("close", () => this.drop(s, "socket closed by the bridge"));
+	}
+	onMessage(s, line) {
+		let m;
+		try {
+			m = JSON.parse(line);
+		} catch {
+			return;
+		}
+		if (m.t === "res") {
+			const p = typeof m.id === "number" ? this.pending.get(m.id) : void 0;
+			if (!p) return;
+			this.pending.delete(m.id);
+			clearTimeout(p.timer);
+			if (m.ok) p.resolve(m.result);
+			else p.reject(BridgeError.from(m.error));
+		} else if (m.t === "evt" && s === this.socket && this.up) for (const f of [...this.eventFns]) try {
+			f(m);
+		} catch (e) {
+			this.log(`event listener failed: ${e.message}`);
+		}
+	}
+	watch() {
+		if (this.opts.watch === false || this.watcher || this.closed) return;
+		try {
+			this.watcher = fs.watch(stateDir(this.opts), (_ev, name) => {
+				if (name && name !== "bridge.json" && !String(name).startsWith(`bridge.json.`)) return;
+				this.log(`state dir change: ${String(name ?? "?")}`);
+				clearTimeout(this.debounce);
+				this.debounce = setTimeout(() => {
+					if (!this.up && !this.connecting && !this.closed) this.attempt();
+				}, 30);
+			});
+			this.watcher.on("error", () => {
+				this.watcher?.close();
+				this.watcher = void 0;
+			});
+		} catch {}
+	}
+};
+// src/daemon/bridge-backend.ts
+var BridgeBackend = class {
+	client;
+	agents = /* @__PURE__ */ new Map();
+	opsBy = /* @__PURE__ */ new Map();
+	warmed = /* @__PURE__ */ new Set();
+	subs = /* @__PURE__ */ new Set();
+	stateFns = /* @__PURE__ */ new Set();
+	offs = [];
+	constructor(client) {
+		this.client = client;
+		this.offs.push(client.onEvent((e) => {
+			if (e.ev === "draft.changed") this.changed(e.agent, e.data);
+		}), client.onChange((up) => {
+			if (!up) {
+				this.opsBy.clear();
+				this.warmed.clear();
+			}
+			for (const f of [...this.stateFns]) try {
+				f(up);
+			} catch {}
+		}));
+	}
+	dispose() {
+		for (const o of this.offs) o();
+		this.offs = [];
+	}
+	connected() {
+		return this.client.connected;
+	}
+	subscribe(fn) {
+		this.subs.add(fn);
+		return () => {
+			this.subs.delete(fn);
+		};
+	}
+	onState(fn) {
+		this.stateFns.add(fn);
+		return () => {
+			this.stateFns.delete(fn);
+		};
+	}
+	/** The agent a session's events come under: what a push or draft.get said, else the alias itself. */
+	agentOf(session) {
+		return this.agents.get(session) ?? sessionKey(session);
+	}
+	noteAgent(session, agent) {
+		if (!parseAgentKey(agent) || this.agents.get(session) === agent) return false;
+		this.agents.set(session, agent);
+		return true;
+	}
+	ops(session) {
+		if (!this.client.connected) return void 0;
+		return this.opsBy.get(this.agentOf(session)) ?? this.opsBy.get(sessionKey(session));
+	}
+	async warm(session) {
+		if (!this.client.connected || this.warmed.has(session)) return;
+		this.warmed.add(session);
+		await this.draftGet(session).catch(() => {});
+	}
+	async draftGet(session) {
+		const r = await this.client.draftGet(sessionKey(session));
+		this.learn(session, r.agent, r.ops);
+		return r;
+	}
+	draftPut(session, text, base, force) {
+		return this.client.draftPut(sessionKey(session), text, base, force);
+	}
+	submit(session, text) {
+		return this.client.submit(sessionKey(session), text);
+	}
+	steer(session, text) {
+		return this.client.steer(sessionKey(session), text);
+	}
+	learn(session, agent, ops) {
+		this.warmed.add(session);
+		if (agent !== sessionKey(session)) this.agents.set(session, agent);
+		this.opsBy.set(agent, ops);
+	}
+	/** Fan a draft.changed out to every session of that agent. */
+	changed(agent, data) {
+		if (data.ops) this.opsBy.set(agent, data.ops);
+		const sessions = /* @__PURE__ */ new Set();
+		for (const [s, a] of this.agents) if (a === agent) sessions.add(s);
+		const p = parseAgentKey(agent);
+		if (p?.host === "session" && !p.scope) sessions.add(p.id);
+		const ops = data.ops ?? this.opsBy.get(agent);
+		for (const session of sessions) {
+			const e = {
+				session,
+				data: {
+					...data,
+					...ops ? { ops } : {}
+				}
+			};
+			for (const f of [...this.subs]) try {
+				f(e);
+			} catch {}
+		}
+	}
+};
 // src/daemon/main.ts
 var self = fileURLToPath(import.meta.url);
 var here = path.dirname(self);
@@ -2407,17 +3310,32 @@ async function main(argv) {
 		return 1;
 	}
 	try {
+		const fileLog = createDaemonLog(runDir, "mdp-viewer");
 		const d = await createDaemon({
 			runDir,
 			idleMs,
-			version
+			version,
+			log: fileLog
 		});
+		const store = new SessionStore({ root: opt(argv, "--sessions-dir") ?? process.env.MDP_SESSIONS_DIR });
+		const client = new BridgeClient({ log: (line) => {
+			console.error(line);
+			fileLog(line);
+		} });
+		const backend = new BridgeBackend(client);
+		client.start();
 		const routes = registerRoutes(d, {
-			store: new SessionStore({ root: opt(argv, "--sessions-dir") ?? process.env.MDP_SESSIONS_DIR }),
+			store,
+			prompt: backend,
+			log: fileLog,
 			webRoot: opt(argv, "--web-root") ?? process.env.MDP_WEB_ROOT,
 			docsFile: opt(argv, "--docs-file") ?? process.env.MDP_DOCS_FILE
 		});
-		d.closed.then(() => routes.close());
+		d.closed.then(() => {
+			routes.close();
+			backend.dispose();
+			client.close();
+		});
 		console.error(`mdp daemon ${version} on 127.0.0.1:${d.port}`);
 		for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => void d.close());
 		await d.closed;

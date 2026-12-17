@@ -146,7 +146,7 @@ describe('2.3 TCP access', () => {
     expect(r.status).toBe(302)
     expect(r.headers.location).toBe('/s/abc?x=1')
     const cookie = String(r.headers['set-cookie'])
-    expect(cookie).toBe(`mdpk=${d.token}; HttpOnly; SameSite=Strict; Path=/`)
+    expect(cookie).toBe(`mdpk_${d.port}=${d.token}; HttpOnly; SameSite=Strict; Path=/`)
     const ok = await get(d.port, '/s/abc?x=1', { cookie: cookie.split(';')[0]! })
     expect(ok.status).toBe(200)
     expect(ok.body).toBe('page')

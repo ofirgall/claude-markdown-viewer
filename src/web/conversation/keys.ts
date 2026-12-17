@@ -1,6 +1,7 @@
 // The page keymap (design D10): one table, the input-focus check and the full-screen diagram handled once, before it.
 import type { Session } from './data/session'
 import { scrollToEnd, scrollToTurn, toggleFollow, turnTotal, userScroll } from './nav'
+import { focusComposer } from './draft'
 import { cycleWidth, toggleHeaderPinned } from './prefs'
 import { cancelStep, stepBlock } from './steps'
 import { closeSearch, openSearch } from './search/state'
@@ -158,6 +159,7 @@ export function installKeys(session: Session): () => void {
       case 'w': if (once) { eat(); cycleWidth() } break
       case 'F': if (once) { eat(); toggleFilesPinned() } break
       case 'H': if (once) { eat(); toggleHeaderPinned() } break
+      case 'i': if (once) { eat(); focusComposer() } break
       case '/': if (once) { eat(); openSearch() } break
       case 'r': if (once) { eat(); location.reload() } break
       case ']': eat(); if (once) void stepBlock(session.state.index?.turns ?? [], 'code', 1); break

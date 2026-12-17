@@ -23,12 +23,12 @@ export interface DaemonHandle {
   stop(): Promise<void>
 }
 
-export interface Dirs { base: string; runDir: string; sessionsDir: string }
+export interface Dirs { base: string; runDir: string; sessionsDir: string; /** AGENTS_BRIDGE_DIR of the daemon: never the real state dir */ bridgeDir: string }
 
 /** A short base (a Unix socket path must stay under ~100 bytes), so /tmp rather than os.tmpdir(). */
 export function makeDirs(): Dirs {
   const base = fs.mkdtempSync('/tmp/mdp-')
-  return { base, runDir: path.join(base, 'r'), sessionsDir: path.join(base, 's') }
+  return { base, runDir: path.join(base, 'r'), sessionsDir: path.join(base, 's'), bridgeDir: path.join(base, 'b') }
 }
 
 export function rmDirs(d: Dirs): void {
@@ -62,7 +62,7 @@ export async function startDaemon(dirs: Dirs, opts: { version?: string; webRoot?
   const args = [MDP, 'daemon', '--run-dir', dirs.runDir, '--sessions-dir', dirs.sessionsDir, '--idle-ms', '600000']
   if (opts.version) args.push('--version', opts.version)
   if (opts.webRoot) args.push('--web-root', opts.webRoot)
-  const child: ChildProcess = spawn('node', args, { stdio: ['ignore', 'ignore', 'pipe'] })
+  const child: ChildProcess = spawn('node', args, { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, AGENTS_BRIDGE_DIR: dirs.bridgeDir } })
   let stderr = ''
   child.stderr!.on('data', c => { stderr += c })
   const exited = new Promise<void>(r => child.once('exit', () => r()))

@@ -36,7 +36,7 @@ afterEach(async () => {
 const post = (body: object) => sockRequest(sockPathOf(d.runDir), 'POST', '/doc', body)
 function get(p: string) {
   return new Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }>((resolve, reject) => {
-    http.get({ host: '127.0.0.1', port: d.port, path: p, headers: { host: `127.0.0.1:${d.port}`, cookie: `${COOKIE}=${d.token}` } }, res => {
+    http.get({ host: '127.0.0.1', port: d.port, path: p, headers: { host: `127.0.0.1:${d.port}`, cookie: `${COOKIE}_${d.port}=${d.token}` } }, res => {
       const c: Buffer[] = []
       res.on('data', x => c.push(x))
       res.on('end', () => resolve({ status: res.statusCode!, headers: res.headers, body: Buffer.concat(c).toString('utf8') }))
@@ -46,7 +46,7 @@ function get(p: string) {
 /** Open the SSE stream; collects event names. */
 function events(hash: string) {
   const got: string[] = []
-  const req = http.get({ host: '127.0.0.1', port: d.port, path: `/api/f/${hash}/events`, headers: { host: `127.0.0.1:${d.port}`, cookie: `${COOKIE}=${d.token}` } }, res => {
+  const req = http.get({ host: '127.0.0.1', port: d.port, path: `/api/f/${hash}/events`, headers: { host: `127.0.0.1:${d.port}`, cookie: `${COOKIE}_${d.port}=${d.token}` } }, res => {
     res.setEncoding('utf8')
     res.on('data', (t: string) => { for (const m of t.matchAll(/^event: (\w+)/gm)) got.push(m[1]!) })
   })

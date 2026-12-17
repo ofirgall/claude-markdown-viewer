@@ -44,9 +44,37 @@ The page shows the conversation as turns (a prompt and its answer), live as it g
 | `F` | Pin or unpin the edited-files panel |
 | `H` | Pin the header open, or collapse it back to a strip that opens on hover |
 | `r` | Reload the page |
-| `Esc` | Close search; leave a file view or a full-screen diagram |
+| `i` | Focus the composer (below the conversation) |
+| `Esc` | Close search; leave a file view or a full-screen diagram; in the composer, save the draft and leave it |
 
 Keys are off while a text field has the focus.
+
+## Write the next prompt from the page
+
+When the session's agent can be reached, a one-line composer sits under the conversation (it grows up to a third of the window). It edits the agent's *draft*, one per agent, which agents-bridge keeps and other editors (an `$EDITOR` round trip, Neovim, the agent's own prompt box through a plugin) can edit too. There is no composer for an ended session or an agent nothing can reach, and it appears or goes within seconds when that changes.
+
+| Key (in the composer) | Action |
+| --- | --- |
+| `i` | Focus it (from the page) |
+| `Esc` | Save the draft and give the keys back to the page |
+| `Cmd/Ctrl+Enter` | Send the text as the agent's next prompt; the draft is cleared on success, kept with the reason on failure |
+| `Alt+Enter` | Steer the agent while it works (only shown when the agent supports it) |
+
+**Syncing** happens at focus boundaries, never per keystroke: the draft is fetched when you focus the composer (and when the tab or window becomes visible or focused) and written when you leave it (blur, tab hidden, window blur, `Esc`). If the draft changed elsewhere while you typed, a "changed elsewhere" marker shows; if both sides changed, the conflict shows both texts and you choose "keep mine" (write over it) or "take theirs" (drop your text). Replaced drafts go to a per-agent history.
+
+### agents-bridge
+
+The composer talks to [agents-bridge](https://github.com/KoalaVim/agents-bridge), a separate program that keeps one draft per agent and delivers it to the agent: through a plugin (this one, for Claude Code), or through the agent's `$EDITOR` round trip (Ctrl-G) for agents without one. The viewer, this plugin and editors such as KoalaVim are all its clients. Install it so `agents-bridge` is on your `PATH`; the plugin starts it (`agents-bridge serve --detach`) when a session starts, and the viewer connects to whatever bridge is running.
+
+To make Ctrl-G go through the bridge, point the agent's `$EDITOR` at it, in the shell that starts the agent:
+
+```sh
+export EDITOR="agents-bridge editor"
+```
+
+The bridge finds the agent from its terminal (`AGENTS_BRIDGE_AGENT`, `HERDR_PANE_ID`, `HC_TERMINAL_ID`). When no bridge is running or nothing can take the prompt, it runs your own editor instead, so Ctrl-G never hangs or loses the prompt: `$AGENTS_BRIDGE_FALLBACK_EDITOR`, then `$VISUAL`, then `$EDITOR`, then `vi`.
+
+**Without agents-bridge** everything else works as before; there is just no composer. `mdp bridge --ensure` prints the bridge's `{port,token,editor}`, `{"missing":true}` when it is not installed, or `{"error":...}`. The protocol is specified in agents-bridge's `SPEC.md`; the viewer's copy of its types is `src/shared/prompt-protocol.ts`.
 
 ## Any Markdown file: `mdp`
 
@@ -109,6 +137,7 @@ All under `~/.claude/markdown-preview/`:
 | Path | What |
 | --- | --- |
 | `run/` | The running daemon: `daemon.json` (pid, port, version, token; mode 0600) and `ingest.sock` |
+| `run/daemon.log` | One line per agents-bridge event (connect, hello, drop, backoff, `mdp bridge --ensure` steps), with ISO timestamps; mode 0600, rotated to `daemon.log.1` at 1 MiB. No tokens or draft text |
 | `sessions/<session-id>/` | A conversation: `index.json`, `state.json`, sealed turns `t/<n>.<rev>.json`, `blobs/<hash>`, `live.json` |
 | `docs.json`, `snapshots/` | The Markdown files and piped snapshots `mdp` registered |
 | `custom.css` | Your stylesheet, if you made one (the `customCss` option can point elsewhere) |

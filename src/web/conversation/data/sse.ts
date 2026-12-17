@@ -21,7 +21,7 @@ export interface SseClient {
   close(): void
 }
 
-const NAMES: (keyof SseEvents)[] = ['version', 'index', 'turn', 'live', 'file', 'style']
+const NAMES: (keyof SseEvents)[] = ['version', 'index', 'turn', 'live', 'file', 'style', 'draft', 'prompt']
 
 export function connectEvents(session: string, o: SseOptions): SseClient {
   let es: EventSource | undefined

@@ -39,7 +39,7 @@ afterEach(async () => {
 interface R { status: number; headers: http.IncomingHttpHeaders; body: string; raw: Buffer }
 function get(p: string, headers: Record<string, string> = {}, auth = true): Promise<R> {
   return new Promise((resolve, reject) => {
-    http.get({ host: '127.0.0.1', port: d.port, path: p, headers: { host: `127.0.0.1:${d.port}`, ...(auth ? { cookie: `${COOKIE}=${d.token}` } : {}), ...headers } }, res => {
+    http.get({ host: '127.0.0.1', port: d.port, path: p, headers: { host: `127.0.0.1:${d.port}`, ...(auth ? { cookie: `${COOKIE}_${d.port}=${d.token}` } : {}), ...headers } }, res => {
       const chunks: Buffer[] = []
       res.on('data', c => chunks.push(c))
       res.on('end', () => {
@@ -217,7 +217,7 @@ function sse(p: string): Promise<Sse> {
   return new Promise((resolve, reject) => {
     const events: Sse['events'] = []
     let text = ''
-    const req = http.get({ host: '127.0.0.1', port: d.port, path: p, headers: { host: `127.0.0.1:${d.port}`, cookie: `${COOKIE}=${d.token}` } }, res => {
+    const req = http.get({ host: '127.0.0.1', port: d.port, path: p, headers: { host: `127.0.0.1:${d.port}`, cookie: `${COOKIE}_${d.port}=${d.token}` } }, res => {
       expect(res.headers['content-type']).toContain('text/event-stream')
       res.setEncoding('utf8')
       res.on('data', (c: string) => {

@@ -62,7 +62,10 @@ export function send(res: http.ServerResponse, status: number, body: string | ob
   res.end(isObj ? JSON.stringify(body) : body)
 }
 
+// Cookies are scoped by host, not port: two daemons on 127.0.0.1 (a test one beside the real one, another MDP_RUN_DIR)
+// would overwrite each other's token under one name, and the other's pages would get 401. So the name carries the port.
 export const COOKIE = 'mdpk'
+export const cookieName = (port: number): string => `${COOKIE}_${port}`
 
 function cookieOf(req: http.IncomingMessage, name: string): string | null {
   for (const part of (req.headers.cookie ?? '').split(';')) {
@@ -79,8 +82,21 @@ function tokenEq(a: string | null | undefined, token: string): boolean {
   return crypto.timingSafeEqual(x, y)
 }
 
+/** Does the request carry the token as its cookie (a `?k=` token alone does not count)? */
+export function hasCookie(req: http.IncomingMessage, token: string, port: number): boolean {
+  return tokenEq(cookieOf(req, cookieName(port)), token)
+}
+
+/** Why a request has no valid cookie, for the log (never the token itself). */
+export function cookieTrouble(req: http.IncomingMessage, token: string, port: number): string {
+  const v = cookieOf(req, cookieName(port))
+  const names = (req.headers.cookie ?? '').split(';').map(p => p.split('=')[0]!.trim()).filter(n => n.startsWith(COOKIE))
+  if (v === null) return `no ${cookieName(port)} cookie${names.length ? ` (has ${names.join(',')})` : ''}`
+  return tokenEq(v, token) ? 'cookie ok' : `${cookieName(port)} cookie holds another token (a restarted daemon or a stale page)`
+}
+
 /** The TCP server: Host check (403), token check (401), then the router. */
-export function createTcpServer(router: Router, token: string, getPort: () => number): http.Server {
+export function createTcpServer(router: Router, token: string, getPort: () => number, log?: (line: string) => void): http.Server {
   return http.createServer(async (req, res) => {
     const port = getPort()
     const host = req.headers.host
@@ -89,14 +105,15 @@ export function createTcpServer(router: Router, token: string, getPort: () => nu
     try { url = new URL(req.url ?? '/', `http://127.0.0.1:${port}`) } catch { return send(res, 400, 'bad request') }
     const k = url.searchParams.get('k')
     if (tokenEq(k, token)) {
-      const cookie = `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/`
+      const cookie = `${cookieName(port)}=${token}; HttpOnly; SameSite=Strict; Path=/`
       if (req.method === 'GET' && (req.headers.accept ?? '').includes('text/html')) {
         url.searchParams.delete('k')
         res.writeHead(302, { 'set-cookie': cookie, location: url.pathname + url.search + url.hash, 'cache-control': 'no-store' })
         return void res.end()
       }
       res.setHeader('set-cookie', cookie)
-    } else if (!tokenEq(cookieOf(req, COOKIE), token)) {
+    } else if (!tokenEq(cookieOf(req, cookieName(port)), token)) {
+      log?.(`http: 401 ${req.method} ${url.pathname}: ${k ? 'wrong ?k= token' : cookieTrouble(req, token, port)}`)
       return send(res, 401, 'unauthorized')
     }
     await router.dispatch(req, res, url)
