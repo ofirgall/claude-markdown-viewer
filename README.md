@@ -25,6 +25,7 @@ The page shows the conversation as turns (a prompt and its answer), live as it g
 - **Long prompts** collapse after 4 lines behind "Read more", and the prompt of the turn on screen stays pinned under the header.
 - **Edited files:** the files Claude edited in the turn on screen are in a right panel. Hover the window's right edge or the header's file button to open it; click the button or press `F` to keep it open. Markdown files open rendered in the page, live as Claude edits them, and Esc returns to exactly where you were.
 - **Search** (`/` or `Ctrl+F`) covers this turn or all turns; the buttons (or `Alt+A` for the scope, `Alt+P/R/T/C/D`) filter prompts, responses, tools, code and diagrams. Enter and Shift+Enter step through matches.
+- **Asks from Claude** (a question, plan approval, a permission prompt or an MCP elicitation) show an "asking" banner above the composer (at the bottom of the page when there is no composer), which never covers the end of the newest turn. Click it or press `a` to open the form over the page, with the first choice focused: `↑`/`↓` move, `Space` toggles a multi-select choice, `1`-`9` pick the numbered choice (a single-select question is answered by it), `Enter` submits, and "Other" takes free text. A plan offers approve or reject with optional feedback; a permission ask offers the terminal's choices; an elicitation has its fields with required marks and Accept, Decline and Cancel. `Esc` closes the form and leaves the ask open (the banner stays and the terminal's dialog is unchanged). The first answer wins wherever it is given: when the terminal or the phone answers first, the form closes within 2 seconds and says where it was answered, and a late answer from the page is refused with the reason. An ask that cannot be answered from a page shows its content and "answer on the computer", with no Submit. With several open asks, ‹ › step through them. The page's keys are off while a form is open.
 
 ### Keys
 
@@ -44,10 +45,11 @@ The page shows the conversation as turns (a prompt and its answer), live as it g
 | `F` | Pin or unpin the edited-files panel |
 | `H` | Pin the header open, or collapse it back to a strip that opens on hover |
 | `r` | Reload the page |
+| `a` | Open the form of the pending ask (shown by the "asking" banner) |
 | `i` | Focus the composer (below the conversation) |
-| `Esc` | Close search; leave a file view or a full-screen diagram; in the composer, save the draft and leave it |
+| `Esc` | Close search; leave a file view or a full-screen diagram; close an ask form (the ask stays open); in the composer, save the draft and leave it |
 
-Keys are off while a text field has the focus.
+Keys are off while a text field has the focus or an ask form is open.
 
 ## Write the next prompt from the page
 
@@ -59,6 +61,8 @@ When the session's agent can be reached, a one-line composer sits under the conv
 | `Esc` | Save the draft and give the keys back to the page |
 | `Cmd/Ctrl+Enter` | Send the text as the agent's next prompt; the draft is cleared on success, kept with the reason on failure |
 | `Alt+Enter` | Steer the agent while it works (only shown when the agent supports it) |
+
+The composer also has a **Send** button, and a **Steer** button when the agent supports steering, which do what `Cmd/Ctrl+Enter` and `Alt+Enter` do. Both are disabled while the box is empty, and clicking them keeps the caret in the box.
 
 **Syncing** happens at focus boundaries, never per keystroke: the draft is fetched when you focus the composer (and when the tab or window becomes visible or focused) and written when you leave it (blur, tab hidden, window blur, `Esc`). If the draft changed elsewhere while you typed, a "changed elsewhere" marker shows; if both sides changed, the conflict shows both texts and you choose "keep mine" (write over it) or "take theirs" (drop your text). Replaced drafts go to a per-agent history.
 
@@ -114,6 +118,65 @@ mdp --help
 
 `mdp` registers the file with the preview daemon (started on demand) and opens `/f/<hash>?k=<token>` there. The daemon watches the file's folder only while a page shows it, so editors that replace the file are handled, and the page keeps its scroll position on each update. A deleted file leaves its last content on the page with a "gone" notice. Relative links and images resolve beside the file (only below its folder). The page lists the file's headings in its sidebar (`t`) and uses the look of your newest conversation (theme and custom CSS; `?theme=<name>` on the address overrides the theme). `/mdp` opens the conversation through `mdp open` too, so inside herdr-app it lands in a pane.
 
+## Embed the conversation in another app: `dist/embed/`
+
+Another web application (first herdr-mobile) can mount a session's conversation in one of its own elements. The viewer builds a self-contained bundle for that, `dist/embed/`, which is committed like the rest of `dist/`. The host does not need Solid or the daemon's pages: it gives the embed a **transport**, and every byte of data goes through it.
+
+```json
+"dependencies": { "claude-markdown-viewer": "github:<owner>/claude-markdown-viewer#<commit>" }
+```
+
+(the package is `private`, so it is consumed as a git dependency, pinned to a commit.) `package.json` exports:
+
+| Import | File |
+| --- | --- |
+| `claude-markdown-viewer/embed` | `dist/embed/mdp-embed.js` (ESM, Solid bundled; types in `mdp-embed.d.ts`) |
+| `claude-markdown-viewer/embed.css` | `dist/embed/mdp-embed.css`, the only stylesheet; every rule is scoped under the mount element's class `.mdp-embed`, so it cannot change the host's styles |
+| `claude-markdown-viewer/embed/*` | the rest of the folder: `assets/md.worker-*.js` (the Markdown worker) and the lazy chunks (`assets/mermaid-engine-*.js` and the diagram parsers, loaded when the first diagram nears the screen, not before) |
+
+Serve the **whole folder** from the host's origin: the worker and the chunks are found relative to `mdp-embed.js`, and a service worker can precache them for an offline start. Link `mdp-embed.css` from the page.
+
+```ts
+import { mountConversation } from 'claude-markdown-viewer/embed'
+
+const unmount = mountConversation(document.getElementById('conversation')!, {
+  session: '3f1c…',                    // the session id; transport paths are relative to it
+  transport,                           // below
+  layout: 'phone',                     // 'phone' (default) or 'desktop'
+  theme: 'dark',                       // optional; the system's mode otherwise
+  actions: [{ id: 'terminal', label: 'Terminal', onClick: () => showTerminal() }],
+  on: {
+    turn: (n, total) => {},            // the turn the reader is on
+    ask: asks => {},                   // [{ id, kind, answerable, title }] open for the session, oldest first
+    agent: state => {},                // 'reachable' | 'unavailable' | 'ended'
+    status: state => {},               // the event stream: 'connecting' | 'live' | 'offline' | 'missing'
+    update: ({ daemon, supported }) => {}, // the protocol check failed (below)
+  },
+})
+unmount.openAsk('ask-id') // open the ask form on that open ask (steps to it among several); false when no open ask has the id
+unmount() // also unmount.unmount(): stops the event stream, the worker, timers and observers, removes every listener and element it added
+```
+
+**Transport.** Two functions; the paths are relative to the session API (`/api/s/<id>/` on the daemon):
+
+```ts
+interface Transport {
+  fetch(path: string, init?: RequestInit): Promise<Response>
+  events(path: string, on: (type: string, data: string, id?: string) => void, onState: (s: 'connecting' | 'live' | 'offline') => void): () => void
+}
+```
+
+- `fetch` adds the host's base URL and credentials (a Bearer token, say) and passes `init` through (method, body, `signal`, `keepalive`). The paths the viewer asks for: `index`, `t/<n>[?rev=<r>]`, `blob/<hash>[?full=1]`, `search?q=&in=`, `file?path=` (reads); `draft` (GET and POST), `submit` (POST) and `asks/<id>/answer` (POST) (writes). Writes need the daemon's `X-MDP: 1` header; the host adds it, as the page's own transport does.
+- `events(path)` opens **one** event stream at `events?since=<seq>` and returns a function that closes it. Call `on` with each event's name, its data text and its `id`; call `onState('live')` once connected and `onState('offline')` when the stream broke or ended (the embed reconnects with a backoff and `since=`). A host that cannot use `EventSource` (it authenticates with headers) builds this with the exported helper: `events: fetchEvents(fetchOverYourConnection)`.
+
+**Protocol check.** The daemon's index names its data protocol (`protocol: {major, minor}`, also in `mdp daemon --ensure`). The embed supports one major (`SUPPORTED_PROTOCOL_MAJOR`, 1): another major shows an "Update needed" notice instead of any turns, closes the stream and calls `on.update`. A newer minor of the same major renders normally; the daemon only adds fields within a major.
+
+**Things to know.**
+- One conversation is mounted at a time, and it scrolls the **host page** (the list works on the window, as on the page), so give it a screen of its own: mount it where it starts at the top of the viewport, with no scrolling ancestor of its own. The header is sticky and the sheets are fixed to the viewport.
+- The daemon's `theme.css` and `custom.css` are not part of the data API, so the embed uses its built-in light and dark palettes (`theme`).
+- The phone layout reports its answers to asks as `from: 'phone'`; opening a file pushes one history entry (Back closes it).
+- The desktop page never switches to the phone layout by window width. To see the phone layout on the daemon's own page, add `?layout=phone` to its address.
+
 ## Options
 
 Set in `/plugin` (Configure), or in `settings.json`:
@@ -145,6 +208,9 @@ One small daemon per machine (`mdp daemon`, started on demand by the mod or `mdp
 - **Worker rendering.** Markdown is parsed, sanitized and highlighted in a Web Worker and inserted in chunks, so a long answer does not block scrolling.
 - **Lazy Mermaid.** The Mermaid engine is a separate chunk loaded when the first diagram nears the screen; diagrams render as they approach and the SVGs are cached.
 - **Upgrades.** The mod starts the daemon from the newest installed plugin version. A newer `--ensure` replaces an older daemon (never the reverse), and open pages reload into the new build on their own (the SSE `version` event).
+- **Asks.** When Claude asks something (a question, a plan to approve, a permission prompt, an MCP elicitation), the mod publishes it to the daemon (`POST /ask` on the socket; the same id again changes nothing) and keeps `GET /ask/<id>/wait` open, a stream that carries one answer line and ends. The terminal's dialog is untouched. The session index lists the open ones (`asks`) and its SSE stream carries `ask` and `ask-done {id, by, outcome}`, which are replayed by `since=` like the other events. A page or phone answers with `POST /api/s/<id>/asks/<askId>/answer {answer, from: "desktop"|"phone"}` (same protection as the draft routes): `200` when handed to the mod, `409 already_answered` once one answer is delivering or the ask closed (so of two simultaneous answers exactly one wins), `410 closed` for an unknown ask (asks are in memory: gone after a daemon restart, and the mod publishes them again), `503 no_waiter` when the mod's stream is not open (the ask stays open). `GET /api/asks/events` is one SSE stream of every session's ask openings (each with its session id and a one-line summary, and all open ones on connect) and closings, for a host process that raises alerts. The mod closes an ask with `POST /ask/<id>/done {by: "terminal"|"desktop"|"phone", outcome}`.
+- **Proxy access.** A process of the same user (the herdr-mobile host, for one) gets the port, token and data protocol from `mdp daemon --ensure` (one JSON line, `{"port":…,"token":…,"version":…,"protocol":{"major":1,"minor":0}}`; it starts the daemon if needed), and sends the token as `Authorization: Bearer <token>` on `/api/*` instead of the cookie or `?k=`. The Host check still applies; a Bearer write needs no `X-MDP` header or Origin, and a request that carries both an Origin and the Bearer token is refused. The pages (`/s/<id>`, `/assets/`) are not served this way. `GET /api/s/<id>/status` answers `{known, live, title}` (`live`: the mod pushed since the daemon started, an ask is open, or the bridge reaches its agent), to map an agent's transcript id to its conversation.
+- **Protocol version.** The session index, `/health` and `--ensure` carry `protocol: {major, minor}` (now `1.0`). Within a major version fields are only added; a client that supports one major shows an "update" notice on another.
 - **Local only.** The daemon listens on `127.0.0.1`; pages need the per-install token in `?k=` (kept in a cookie after the first load). The pages use no CDN: everything is in `dist/web/`.
 
 ## Where data lives
@@ -171,14 +237,14 @@ claude plugin validate /path/to/claude-markdown-viewer
 
 | Script | What |
 | --- | --- |
-| `npm run build` | Builds `dist/web/` (the pages, `vite build`) and `dist/mdp.mjs` (daemon and CLI, one file) |
-| `npm run build:web`, `npm run build:daemon` | Either half |
+| `npm run build` | Builds `dist/web/` (the pages, `vite build`), `dist/mdp.mjs` (daemon and CLI, one file) and `dist/embed/` (the [embed](#embed-the-conversation-in-another-app-distembed)) |
+| `npm run build:web`, `npm run build:daemon`, `npm run build:embed` | One part |
 | `npm run dev` | Vite dev server for the pages (`src/web/`) |
 | `npm run typecheck` | `tsc` for `src/` and for the rest |
 | `npm test` | Vitest |
 | `npm run e2e` | Playwright (Chromium; the list-anchor and sticky specs also run in WebKit). Builds `dist/` first, or reuses it with `MDP_SKIP_BUILD=1`. First time: `npx playwright install chromium webkit`. The `@perf` specs (no long task over 50 ms) run locally only: with `CI` set they are skipped and the rest get two retries |
 
-Layout: `hooks/register.tsx` is the mod (it pushes to the daemon; `hooks/push.ts`), `src/daemon/` the daemon and the `mdp` CLI, `src/web/` the pages (Solid), `src/shared/` the types both sides use, `e2e/` the Playwright specs, `openspec/` the design and specs.
+Layout: `hooks/register.tsx` is the mod (it pushes to the daemon; `hooks/push.ts`), `src/daemon/` the daemon and the `mdp` CLI, `src/web/` the pages (Solid; `src/web/embed/` is the embed's entry), `src/shared/` the types both sides use, `e2e/` the Playwright specs, `openspec/` the design and specs.
 
 **`dist/` is committed**, because the plugin runs from it. It must be what a fresh build produces: run `npm run build` and commit `dist/` with your change. CI builds it again and fails on any difference (`git status --porcelain dist/`). The plugin's version is in `.claude-plugin/plugin.json` (also in `package.json` and `marketplace.json`; a test checks they agree); the daemon stamps itself with it.
 
@@ -198,7 +264,7 @@ To try the daemon without touching your own data:
 
 ```sh
 export MDP_RUN_DIR=/tmp/mdp-try/run MDP_SESSIONS_DIR=/tmp/mdp-try/sessions MDP_DOCS_FILE=/tmp/mdp-try/docs.json
-node dist/mdp.mjs daemon --ensure      # prints {"port":…,"token":…,"version":…}
+node dist/mdp.mjs daemon --ensure      # prints {"port":…,"token":…,"version":…,"protocol":{"major":1,"minor":0}}
 mdp url notes.md                       # its address
 ```
 

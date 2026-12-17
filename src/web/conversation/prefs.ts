@@ -8,7 +8,9 @@ const store = {
 
 export type Mode = 'dark' | 'light'
 
-const root = document.documentElement
+/** The element that carries data-theme and --w: the document element, or the embed's mount element. */
+let root: HTMLElement = document.documentElement
+export const setPrefsRoot = (el: HTMLElement | undefined): void => { root = el ?? document.documentElement }
 const [theme, setThemeSignal] = createSignal<Mode>((root.dataset.theme as Mode) || 'dark')
 export { theme }
 
@@ -66,3 +68,6 @@ export function toggleHeaderPinned(): void {
 }
 
 export const prefs = store
+
+/** Set the mode from outside (the embed's `theme` option); not remembered. */
+export const setTheme = (m: Mode): void => applyTheme(m)

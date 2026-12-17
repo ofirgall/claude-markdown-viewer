@@ -1,11 +1,13 @@
 import { For, Show, createEffect, createMemo, createResource } from 'solid-js'
 import type { Session } from './data/session'
 import { fetchBlob } from './data/blobs'
+import { useTransport } from './data/transport'
 import { EDIT_TOOLS, filesAll, filesOf, filesVisible, inputPath, peekIn, peekOut, relPath, setFilesAll, showFile } from './files'
-import { currentTurn, filesPinned, openFile, toggleFilesPinned } from './ui'
+import { appRoot, currentTurn, filesPinned, openFile, toggleFilesPinned } from './ui'
 
 /** The edit tools used on each path in turn `n`, read from the inputs of its edit calls (a Write or Edit's input names its file). */
 function useTools(session: Session, n: () => number) {
+  const transport = useTransport()
   const rec = session.useTurn(n)
   const [tools] = createResource(
     () => { const r = rec(); return r.state === 'data' ? ([n(), r.rev] as const) : undefined },
@@ -15,7 +17,7 @@ function useTools(session: Session, n: () => number) {
       if (r.state !== 'data') return out
       const calls = r.turn.items.flatMap(i => (i.kind === 'tools' ? i.calls : [])).filter(c => EDIT_TOOLS.has(c.name))
       await Promise.all(calls.map(async c => {
-        const p = inputPath((await fetchBlob(session.id, c.inRef).catch(() => ({ text: '' }))).text)
+        const p = inputPath((await fetchBlob(transport, session.id, c.inRef).catch(() => ({ text: '' }))).text)
         if (!p) return
         const l = out.get(p) ?? []
         if (!l.includes(c.name)) l.push(c.name)
@@ -34,7 +36,7 @@ export function FilesPanel(p: { session: Session }) {
   const list = createMemo(() => filesOf(idx(), currentTurn(), filesAll()))
   const toolsOf = useTools(p.session, currentTurn)
   const total = () => idx()?.files.length ?? 0
-  createEffect(() => { document.body.classList.toggle('files-visible', filesVisible()) })
+  createEffect(() => { appRoot().classList.toggle('files-visible', filesVisible()) })
   return (
     <Show when={total() > 0}>
       <div class="files-edge" data-testid="files-edge" onMouseEnter={peekIn} onMouseLeave={peekOut} />

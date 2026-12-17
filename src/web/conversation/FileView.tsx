@@ -1,5 +1,6 @@
 import { Show, createEffect, createSignal, onCleanup, onMount } from 'solid-js'
 import type { Session } from './data/session'
+import { useTransport } from './data/transport'
 import { insertBlocksAsync, renderMarkdown } from '../render/md'
 import { addAnchors } from '../render/enhance'
 import { closeFile, installFileHistory, relPath } from './files'
@@ -11,6 +12,7 @@ import { overlayOpen, openFile } from './ui'
  * when the daemon announces a change on disk (a `file` event) and after a reconnect.
  */
 export function FileView(p: { session: Session }) {
+  const transport = useTransport()
   let box!: HTMLDivElement
   let body!: HTMLDivElement
   const [text, setText] = createSignal<string | null>(null)
@@ -21,7 +23,7 @@ export function FileView(p: { session: Session }) {
   async function load(path: string) {
     const my = ++gen
     try {
-      const r = await fetch(`/api/s/${encodeURIComponent(p.session.id)}/file?path=${encodeURIComponent(path)}`, { cache: 'no-cache' })
+      const r = await transport.fetch(`file?path=${encodeURIComponent(path)}`, { cache: 'no-cache' })
       if (my !== gen) return
       if (r.status === 404) { setText(null); setErr('This file is not Markdown, or is no longer available, so it is not shown here.'); return }
       if (!r.ok) { setErr(`Could not load the file (${r.status}).`); return }

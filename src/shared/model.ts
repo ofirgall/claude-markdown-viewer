@@ -1,5 +1,6 @@
 // Model types shared by the daemon and the pages (design D3, D4).
 import type { SessionMessage } from './messages.ts'
+import type { Ask, AskDone, Protocol } from './ask-protocol.ts'
 
 export type CallStatus = 'running' | 'done' | 'failed'
 
@@ -77,6 +78,10 @@ export interface SessionIndex {
   files: EditedFile[]
   /** the prompt bridge's view of the agent linked to this session (GET index only) */
   prompt?: { reachable: boolean; ops: Record<'read' | 'fill' | 'submit' | 'steer', 'plugin' | 'editor' | null> }
+  /** the session's open asks (GET index only; the daemon's registry, not persisted) */
+  asks?: Ask[]
+  /** the daemon's data protocol (GET index only) */
+  protocol?: Protocol
 }
 
 /** A piece of a turn's text; item is the index into Turn.items, -1 for the prompt. */
@@ -144,6 +149,10 @@ export interface SseEvents {
   doc: { hash: string }
   /** a document's file was removed */
   gone: { hash: string }
+  /** an ask opened (or is republished): the page upserts it by id */
+  ask: Ask
+  /** an ask closed: answered on `by`, or ended with `outcome` */
+  'ask-done': AskDone
   /** theme options or the custom CSS changed: re-link theme.css/custom.css */
   style: Record<string, never>
 }

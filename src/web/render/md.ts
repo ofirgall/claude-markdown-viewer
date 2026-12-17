@@ -34,6 +34,14 @@ function getWorker(): Worker {
   return w
 }
 
+/** Stop the worker (the embed's unmount); a later render starts a new one. Renders in flight are rejected. */
+export function disposeWorker(): void {
+  worker?.terminate()
+  worker = undefined
+  for (const p of pending.values()) p.reject(new Error('markdown worker stopped'))
+  pending.clear()
+}
+
 /** Render Markdown to keyed HTML blocks in the shared worker. */
 export function renderMarkdown(md: string, opts: RenderOpts = { demote: false }): Promise<Block[]> {
   const id = nextId++

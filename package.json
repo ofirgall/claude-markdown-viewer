@@ -3,10 +3,20 @@
   "version": "1.1.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./embed": {
+      "types": "./dist/embed/mdp-embed.d.ts",
+      "default": "./dist/embed/mdp-embed.js"
+    },
+    "./embed.css": "./dist/embed/mdp-embed.css",
+    "./embed/*": "./dist/embed/*",
+    "./package.json": "./package.json"
+  },
   "scripts": {
-    "build": "vite build && vite build --config vite.daemon.config.ts",
+    "build": "vite build && vite build --config vite.daemon.config.ts && vite build --config vite.embed.config.ts",
     "build:web": "vite build",
     "build:daemon": "vite build --config vite.daemon.config.ts",
+    "build:embed": "vite build --config vite.embed.config.ts",
     "dev": "vite",
     "test": "vitest run",
     "test:bridge": "MDP_TEST_BRIDGE=1 vitest run src/daemon/bridge-real.test.ts",

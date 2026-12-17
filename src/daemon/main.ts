@@ -1,6 +1,6 @@
 // mdp: `mdp daemon` runs the preview daemon in the foreground;
 // `mdp daemon --ensure` starts one detached if none answers and prints
-// {port, token, version} as JSON. Everything else is cli.ts: `mdp <file>`, `mdp url <file>`,
+// {port, token, version, protocol} as JSON. Everything else is cli.ts: `mdp <file>`, `mdp url <file>`,
 // `mdp open <url|path>`, `... | mdp` (usage: `mdp --help`).
 // Options: --run-dir D (env MDP_RUN_DIR), --version X (env MDP_VERSION, else
 // the plugin.json next to this script), --idle-ms N (env MDP_IDLE_MS),
@@ -44,7 +44,7 @@ export async function main(argv: string[]): Promise<number> {
   if (argv.includes('--ensure')) {
     try {
       const r = await ensure({ runDir, version, script: self, idleMs: idle > 0 ? idle : undefined })
-      console.log(JSON.stringify({ port: r.port, token: r.token, version: r.version }))
+      console.log(JSON.stringify({ port: r.port, token: r.token, version: r.version, protocol: r.protocol }))
       return 0
     } catch (e) { console.error(`mdp: ${(e as Error).message}`); return 1 }
   }

@@ -6,7 +6,9 @@ import os from 'node:os'
 import { fileURLToPath } from 'node:url'
 import type http from 'node:http'
 import type { Daemon } from './lifecycle.ts'
-import { send, hasCookie, cookieTrouble, type Ctx } from './http.ts'
+import { send, hasCookie, hasBearer, cookieTrouble, type Ctx } from './http.ts'
+import { registerAsks } from './asks.ts'
+import { PROTOCOL } from '../shared/ask-protocol.ts'
 import { BridgeError } from './bridge-error.ts'
 import { IMMUTABLE, etagOf, reply } from './compress.ts'
 import { SseHub, frame } from './sse.ts'
@@ -127,6 +129,7 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
   // ---- ingest (socket): serialized per session so events leave in seq order
   const chains = new Map<string, Promise<unknown>>()
   const optionsSeen = new Map<string, string>()
+  const pushed = new Set<string>() // sessions whose mod pushed since this daemon started (status.live)
 
   async function emitChanges(id: string, seq: number, ch: ChangeSummary) {
     const idx = await store.index(id)
@@ -152,6 +155,7 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
     d.touch()
     const id = body?.session
     if (!isSessionId(id)) return send(res, 400, { status: 400, error: 'bad session id' })
+    pushed.add(id)
     if (typeof body.agent === 'string' && bridge?.noteAgent?.(id, body.agent) && hub.clients(id)) hub.broadcast(id, 'prompt', promptInfo(id)!)
     const run = (chains.get(id) ?? Promise.resolve()).then(async () => {
       const r = await store.ingest(body)
@@ -231,9 +235,12 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
    * The checks for the page's draft routes: the cookie (the `?k=` token is not enough), the
    * `X-MDP: 1` header, and for writes an Origin equal to the address the page was reached on
    * (the Host check already limited that to 127.0.0.1 / localhost on our port).
+   * A proxy (mobile-viewer D7) passes with the Bearer token instead, with no header or Origin: the server
+   * already refused a Bearer request that carries an Origin, so only a non-browser caller gets here.
    */
   const guard = ({ req, res }: Ctx, write: boolean): boolean => {
     const refuse = (status: number, why: string) => { plog(`page ${req.method} ${req.url?.split('?')[0]}: ${status} ${why}`); send(res, status, { error: status === 401 ? 'unauthorized' : why }); return false }
+    if (hasBearer(req, d.token)) return req.headers.origin === undefined || refuse(403, 'bearer with origin')
     if (!hasCookie(req, d.token, d.port)) return refuse(401, cookieTrouble(req, d.token, d.port))
     if (req.headers['x-mdp'] !== '1') return refuse(403, 'missing X-MDP header')
     if (write && req.headers.origin !== `http://${req.headers.host}`) return refuse(403, `bad origin ${String(req.headers.origin)}`)
@@ -250,6 +257,8 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
     send(ctx.res, 400, { error: 'bad_request', message: 'bad json' })
     return undefined
   }
+
+  const asks = registerAsks(d, { hub, store, guard, jsonBody, log: plog, heartbeatMs: o.heartbeatMs })
 
   if (bridge) {
     d.tcp.get(new RegExp(`^/api/s/${SID}/draft$`), async ctx => {
@@ -284,9 +293,21 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
     if (!idx) return notFound(res)
     await bridge?.warm?.(match![1]!)
     const prompt = promptInfo(match![1]!)
-    // the bridge state changes without a push, so it is part of the validator
-    const tag = prompt ? `${idx.seq}.${crypto.createHash('sha1').update(JSON.stringify(prompt)).digest('hex').slice(0, 8)}` : String(idx.seq)
-    await reply(req, res, { type: 'application/json', body: JSON.stringify(prompt ? { ...idx, prompt } : idx), cache: 'no-cache', etag: `"${tag}"` })
+    const open = asks.open(match![1]!)
+    // the bridge state and the asks change without a push, so they are part of the validator
+    const extra = prompt || open.length ? JSON.stringify([prompt, open.map(a => [a.id, a.state])]) : ''
+    const tag = extra ? `${idx.seq}.${crypto.createHash('sha1').update(extra).digest('hex').slice(0, 8)}` : String(idx.seq)
+    await reply(req, res, { type: 'application/json', body: JSON.stringify({ ...idx, ...(prompt ? { prompt } : {}), asks: open, protocol: PROTOCOL }), cache: 'no-cache', etag: `"${tag}"` })
+  })
+
+  // Is the session known to the daemon, and live? There is no session-end signal, so "live" is: its mod pushed since this
+  // daemon started, it has an open ask, or the bridge reaches its agent. A quiet session from before a restart reads as not live
+  // until its next push.
+  d.tcp.get(new RegExp(`^/api/s/${SID}/status$`), async ({ res, match }) => {
+    const id = match![1]!
+    const idx = await store.index(id)
+    const live = !!idx && (pushed.has(id) || asks.hasOpen(id) || (promptInfo(id)?.reachable ?? false))
+    send(res, 200, { known: !!idx, live, title: idx?.title ?? null })
   })
 
   d.tcp.get(new RegExp(`^/api/s/${SID}/t/(\\d+)$`), async ({ req, res, url, match }) => {

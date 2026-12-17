@@ -49,6 +49,10 @@ export interface BridgeDeps {
 
 export function createBridgeClient(deps: BridgeDeps) {
   const ctl = new AbortController()
+  /** the connection that is up now (handshaken, stream running), for `rpc` */
+  let live: Conn | undefined
+  /** the protocol version the bridge answered hello with, while connected */
+  let bridgeVersion: { major: number; minor: number } | undefined
   const clientId = `claude-${deps.sessionId}`.replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 128)
   let nextId = 0
   let started = false
@@ -59,7 +63,7 @@ export function createBridgeClient(deps: BridgeDeps) {
   /** one bridge incarnation: where it is, and a way to cut the connection when a reply fails */
   interface Conn { base: string; headers: Record<string, string>; cut: AbortController }
 
-  const call = async (c: Conn, op: string, args: unknown): Promise<{ ok: boolean; result?: any; error?: { code?: string; message?: string } }> => {
+  const call = async (c: Conn, op: string, args: unknown): Promise<{ ok: boolean; result?: any; error?: { code?: string; message?: string; data?: unknown } }> => {
     const r = await deps.post(`${c.base}/v1/rpc?client=${encodeURIComponent(clientId)}`, c.headers,
       JSON.stringify({ t: 'req', id: `m${++nextId}`, op, args }))
     if (r.status !== 200) throw new Error(`rpc ${op}: status ${r.status}`)
@@ -76,6 +80,8 @@ export function createBridgeClient(deps: BridgeDeps) {
       if (hello.error?.code === 'version') return false
       throw new Error(`hello refused: ${hello.error?.code ?? ''} ${hello.error?.message ?? ''}`)
     }
+    const hv = (hello.result as { version?: { major?: unknown; minor?: unknown } } | undefined)?.version
+    bridgeVersion = hv && typeof hv.major === 'number' && typeof hv.minor === 'number' ? { major: hv.major, minor: hv.minor } : undefined
     log(`hello ok as ${JSON.stringify(helloName)} on ${c.base}`)
     const reg: PluginRegisterArgs = { session: deps.sessionId, ops: OPS }
     if (deps.agent) reg.agent = deps.agent
@@ -183,6 +189,7 @@ export function createBridgeClient(deps: BridgeDeps) {
           }
           if (!(await handshake(c))) { log('agents-bridge speaks another protocol major; prompt bridge off for this session'); return }
           conn = c
+          live = c
           everUp = true
         }
         const full = await pump(conn)
@@ -193,6 +200,8 @@ export function createBridgeClient(deps: BridgeDeps) {
         if (stopped) return
         conn?.cut.abort()
         conn = undefined
+        live = undefined
+        bridgeVersion = undefined
         const wait = BACKOFF_MS[Math.min(failures++, BACKOFF_MS.length - 1)]!
         log(`${String((e as Error)?.message ?? e)}; backoff ${wait} ms (failure ${failures}), then re-ensure`)
         // A sleep that fails means stop() ran or the engine unloaded this mod's environment, where every `$` call
@@ -211,6 +220,17 @@ export function createBridgeClient(deps: BridgeDeps) {
       started = true
       return run()
     },
-    stop() { stopped = true; ctl.abort() },
+    stop() { stopped = true; live = undefined; bridgeVersion = undefined; ctl.abort() },
+    /** the bridge's protocol version from its hello, while connected */
+    version: () => (live ? bridgeVersion : undefined),
+    /**
+     * Calls any op of the bridge over the live connection (the ask key delivery's `agent.keys`).
+     * Throws when the client is not connected; an op the bridge refuses resolves `{ ok: false, error }`.
+     */
+    rpc(op: string, args: unknown): Promise<{ ok: boolean; result?: any; error?: { code?: string; message?: string; data?: unknown } }> {
+      const c = live
+      if (!c || c.cut.signal.aborted) return Promise.reject(new Error('bridge not connected'))
+      return call(c, op, args)
+    },
   }
 }

@@ -2,6 +2,7 @@
 import type { Session } from './data/session'
 import { scrollToEnd, scrollToTurn, toggleFollow, turnTotal, userScroll } from './nav'
 import { focusComposer } from './draft'
+import { formOpen, openForm, pending } from './asks/state'
 import { cycleWidth, toggleHeaderPinned } from './prefs'
 import { cancelStep, stepBlock } from './steps'
 import { closeSearch, openSearch } from './search/state'
@@ -92,14 +93,14 @@ function glide(dy: number): void {
 }
 
 // ---- turns
-function prevTurn(): void {
+export function prevTurn(): void {
   const n = currentTurn()
   if (!n) return
   const top = sectionEl(n)?.getBoundingClientRect().top ?? 0
   if (top < headerH() + START_GAP - 4) scrollToTurn(n, { align: 'start' }) // inside it: its start first
   else if (n > 1) scrollToTurn(n - 1, { align: 'start' })
 }
-function nextTurn(): void {
+export function nextTurn(): void {
   const n = currentTurn()
   if (!n) return
   if (n >= turnTotal()) scrollToEnd()
@@ -120,6 +121,7 @@ const isButtonLike = (t: EventTarget | null): boolean =>
 export function installKeys(session: Session): () => void {
   const onDown = (e: KeyboardEvent) => {
     if (e.isComposing || overlayOpen()) return // the full-screen diagram owns ←/→/Esc
+    if (formOpen()) return // an ask form is open: it owns the keys (asks/AskLayer.tsx)
     if (openFile()) { // the file view (FileView.tsx) owns Esc and the scrolling keys; the conversation keymap and search are off
       if (e.ctrlKey || e.metaKey || e.altKey || isTextField(e.target)) return
       if (e.key === 'w' && !e.repeat) { e.preventDefault(); cycleWidth() } else if (e.key === 'F' && !e.repeat) { e.preventDefault(); toggleFilesPinned() }
@@ -159,6 +161,7 @@ export function installKeys(session: Session): () => void {
       case 'w': if (once) { eat(); cycleWidth() } break
       case 'F': if (once) { eat(); toggleFilesPinned() } break
       case 'H': if (once) { eat(); toggleHeaderPinned() } break
+      case 'a': if (once && pending().length) { eat(); openForm() } break
       case 'i': if (once) { eat(); focusComposer() } break
       case '/': if (once) { eat(); openSearch() } break
       case 'r': if (once) { eat(); location.reload() } break

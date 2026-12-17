@@ -2,6 +2,7 @@
 // blur / hidden / window blur / Esc, never per keystroke; a stale write is a conflict the reader resolves.
 import { batch, createSignal } from 'solid-js'
 import type { Session } from './data/session'
+import type { Transport } from './data/transport'
 
 export interface Conflict { mine: string; theirs: string; rev: number }
 type Ops = NonNullable<Session['state']['prompt']>['ops']
@@ -16,25 +17,23 @@ export const [problem, setProblem] = createSignal<string | null>(null)
 export const [sending, setSending] = createSignal(false)
 
 let session: Session | undefined
+let transport: Transport | undefined
 let rev = 0
 let synced = '' // the draft text as last fetched or written: a write of the same text is skipped
 let writing: string | null = null
 let el: HTMLTextAreaElement | undefined
 
 export const registerField = (t: HTMLTextAreaElement | undefined): void => { el = t }
-const base = (): string => `/api/s/${encodeURIComponent(session!.id)}`
+// the transport adds what the host's writes need (same-origin: the X-MDP header)
 const api = (path: string, init: RequestInit = {}) =>
-  fetch(base() + path, {
-    ...init,
-    credentials: 'same-origin',
-    headers: { 'X-MDP': '1', ...(init.body ? { 'content-type': 'application/json' } : {}) },
-  })
+  transport!.fetch(path, { ...init, headers: init.body ? { 'content-type': 'application/json' } : {} })
 
 export const reachable = (): boolean => !gone() && !!session?.state.prompt?.reachable
 export const canSteer = (): boolean => !!session?.state.prompt?.ops.steer
 
-export function initComposer(s: Session): void {
+export function initComposer(s: Session, t: Transport): void {
   session = s
+  transport = t
   s.onDraft(e => {
     setGone(false)
     if (conflict() || writing !== null) return // a write in flight settles it (its echo or a 409 carries the same news)
@@ -47,7 +46,7 @@ export function initComposer(s: Session): void {
   })
 }
 
-const [gone, setGone] = createSignal(false)
+export const [gone, setGone] = createSignal(false)
 /** a 404 means the agent went away (the session ended): the composer goes with it */
 function agentGone(status: number): boolean {
   if (status !== 404) return false
@@ -59,7 +58,7 @@ function agentGone(status: number): boolean {
 export async function refresh(): Promise<void> {
   if (!session) return
   let r: Response
-  try { r = await api('/draft') } catch { return }
+  try { r = await api('draft') } catch { return }
   if (!r.ok) { agentGone(r.status); return }
   const d = (await r.json()) as DraftDto
   if (conflict()) return
@@ -77,7 +76,7 @@ export async function write(force = false): Promise<void> {
   if (!force && (t === synced || writing === t)) return
   writing = t
   try {
-    const r = await api('/draft', { method: 'POST', keepalive: true, body: JSON.stringify({ text: t, base: force ? conflict()!.rev : rev, ...(force ? { force: true } : {}) }) })
+    const r = await api('draft', { method: 'POST', keepalive: true, body: JSON.stringify({ text: t, base: force ? conflict()!.rev : rev, ...(force ? { force: true } : {}) }) })
     const d = await r.json().catch(() => ({}))
     if (r.ok) batch(() => { rev = d.rev; synced = t; setText(t); setConflict(null); setElsewhere(false); setProblem(null) })
     else if (r.status === 409) batch(() => { setText(t); setConflict({ mine: t, theirs: d.text ?? '', rev: d.rev }); setElsewhere(false) })
@@ -109,7 +108,7 @@ export async function send(mode: 'submit' | 'steer'): Promise<void> {
   if (!t.trim()) return
   setSending(true); setProblem(null)
   try {
-    const r = await api('/submit', { method: 'POST', body: JSON.stringify({ text: t, mode }) })
+    const r = await api('submit', { method: 'POST', body: JSON.stringify({ text: t, mode }) })
     const d = await r.json().catch(() => ({}))
     if (r.ok) batch(() => { rev = d.rev ?? rev; synced = d.text ?? ''; setText(synced); setConflict(null); setElsewhere(false) })
     else setProblem(`${REASON[d.error] ?? `Failed (${r.status})`}${d.message ? `: ${d.message}` : ''}`)
@@ -133,4 +132,10 @@ export function installComposerSync(): () => void {
     window.removeEventListener('blur', onBlur)
     window.removeEventListener('focus', onFocus)
   }
+}
+
+/** Forget everything about the session (the embed's unmount; a mounted conversation starts from a clean composer). */
+export function resetDraft(): void {
+  batch(() => { setText(''); setFocused(false); setElsewhere(false); setConflict(null); setProblem(null); setSending(false); setGone(false) })
+  session = undefined; transport = undefined; el = undefined; rev = 0; synced = ''; writing = null
 }

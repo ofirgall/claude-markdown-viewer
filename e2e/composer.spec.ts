@@ -267,3 +267,28 @@ test.describe('agents-bridge availability', () => {
     await expect(page.getByTestId('composer')).toBeVisible({ timeout: 10_000 })
   })
 })
+
+test('the Send button sends like Cmd+Enter: the plugin gets the text and the composer clears', async ({ page }) => {
+  await start(page)
+  await expect(page.getByTestId('composer-send')).toBeDisabled() // nothing to send yet
+  await box(page).fill('via the button')
+  await page.getByTestId('composer-send').click()
+  await expect.poll(() => plugin!.calls.filter(c => c.op === 'submit').length).toBe(1)
+  expect(plugin!.calls.find(c => c.op === 'submit')!.args.text).toBe('via the button')
+  await expect(box(page)).toHaveValue('')
+  await expect(page.getByTestId('follow-btn')).toHaveClass(/active/)
+})
+
+test('the Steer button steers like Alt+Enter when the agent supports it, and is hidden when it does not', async ({ page }) => {
+  await start(page, { ops: ['read', 'fill', 'submit', 'steer'] })
+  await box(page).fill('nudge')
+  await page.getByTestId('composer-steer').click()
+  await expect.poll(() => plugin!.calls.filter(c => c.op === 'steer').length).toBe(1)
+  expect(plugin!.calls.filter(c => c.op === 'submit')).toHaveLength(0)
+})
+
+test('Steer button hidden when steering is not supported', async ({ page }) => {
+  await start(page)
+  await expect(page.getByTestId('composer-send')).toBeVisible()
+  await expect(page.getByTestId('composer-steer')).toHaveCount(0)
+})

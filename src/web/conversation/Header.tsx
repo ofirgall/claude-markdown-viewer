@@ -1,6 +1,7 @@
-import { Show, createSignal, createEffect, type JSX } from 'solid-js'
+import { For, Show, createSignal, createEffect, type JSX } from 'solid-js'
 import type { Session } from './data/session'
 import { toggleFollow } from './nav'
+import { hostActions } from './host'
 import { peekIn, peekOut } from './files'
 import { toggleSearch } from './search/state'
 import { cycleWidth, headerPinned, setWidth, theme, toggleHeaderPinned, toggleTheme, width } from './prefs'
@@ -11,7 +12,7 @@ import {
   BranchIcon, FilesIcon, PinIcon, FollowIcon, IdIcon, MoonIcon, PrIcon, SearchIcon, SunIcon, TurnsIcon, WidthIcon, WsIcon,
 } from './icons'
 
-function Chip(p: { cls: string; icon: JSX.Element; text: string; title: string; href?: string; onClick?: () => void; copied?: boolean }) {
+export function Chip(p: { cls: string; icon: JSX.Element; text: string; title: string; href?: string; onClick?: () => void; copied?: boolean }) {
   const inner = (
     <>
       {p.icon}
@@ -23,7 +24,7 @@ function Chip(p: { cls: string; icon: JSX.Element; text: string; title: string; 
   return <span class={`meta-chip ${p.cls}`} title={p.title}>{inner}</span>
 }
 
-const branchUrl = (repo: string, branch: string) => `${repo}/tree/${branch.split('/').map(encodeURIComponent).join('/')}`
+export const branchUrl = (repo: string, branch: string) => `${repo}/tree/${branch.split('/').map(encodeURIComponent).join('/')}`
 
 export function Header(p: { session: Session }) {
   const idx = () => p.session.state.index
@@ -84,6 +85,7 @@ export function Header(p: { session: Session }) {
       <button class="btn" title="Toggle light/dark" data-testid="theme-btn" onClick={toggleTheme}>
         <Show when={theme() === 'dark'} fallback={<SunIcon />}><MoonIcon /></Show>
       </button>
+      <For each={hostActions()}>{a => <button class="btn btn-text" title={a.title ?? a.label} data-testid={`action-${a.id}`} onClick={a.onClick}>{a.label}</button>}</For>
       <button class="btn" classList={{ active: headerPinned() }} title={headerPinned() ? 'Collapse the header to a strip that opens on hover (H)' : 'Keep the header open (H)'} data-testid="header-pin" onClick={toggleHeaderPinned}><PinIcon /></button>
       </div>
     </header>

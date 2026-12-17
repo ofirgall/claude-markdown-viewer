@@ -100,6 +100,15 @@ function tokenEq(a, token) {
 	const y = crypto.createHash("sha256").update(token).digest();
 	return crypto.timingSafeEqual(x, y);
 }
+/** The token from `Authorization: Bearer <token>`, or null. */
+function bearerOf(req) {
+	const m = /^Bearer +(\S+)$/i.exec(req.headers.authorization ?? "");
+	return m ? m[1] : null;
+}
+/** Does the request carry the token as a Bearer header (proxy access, mobile-viewer D7)? */
+function hasBearer(req, token) {
+	return tokenEq(bearerOf(req), token);
+}
 /** Does the request carry the token as its cookie (a `?k=` token alone does not count)? */
 function hasCookie(req, token, port) {
 	return tokenEq(cookieOf(req, cookieName(port)), token);
@@ -124,6 +133,18 @@ function createTcpServer(router, token, getPort, log) {
 			return send(res, 400, "bad request");
 		}
 		const k = url.searchParams.get("k");
+		if (bearerOf(req) !== null && url.pathname.startsWith("/api/")) {
+			if (!tokenEq(bearerOf(req), token)) {
+				log?.(`http: 401 ${req.method} ${url.pathname}: wrong bearer token`);
+				return send(res, 401, "unauthorized");
+			}
+			if (req.headers.origin !== void 0) {
+				log?.(`http: 403 ${req.method} ${url.pathname}: bearer token with an Origin header`);
+				return send(res, 403, { error: "bearer with origin" });
+			}
+			await router.dispatch(req, res, url);
+			return;
+		}
 		if (tokenEq(k, token)) {
 			const cookie = `${cookieName(port)}=${token}; HttpOnly; SameSite=Strict; Path=/`;
 			if (req.method === "GET" && (req.headers.accept ?? "").includes("text/html")) {
@@ -257,6 +278,22 @@ async function acquire(server, sockPath) {
 	}
 	throw new Error("could not take over the ingest socket");
 }
+// src/shared/ask-protocol.ts
+var PROTOCOL$1 = {
+	major: 1,
+	minor: 0
+};
+var ASK_KINDS = [
+	"question",
+	"plan",
+	"permission",
+	"elicitation"
+];
+var ASK_BYS = [
+	"terminal",
+	"desktop",
+	"phone"
+];
 // src/daemon/run.ts
 var defaultRunDir = () => process.env.MDP_RUN_DIR || path.join(os.homedir(), ".claude", "markdown-preview", "run");
 var sockPathOf = (runDir) => path.join(runDir, "ingest.sock");
@@ -362,7 +399,8 @@ async function createDaemon(opts) {
 	sock.get("/health", ({ res }) => send(res, 200, {
 		version: opts.version,
 		pid: process.pid,
-		port
+		port,
+		protocol: PROTOCOL$1
 	}));
 	sock.post("/admin/exit", ({ res }) => {
 		send(res, 200, { ok: true });
@@ -434,6 +472,10 @@ async function ensure(opts) {
 		port: h.port,
 		token: String(info?.token ?? ""),
 		version: h.version,
+		protocol: h.protocol ?? {
+			major: 0,
+			minor: 0
+		},
 		started
 	};
 }
@@ -1554,6 +1596,407 @@ async function cli(argv, c) {
 		return 1;
 	}
 }
+var frame = (name, data, id) => `${id === void 0 ? "" : `id: ${id}\n`}event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
+var SseHub = class {
+	rings = /* @__PURE__ */ new Map();
+	timers = /* @__PURE__ */ new Set();
+	opts;
+	constructor(opts) {
+		this.opts = opts;
+	}
+	ring(session, floor) {
+		let r = this.rings.get(session);
+		if (!r) this.rings.set(session, r = {
+			entries: [],
+			floor,
+			clients: /* @__PURE__ */ new Set()
+		});
+		return r;
+	}
+	/** Buffer an event and send it to the session's subscribers. */
+	emit(session, seq, name, data) {
+		const r = this.ring(session, seq - 1);
+		const f = frame(name, data, seq);
+		r.entries.push({
+			seq,
+			frame: f,
+			sticky: name === "ask" || name === "ask-done"
+		});
+		const max = this.opts.ring ?? 256;
+		while (r.entries.length > max) r.floor = Math.max(r.floor, r.entries.shift().seq);
+		for (const c of r.clients) c.write(f);
+	}
+	clients(session) {
+		return this.rings.get(session)?.clients.size ?? 0;
+	}
+	sessionsWithClients() {
+		return [...this.rings].filter(([, r]) => r.clients.size).map(([s]) => s);
+	}
+	broadcast(session, name, data, seq) {
+		const r = this.rings.get(session);
+		if (!r) return;
+		const f = frame(name, data, seq);
+		for (const c of r.clients) c.write(f);
+	}
+	/**
+	* Open a stream. `seq` is the session's current seq (0 if unknown); `fresh` builds the
+	* events for a client that cannot be caught up from the buffer.
+	*/
+	async subscribe(session, since, seq, req, res, fresh) {
+		res.writeHead(200, {
+			"content-type": "text/event-stream; charset=utf-8",
+			"cache-control": "no-cache, no-transform",
+			connection: "keep-alive",
+			"x-accel-buffering": "no"
+		});
+		res.write(`retry: 2000\n${frame("version", { assets: this.opts.version() })}`);
+		const r = this.ring(session, seq);
+		let held = [];
+		const client = {
+			write: (s) => held ? held.push(s) : void res.write(s),
+			end: () => void res.end()
+		};
+		r.clients.add(client);
+		if (since !== void 0) {
+			if (since <= seq && since >= r.floor) {
+				for (const e of r.entries) if (e.seq > since || e.sticky && e.seq === since) res.write(e.frame);
+			} else for (const f of await fresh(since)) res.write(f);
+		}
+		for (const f of held) res.write(f);
+		held = null;
+		this.opts.onOpen?.();
+		const beat = setInterval(() => res.write(": ping\n\n"), this.opts.heartbeatMs ?? 15e3);
+		beat.unref();
+		this.timers.add(beat);
+		let closed = false;
+		const done = () => {
+			if (closed) return;
+			closed = true;
+			clearInterval(beat);
+			this.timers.delete(beat);
+			r.clients.delete(client);
+			this.opts.onClose?.();
+		};
+		req.on("close", done);
+		res.on("close", done);
+	}
+	close() {
+		for (const t of this.timers) clearInterval(t);
+		for (const r of this.rings.values()) for (const c of r.clients) c.end();
+	}
+};
+// src/daemon/ask-registry.ts
+var ASK_ID = /^[A-Za-z0-9._:@-]{1,200}$/;
+var KEEP_CLOSED = 50;
+var str = (v) => typeof v === "string" ? v : "";
+/** One line for alerts, from whatever the mod put in the payload; never the whole of it. */
+function summarize(kind, payload) {
+	const p = payload && typeof payload === "object" ? payload : {};
+	const first = Array.isArray(p.questions) ? p.questions[0] : void 0;
+	let s = "";
+	if (kind === "question") s = str(first?.question) || str(p.question);
+	else if (kind === "plan") s = "Plan approval";
+	else if (kind === "permission") s = [str(p.tool), str(p.summary) || str(p.input)].filter(Boolean).join(": ");
+	else s = str(p.message);
+	s = s.replace(/\s+/g, " ").trim();
+	return s.length > 200 ? s.slice(0, 199) + "…" : s || kind;
+}
+var summaryOf = (a) => ({
+	id: a.id,
+	kind: a.kind,
+	answerable: a.answerable,
+	openedAt: a.openedAt,
+	summary: summarize(a.kind, a.payload)
+});
+/** Validates a POST /ask body; undefined when it is not one. */
+function parseAskInput(b) {
+	if (!b || typeof b !== "object") return void 0;
+	const o = b;
+	if (typeof o.session !== "string" || typeof o.id !== "string" || !ASK_ID.test(o.id)) return void 0;
+	if (!ASK_KINDS.includes(o.kind) || typeof o.answerable !== "boolean") return void 0;
+	return {
+		session: o.session,
+		id: o.id,
+		kind: o.kind,
+		payload: o.payload ?? null,
+		answerable: o.answerable
+	};
+}
+function parseDone(b) {
+	if (!b || typeof b !== "object") return void 0;
+	const o = b;
+	if (!ASK_BYS.includes(o.by)) return void 0;
+	if (o.outcome !== void 0 && typeof o.outcome !== "string") return void 0;
+	return {
+		by: o.by,
+		...o.outcome !== void 0 ? { outcome: o.outcome } : {}
+	};
+}
+var AskRegistry = class {
+	entries = /* @__PURE__ */ new Map();
+	listeners = /* @__PURE__ */ new Set();
+	key = (session, id) => `${session}\0${id}`;
+	/** Subscribe to openings and closings. Returns the unsubscribe. */
+	on(fn) {
+		this.listeners.add(fn);
+		return () => {
+			this.listeners.delete(fn);
+		};
+	}
+	emit(e) {
+		for (const f of this.listeners) try {
+			f(e);
+		} catch {}
+	}
+	/** Open asks (open or delivering) of one session, oldest first. */
+	open(session) {
+		return [...this.entries.values()].filter((e) => e.session === session && e.ask.state !== "closed").map((e) => e.ask).sort((a, b) => a.openedAt - b.openedAt);
+	}
+	/** Open asks of every session. */
+	openAll() {
+		return [...this.entries.values()].filter((e) => e.ask.state !== "closed").map((e) => ({
+			session: e.session,
+			ask: e.ask
+		}));
+	}
+	/** Finds an ask by id; `session` narrows it (ids are the model's tool_use_ids, unique in practice). */
+	find(id, session) {
+		if (session !== void 0) return this.entries.get(this.key(session, id));
+		for (const e of this.entries.values()) if (e.ask.id === id) return e;
+	}
+	hasOpen(session) {
+		return this.open(session).length > 0;
+	}
+	/** Publishing an id again changes nothing and returns the ask as it is (the mod republishes after a reconnect). */
+	publish(session, input) {
+		const had = this.entries.get(this.key(session, input.id));
+		if (had) return {
+			ask: had.ask,
+			created: false
+		};
+		const ask = {
+			id: input.id,
+			kind: input.kind,
+			payload: input.payload,
+			answerable: input.answerable,
+			openedAt: Date.now(),
+			state: "open"
+		};
+		this.entries.set(this.key(session, input.id), {
+			session,
+			ask
+		});
+		this.emit({
+			type: "ask",
+			session,
+			ask
+		});
+		return {
+			ask,
+			created: true
+		};
+	}
+	/** Closes an ask (from any state). Closing a closed ask is a no-op that returns it. */
+	done(session, id, d) {
+		const e = this.entries.get(this.key(session, id));
+		if (!e) return void 0;
+		if (e.ask.state === "closed") return {
+			ask: e.ask,
+			changed: false
+		};
+		e.ask.state = "closed";
+		e.ask.by = d.by;
+		if (d.outcome !== void 0) e.ask.outcome = d.outcome;
+		const w = e.waiter;
+		e.waiter = void 0;
+		if (w && !w.writableEnded) w.end();
+		this.emit({
+			type: "ask-done",
+			session,
+			done: {
+				id,
+				by: d.by,
+				...d.outcome !== void 0 ? { outcome: d.outcome } : {}
+			}
+		});
+		this.trim(session);
+		return {
+			ask: e.ask,
+			changed: true
+		};
+	}
+	trim(session) {
+		const closed = [...this.entries].filter(([, e]) => e.session === session && e.ask.state === "closed");
+		for (const [k] of closed.slice(0, Math.max(0, closed.length - KEEP_CLOSED))) this.entries.delete(k);
+	}
+	/**
+	* The mod's wait stream: kept open until one answer line is written to it. A newer wait for the same
+	* ask replaces the older one (the mod reconnected before the old connection was noticed dead).
+	* Returns false when the ask is unknown or no longer open.
+	*/
+	wait(session, id, res) {
+		const e = this.entries.get(this.key(session, id));
+		if (!e) return "unknown";
+		if (e.ask.state !== "open") return "not_open";
+		const old = e.waiter;
+		e.waiter = res;
+		if (old && old !== res && !old.writableEnded) old.end();
+		res.once("close", () => {
+			if (e.waiter === res) e.waiter = void 0;
+		});
+		return "ok";
+	}
+	/** Hands the first answer to the mod's wait stream. */
+	async answer(session, id, answer, from) {
+		const e = this.entries.get(this.key(session, id));
+		if (!e) return "closed";
+		if (e.ask.state !== "open") return "already_answered";
+		if (!e.ask.answerable) return "not_answerable";
+		const w = e.waiter;
+		if (!w || w.destroyed || w.writableEnded) return "no_waiter";
+		e.ask.state = "delivering";
+		e.ask.by = from;
+		e.waiter = void 0;
+		if (!await new Promise((resolve) => {
+			w.write(JSON.stringify({
+				answer,
+				from
+			}) + "\n", (err) => resolve(!err));
+		})) {
+			e.ask.state = "open";
+			delete e.ask.by;
+			return "no_waiter";
+		}
+		w.end();
+		return "ok";
+	}
+};
+// src/daemon/asks.ts
+function registerAsks(d, o) {
+	const reg = new AskRegistry();
+	const SID = "([A-Za-z0-9][A-Za-z0-9._-]{0,127})";
+	const AID = ASK_ID.source.slice(1, -1);
+	let chain = Promise.resolve();
+	reg.on((e) => {
+		chain = chain.then(async () => {
+			const seq = (await o.store.index(e.session))?.seq ?? 0;
+			if (e.type === "ask") o.hub.emit(e.session, seq, "ask", e.ask);
+			else o.hub.emit(e.session, seq, "ask-done", e.done);
+		}).catch(() => {});
+	});
+	const followers = /* @__PURE__ */ new Set();
+	reg.on((e) => {
+		const f = e.type === "ask" ? frame("ask", {
+			session: e.session,
+			ask: summaryOf(e.ask)
+		}) : frame("ask-done", {
+			session: e.session,
+			...e.done
+		});
+		for (const r of followers) r.write(f);
+	});
+	d.sock.post("/ask", async (ctx) => {
+		d.touch();
+		const b = await o.jsonBody(ctx);
+		if (!b) return;
+		const a = parseAskInput(b);
+		if (!a || !isSessionId(a.session)) return send(ctx.res, 400, {
+			error: "bad_request",
+			message: "session, id, kind and answerable are required"
+		});
+		const r = reg.publish(a.session, a);
+		if (r.created) o.log(`ask published session=${a.session} id=${a.id} kind=${a.kind} answerable=${a.answerable}`);
+		send(ctx.res, 200, {
+			ok: true,
+			created: r.created,
+			state: r.ask.state
+		});
+	});
+	const target = ({ match, url }) => ({
+		id: match[1],
+		session: url.searchParams.get("session") ?? void 0
+	});
+	d.sock.post(new RegExp(`^/ask/(${AID})/done$`), async (ctx) => {
+		d.touch();
+		const b = await o.jsonBody(ctx);
+		if (!b) return;
+		const d1 = parseDone(b);
+		if (!d1) return send(ctx.res, 400, {
+			error: "bad_request",
+			message: "by (terminal|desktop|phone) is required"
+		});
+		const t = target(ctx);
+		const e = reg.find(t.id, typeof b.session === "string" ? b.session : t.session);
+		if (!e) return send(ctx.res, 404, { error: "unknown" });
+		const r = reg.done(e.session, t.id, d1);
+		if (r.changed) o.log(`ask closed session=${e.session} id=${t.id} by=${d1.by}${d1.outcome ? ` outcome=${d1.outcome}` : ""}`);
+		send(ctx.res, 200, {
+			ok: true,
+			changed: r.changed
+		});
+	});
+	d.sock.get(new RegExp(`^/ask/(${AID})/wait$`), (ctx) => {
+		d.touch();
+		const t = target(ctx);
+		const e = reg.find(t.id, t.session);
+		if (!e) return send(ctx.res, 404, { error: "unknown" });
+		if (reg.wait(e.session, t.id, ctx.res) === "not_open") return send(ctx.res, 409, { error: "not_open" });
+		ctx.res.writeHead(200, {
+			"content-type": "application/x-ndjson",
+			"cache-control": "no-store"
+		});
+		ctx.res.flushHeaders();
+	});
+	d.tcp.post(new RegExp(`^/api/s/${SID}/asks/(${AID})/answer$`), async (ctx) => {
+		if (!o.guard(ctx, true)) return;
+		const b = await o.jsonBody(ctx);
+		if (!b) return;
+		const session = ctx.match[1], id = ctx.match[2];
+		if (!("answer" in b) || b.answer === void 0 || b.from !== "desktop" && b.from !== "phone") return send(ctx.res, 400, {
+			error: "bad_request",
+			message: "answer and from (desktop|phone) are required"
+		});
+		const r = await reg.answer(session, id, b.answer, b.from);
+		o.log(`ask answer session=${session} id=${id} from=${b.from}: ${r}`);
+		if (r === "ok") return send(ctx.res, 200, { ok: true });
+		if (r === "already_answered") return send(ctx.res, 409, { error: "already_answered" });
+		if (r === "closed") return send(ctx.res, 410, { error: "closed" });
+		if (r === "not_answerable") return send(ctx.res, 422, { error: "not_answerable" });
+		send(ctx.res, 503, { error: "no_waiter" });
+	});
+	d.tcp.get("/api/asks/events", ({ req, res }) => {
+		res.writeHead(200, {
+			"content-type": "text/event-stream; charset=utf-8",
+			"cache-control": "no-cache, no-transform",
+			connection: "keep-alive",
+			"x-accel-buffering": "no"
+		});
+		res.write("retry: 2000\n\n");
+		for (const { session, ask } of reg.openAll()) res.write(frame("ask", {
+			session,
+			ask: summaryOf(ask)
+		}));
+		followers.add(res);
+		d.sseClientOpened();
+		const beat = setInterval(() => res.write(": ping\n\n"), o.heartbeatMs ?? 15e3);
+		beat.unref();
+		let closed = false;
+		const end = () => {
+			if (closed) return;
+			closed = true;
+			clearInterval(beat);
+			followers.delete(res);
+			d.sseClientClosed();
+		};
+		req.on("close", end);
+		res.on("close", end);
+	});
+	d.closed.then(() => {
+		for (const r of followers) r.end();
+		followers.clear();
+	});
+	return reg;
+}
 // src/daemon/bridge-error.ts
 var BridgeError = class BridgeError extends Error {
 	code;
@@ -1609,94 +2052,6 @@ async function reply(req, res, r) {
 	res.writeHead(r.status ?? 200, headers);
 	res.end(req.method === "HEAD" ? void 0 : body);
 }
-var frame = (name, data, id) => `${id === void 0 ? "" : `id: ${id}\n`}event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
-var SseHub = class {
-	rings = /* @__PURE__ */ new Map();
-	timers = /* @__PURE__ */ new Set();
-	opts;
-	constructor(opts) {
-		this.opts = opts;
-	}
-	ring(session, floor) {
-		let r = this.rings.get(session);
-		if (!r) this.rings.set(session, r = {
-			entries: [],
-			floor,
-			clients: /* @__PURE__ */ new Set()
-		});
-		return r;
-	}
-	/** Buffer an event and send it to the session's subscribers. */
-	emit(session, seq, name, data) {
-		const r = this.ring(session, seq - 1);
-		const f = frame(name, data, seq);
-		r.entries.push({
-			seq,
-			frame: f
-		});
-		const max = this.opts.ring ?? 256;
-		while (r.entries.length > max) r.floor = Math.max(r.floor, r.entries.shift().seq);
-		for (const c of r.clients) c.write(f);
-	}
-	clients(session) {
-		return this.rings.get(session)?.clients.size ?? 0;
-	}
-	sessionsWithClients() {
-		return [...this.rings].filter(([, r]) => r.clients.size).map(([s]) => s);
-	}
-	broadcast(session, name, data, seq) {
-		const r = this.rings.get(session);
-		if (!r) return;
-		const f = frame(name, data, seq);
-		for (const c of r.clients) c.write(f);
-	}
-	/**
-	* Open a stream. `seq` is the session's current seq (0 if unknown); `fresh` builds the
-	* events for a client that cannot be caught up from the buffer.
-	*/
-	async subscribe(session, since, seq, req, res, fresh) {
-		res.writeHead(200, {
-			"content-type": "text/event-stream; charset=utf-8",
-			"cache-control": "no-cache, no-transform",
-			connection: "keep-alive",
-			"x-accel-buffering": "no"
-		});
-		res.write(`retry: 2000\n${frame("version", { assets: this.opts.version() })}`);
-		const r = this.ring(session, seq);
-		let held = [];
-		const client = {
-			write: (s) => held ? held.push(s) : void res.write(s),
-			end: () => void res.end()
-		};
-		r.clients.add(client);
-		if (since !== void 0) {
-			if (since <= seq && since >= r.floor) {
-				for (const e of r.entries) if (e.seq > since) res.write(e.frame);
-			} else for (const f of await fresh(since)) res.write(f);
-		}
-		for (const f of held) res.write(f);
-		held = null;
-		this.opts.onOpen?.();
-		const beat = setInterval(() => res.write(": ping\n\n"), this.opts.heartbeatMs ?? 15e3);
-		beat.unref();
-		this.timers.add(beat);
-		let closed = false;
-		const done = () => {
-			if (closed) return;
-			closed = true;
-			clearInterval(beat);
-			this.timers.delete(beat);
-			r.clients.delete(client);
-			this.opts.onClose?.();
-		};
-		req.on("close", done);
-		res.on("close", done);
-	}
-	close() {
-		for (const t of this.timers) clearInterval(t);
-		for (const r of this.rings.values()) for (const c of r.clients) c.end();
-	}
-};
 // src/shared/themes.ts
 var THEMES = {
 	"catppuccin-mocha": {
@@ -2429,6 +2784,7 @@ function registerRoutes(d, o) {
 	});
 	const chains = /* @__PURE__ */ new Map();
 	const optionsSeen = /* @__PURE__ */ new Map();
+	const pushed = /* @__PURE__ */ new Set();
 	async function emitChanges(id, seq, ch) {
 		const idx = await store.index(id);
 		if (!idx) return;
@@ -2470,6 +2826,7 @@ function registerRoutes(d, o) {
 			status: 400,
 			error: "bad session id"
 		});
+		pushed.add(id);
 		if (typeof body.agent === "string" && bridge?.noteAgent?.(id, body.agent) && hub.clients(id)) hub.broadcast(id, "prompt", promptInfo(id));
 		const run = (chains.get(id) ?? Promise.resolve()).then(async () => {
 			const r = await store.ingest(body);
@@ -2608,6 +2965,8 @@ function registerRoutes(d, o) {
 	* The checks for the page's draft routes: the cookie (the `?k=` token is not enough), the
 	* `X-MDP: 1` header, and for writes an Origin equal to the address the page was reached on
 	* (the Host check already limited that to 127.0.0.1 / localhost on our port).
+	* A proxy (mobile-viewer D7) passes with the Bearer token instead, with no header or Origin: the server
+	* already refused a Bearer request that carries an Origin, so only a non-browser caller gets here.
 	*/
 	const guard = ({ req, res }, write) => {
 		const refuse = (status, why) => {
@@ -2615,6 +2974,7 @@ function registerRoutes(d, o) {
 			send(res, status, { error: status === 401 ? "unauthorized" : why });
 			return false;
 		};
+		if (hasBearer(req, d.token)) return req.headers.origin === void 0 || refuse(403, "bearer with origin");
 		if (!hasCookie(req, d.token, d.port)) return refuse(401, cookieTrouble(req, d.token, d.port));
 		if (req.headers["x-mdp"] !== "1") return refuse(403, "missing X-MDP header");
 		if (write && req.headers.origin !== `http://${req.headers.host}`) return refuse(403, `bad origin ${String(req.headers.origin)}`);
@@ -2637,6 +2997,14 @@ function registerRoutes(d, o) {
 			message: "bad json"
 		});
 	};
+	const asks = registerAsks(d, {
+		hub,
+		store,
+		guard,
+		jsonBody,
+		log: plog,
+		heartbeatMs: o.heartbeatMs
+	});
 	if (bridge) {
 		d.tcp.get(new RegExp(`^/api/s/${SID}/draft$`), async (ctx) => {
 			if (!guard(ctx, false)) return;
@@ -2673,15 +3041,29 @@ function registerRoutes(d, o) {
 		if (!idx) return notFound(res);
 		await bridge?.warm?.(match[1]);
 		const prompt = promptInfo(match[1]);
-		const tag = prompt ? `${idx.seq}.${crypto.createHash("sha1").update(JSON.stringify(prompt)).digest("hex").slice(0, 8)}` : String(idx.seq);
+		const open = asks.open(match[1]);
+		const extra = prompt || open.length ? JSON.stringify([prompt, open.map((a) => [a.id, a.state])]) : "";
+		const tag = extra ? `${idx.seq}.${crypto.createHash("sha1").update(extra).digest("hex").slice(0, 8)}` : String(idx.seq);
 		await reply(req, res, {
 			type: "application/json",
-			body: JSON.stringify(prompt ? {
+			body: JSON.stringify({
 				...idx,
-				prompt
-			} : idx),
+				...prompt ? { prompt } : {},
+				asks: open,
+				protocol: PROTOCOL$1
+			}),
 			cache: "no-cache",
 			etag: `"${tag}"`
+		});
+	});
+	d.tcp.get(new RegExp(`^/api/s/${SID}/status$`), async ({ res, match }) => {
+		const id = match[1];
+		const idx = await store.index(id);
+		const live = !!idx && (pushed.has(id) || asks.hasOpen(id) || (promptInfo(id)?.reachable ?? false));
+		send(res, 200, {
+			known: !!idx,
+			live,
+			title: idx?.title ?? null
 		});
 	});
 	d.tcp.get(new RegExp(`^/api/s/${SID}/t/(\\d+)$`), async ({ req, res, url, match }) => {
@@ -3302,7 +3684,8 @@ async function main(argv) {
 		console.log(JSON.stringify({
 			port: r.port,
 			token: r.token,
-			version: r.version
+			version: r.version,
+			protocol: r.protocol
 		}));
 		return 0;
 	} catch (e) {

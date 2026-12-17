@@ -5,7 +5,7 @@ import { batch } from 'solid-js'
 import type { IndexTurn } from '../../../shared/model'
 import type { Session } from '../data/session'
 import { registerList, type ListNav, type ScrollOpts, type TurnScrollOpts } from '../nav'
-import { currentTurn, fileNav, follow, openFile, setCurrentTurn, setFollowSignal, setNewCount, setTurnCount } from '../ui'
+import { currentTurn, embedded, fileNav, follow, openFile, setCurrentTurn, setFollowSignal, setNewCount, setTurnCount } from '../ui'
 import { createHeights, type Heights } from './heights'
 
 /** px between the header and a section's top when the list scrolls a turn to its start: the prompt is in the flow, not stuck. */
@@ -390,7 +390,7 @@ export function createListController(session: Session): ListController {
       }
       const h = headerEl()
       if (h) roHeader.observe(h)
-      const m = /^#turn-(\d+)$/.exec(location.hash)
+      const m = embedded() ? null : /^#turn-(\d+)$/.exec(location.hash)
       const n = m ? Number(m[1]) : 0
       if (n >= 1 && n <= secs.size) {
         goTo(n, { align: 'start' }, false)
@@ -441,7 +441,7 @@ export function createListController(session: Session): ListController {
   // ---- the address follows the current turn (not while following: a reload then opens at the end)
   let hashTimer: ReturnType<typeof setTimeout> | undefined
   function scheduleHash() {
-    if (!hashEnabled || hashTimer) return
+    if (embedded() || !hashEnabled || hashTimer) return
     hashTimer = setTimeout(() => {
       hashTimer = undefined
       if (disposed || openFile()) return
@@ -455,7 +455,7 @@ export function createListController(session: Session): ListController {
     const m = /^#turn-(\d+)$/.exec(location.hash)
     if (m && Number(m[1]) !== currentTurn()) goTo(clamp(Number(m[1]), 1, secs.size), { align: 'start' }, true)
   }
-  window.addEventListener('hashchange', onHash)
+  if (!embedded()) window.addEventListener('hashchange', onHash)
 
   registerList(api)
   return api

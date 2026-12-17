@@ -3,7 +3,9 @@
 import { batch, createEffect, createRoot, type Accessor } from 'solid-js'
 import { createStore, produce, reconcile } from 'solid-js/store'
 import type { Item, SessionIndex, SseEvents, Turn } from '../../../shared/model'
+import type { Ask, AskDone } from '../../../shared/ask-protocol'
 import { connectEvents, type SseClient, type SseStatus } from './sse'
+import { sameOrigin, type Transport } from './transport'
 
 export type TurnRecord =
   | { state: 'unloaded' }
@@ -20,6 +22,8 @@ export interface SessionState {
   turns: Record<number, TurnRecord>
   /** the prompt bridge's view of the agent (from the fetched index; the SSE index carries none), kept apart so index updates keep it */
   prompt: SessionIndex['prompt'] | null
+  /** the asks open for the session (open or being delivered), oldest first */
+  asks: Ask[]
 }
 
 export interface Session {
@@ -35,6 +39,8 @@ export interface Session {
   onFile(fn: (e: { path: string; hash: string }) => void): () => void
   /** Called when the linked agent's draft changed (the `draft` event). */
   onDraft(fn: (e: SseEvents['draft']) => void): void
+  /** Called when an ask closes (an `ask-done`), also for one the page never showed. Replays are not repeated. */
+  onAskDone(fn: (e: AskDone) => void): () => void
   /** Called on every live/turn update. `added` is the number of new messages and tool calls it brought
    * (a new turn counts its prompt too); 0 for in-place changes such as a call finishing. */
   onActivity(fn: (e: { n: number; live: boolean; added: number }) => void): void
@@ -45,7 +51,8 @@ export interface Session {
 export const itemWeight = (items: readonly Item[]): number => items.reduce((a, i) => a + (i.kind === 'text' ? 1 : i.calls.length), 0)
 
 export interface SessionOptions {
-  fetch?: typeof fetch
+  /** how the session reaches the daemon (transport.ts); the page's own origin when omitted */
+  transport?: Transport
   maxConcurrent?: number
   reload?: () => void
   minDelay?: number
@@ -53,13 +60,14 @@ export interface SessionOptions {
 }
 
 export function createSession(id: string, opts: SessionOptions = {}): Session {
-  const doFetch = opts.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a))
+  const transport = opts.transport ?? sameOrigin(id)
   const maxConcurrent = opts.maxConcurrent ?? 6
-  const base = `/api/s/${encodeURIComponent(id)}`
-  const [state, setState] = createStore<SessionState>({ index: null, status: 'connecting', turns: {}, prompt: null })
+  const [state, setState] = createStore<SessionState>({ index: null, status: 'connecting', turns: {}, prompt: null, asks: [] })
   const styleFns: (() => void)[] = []
   const fileFns = new Set<(e: { path: string; hash: string }) => void>()
   const draftFns: ((e: SseEvents['draft']) => void)[] = []
+  const askDoneFns = new Set<(e: AskDone) => void>()
+  const closedAsks = new Set<string>() // an `ask` replayed after its `ask-done` must not reopen it
   const activityFns: ((e: { n: number; live: boolean; added: number }) => void)[] = []
   let sse: SseClient | undefined
   let closed = false
@@ -86,7 +94,7 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
     queue.push(async () => {
       try {
         // sealed turns are immutable per rev; the live turn is fetched without one
-        const res = await doFetch(`${base}/t/${n}${rev !== undefined ? `?rev=${rev}` : ''}`)
+        const res = await transport.fetch(`t/${n}${rev !== undefined ? `?rev=${rev}` : ''}`)
         if (!res.ok) throw new Error(`turn ${n}: ${res.status}`)
         const turn = (await res.json()) as Turn
         if (closed || gen.get(n) !== g) return
@@ -130,8 +138,21 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
     if (e.ops) setState('prompt', { reachable: Object.values(e.ops).some(Boolean), ops: e.ops })
     for (const f of draftFns) f(e)
   }
+  // asks: by id, so events replayed on reconnect change nothing
+  const applyAsk = (a: Ask) => {
+    if (closedAsks.has(a.id) || a.state === 'closed') return
+    const i = state.asks.findIndex(x => x.id === a.id)
+    if (i < 0) setState('asks', state.asks.length, a)
+  }
+  const applyAskDone = (e: AskDone) => {
+    const first = !closedAsks.has(e.id)
+    closedAsks.add(e.id)
+    if (first) for (const f of askDoneFns) f(e) // before the ask leaves the state, so a listener can still see which one it was
+    setState('asks', state.asks.filter(a => a.id !== e.id))
+  }
   const applyIndex = (full: SessionIndex) => {
-    const { prompt, ...idx } = full
+    const { prompt, asks, ...idx } = full
+    if (asks) for (const a of asks) applyAsk(a)
     if (prompt) setState('prompt', prompt)
     const prevCount = state.index?.turns.length
     batch(() => {
@@ -190,13 +211,14 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
   async function start(attempt = 0): Promise<void> {
     if (closed) return
     try {
-      const res = await doFetch(`${base}/index`)
+      const res = await transport.fetch('index')
       if (res.status === 404) throw new Error('missing')
       if (!res.ok) throw new Error(String(res.status))
       const idx = (await res.json()) as SessionIndex
       if (closed) return
       applyIndex(idx)
-      sse = connectEvents(id, {
+      if (closed) return // a listener of the index (the embed's protocol check) closed the session
+      sse = connectEvents(transport, {
         since: idx.seq,
         reload: opts.reload,
         minDelay: opts.minDelay,
@@ -210,6 +232,8 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
           file: e => fileFns.forEach(f => f(e)),
           draft: applyDraft,
           prompt: p => setState('prompt', p),
+          ask: applyAsk,
+          'ask-done': applyAskDone,
         },
       })
     } catch (e) {
@@ -238,6 +262,7 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
     onStyle: fn => void styleFns.push(fn),
     onFile(fn) { fileFns.add(fn); return () => void fileFns.delete(fn) },
     onDraft: fn => void draftFns.push(fn),
+    onAskDone(fn) { askDoneFns.add(fn); return () => void askDoneFns.delete(fn) },
     onActivity: fn => void activityFns.push(fn),
     close() {
       closed = true
@@ -250,5 +275,10 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
 
 /** createSession inside a reactive root that lives as long as the page. */
 export function createSessionRoot(id: string, opts?: SessionOptions): Session {
-  return createRoot(() => createSession(id, opts))
+  return createRoot(dispose => {
+    const s = createSession(id, opts)
+    const close = s.close
+    s.close = () => { close(); dispose() } // closing also ends the session's effects
+    return s
+  })
 }

@@ -8,7 +8,12 @@ export default mergeConfig(
   defineConfig({
     build: {
       outDir: '../../.harness-dist',
-      rollupOptions: { input: { harness: resolve(import.meta.dirname, 'src/web/dev/render-harness.html') } },
+      rollupOptions: {
+        input: {
+          harness: resolve(import.meta.dirname, 'src/web/dev/render-harness.html'),
+          embed: resolve(import.meta.dirname, 'src/web/dev/embed-harness.html'),
+        },
+      },
     },
   }),
   true,

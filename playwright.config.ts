@@ -17,7 +17,7 @@ export default defineConfig({
   ],
   webServer: {
     command:
-      'npx vite build -c vite.harness.config.ts && npx vite preview -c vite.harness.config.ts --host 127.0.0.1 --port 4789 --strictPort',
+      'npx vite build -c vite.harness.config.ts && npx vite build -c vite.embed.config.ts --outDir ../../.harness-dist/embed && npx vite preview -c vite.harness.config.ts --host 127.0.0.1 --port 4789 --strictPort',
     url: 'http://127.0.0.1:4789/dev/render-harness.html',
     reuseExistingServer: false,
     timeout: 120_000,

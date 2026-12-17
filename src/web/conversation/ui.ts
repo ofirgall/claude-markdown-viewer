@@ -37,3 +37,21 @@ export const [newCount, setNewCount] = createSignal(0)
 export const [openFile, setOpenFile] = createSignal<string | null>(null)
 /** When the reader last came back from a file view (performance.now()): the list ignores the hashchange that Back may cause. */
 export const fileNav = { backAt: -1e9 }
+
+/** The element that carries the app's state classes (`turns-open`, `file-open`, `layout-phone`): the page's body, or the element the embed is mounted into. */
+let rootEl: HTMLElement | undefined
+export const appRoot = (): HTMLElement => rootEl ?? document.body
+/** True inside the embed: the host application owns the URL, so the conversation never reads or writes `location.hash` or the history. */
+let embeddedFlag = false
+export const embedded = (): boolean => embeddedFlag
+export const setEmbedded = (v: boolean): void => { embeddedFlag = v }
+export const setAppRoot = (el: HTMLElement | undefined): void => { rootEl = el }
+
+/** Back to a fresh page's state (the embed is mounted and unmounted many times in one document). */
+export function resetUi(): void {
+  batch(() => {
+    setTurnsOpen(false); setToolsOpen(false); setOverlayOpen(false); setFilesPinned(false); setSearchOpen(false)
+    setFollowSignal(true); setCurrentTurn(0); setTurnCount(0); setNewCount(0); setOpenFile(null)
+    setToolOpenOverride(reconcile({}))
+  })
+}

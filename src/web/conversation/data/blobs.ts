@@ -1,4 +1,5 @@
-// Tool inputs and outputs are content-addressed blobs: GET /api/s/<id>/blob/<hash>[?full=1].
+// Tool inputs and outputs are content-addressed blobs: GET <session API>/blob/<hash>[?full=1].
+import type { Transport } from './transport'
 // The daemon cuts a big blob and says so in X-Mdp-Truncated (the full size in bytes).
 
 export interface BlobText {
@@ -18,7 +19,7 @@ function pump(): void {
   while (running < MAX_PARALLEL && waiting.length) { running++; waiting.shift()!() }
 }
 
-export function fetchBlob(session: string, hash: string, full = false): Promise<BlobText> {
+export function fetchBlob(transport: Transport, session: string, hash: string, full = false): Promise<BlobText> {
   const key = `${session}/${hash}/${full ? 1 : 0}`
   const hit = cache.get(key)
   if (hit) return Promise.resolve(hit)
@@ -26,7 +27,7 @@ export function fetchBlob(session: string, hash: string, full = false): Promise<
   if (p) return p
   p = new Promise<BlobText>((resolve, reject) => {
     waiting.push(() => {
-      fetch(`/api/s/${encodeURIComponent(session)}/blob/${hash}${full ? '?full=1' : ''}`)
+      transport.fetch(`blob/${hash}${full ? '?full=1' : ''}`)
         .then(async r => {
           if (!r.ok) throw new Error(`blob ${r.status}`)
           const t = r.headers.get('x-mdp-truncated')

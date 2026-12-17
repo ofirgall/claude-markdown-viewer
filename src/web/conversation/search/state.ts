@@ -5,6 +5,7 @@ import { createEffect, createSignal, on, onCleanup } from 'solid-js'
 import type { SearchHit, SearchKind, SearchResult } from '../../../shared/model'
 import { fetchBlob } from '../data/blobs'
 import type { Session } from '../data/session'
+import type { Transport } from '../data/transport'
 import { scrollToTurn, userScroll } from '../nav'
 import { prefs } from '../prefs'
 import { currentTurn, openFile, searchOpen, setSearchOpen, setToolOpen } from '../ui'
@@ -40,6 +41,7 @@ export const toggleSearch = (): void => (searchOpen() ? closeSearch() : openSear
 
 // ---- engine
 let session: Session | undefined
+let transport: Transport | undefined
 let runGen = 0 // a search (query, scope or filter change)
 let stepGen = 0 // a step or the jump that follows a search
 let refreshGen = 0 // a marking pass
@@ -111,7 +113,7 @@ async function openToolHits(t: number, q: string, my: number): Promise<void> {
   if (!rec || my !== stepGen) return
   const has = async (ref: string | undefined) => {
     if (!ref) return false
-    try { return (await fetchBlob(session!.id, ref)).text.toLowerCase().includes(q) } catch { return false }
+    try { return (await fetchBlob(transport!, session!.id, ref)).text.toLowerCase().includes(q) } catch { return false }
   }
   let opened = false
   for (const it of rec.turn.items) {
@@ -246,7 +248,7 @@ async function search(jump: boolean): Promise<void> {
     abort = new AbortController()
     const kindsCsv = KINDS.filter(k => kinds()[k]).join(',')
     try {
-      const r = await fetch(`/api/s/${encodeURIComponent(session!.id)}/search?q=${encodeURIComponent(query().slice(0, 200))}&in=${kindsCsv}`, { signal: abort.signal })
+      const r = await transport!.fetch(`search?q=${encodeURIComponent(query().slice(0, 200))}&in=${kindsCsv}`, { signal: abort.signal })
       if (!r.ok) throw new Error(String(r.status))
       const res = (await r.json()) as SearchResult
       if (my !== runGen) return
@@ -286,8 +288,9 @@ function reset(): void {
 }
 
 /** Wires the engine to the page; call once from the App. */
-export function initSearch(s: Session): void {
+export function initSearch(s: Session, t: Transport): void {
   session = s
+  transport = t
   createEffect(on([query, scope, kinds], () => { if (searchOpen()) schedule(true) }, { defer: true }))
   createEffect(on(currentTurn, () => { if (searchOpen() && scope() === 'turn' && query().trim()) schedule(false, 250) }, { defer: true }))
   createEffect(on(searchOpen, open => {

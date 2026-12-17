@@ -4,10 +4,13 @@ import '../styles/markdown.css'
 import '../styles/hljs.css'
 import '../styles/diagrams.css'
 import './conversation.css'
+import './phone.css'
 import { createSessionRoot } from './data/session'
+import { sameOrigin, TransportProvider } from './data/transport'
 import { loadThemeCss, swapThemeCss } from './theme'
 import { initWidth } from './prefs'
 import { App } from './App'
+import { LayoutProvider, type Layout } from './layout'
 
 const id = decodeURIComponent(location.pathname.match(/^\/s\/([^/]+)/)?.[1] ?? '')
 const root = document.getElementById('root')!
@@ -18,10 +21,13 @@ async function boot() {
   if (!id) { root.textContent = 'No session in the address.'; return }
   initWidth()
   // the session fetch starts now and runs while theme.css loads, so the first paint has both
-  const session = createSessionRoot(id)
+  const transport = sameOrigin(id)
+  const session = createSessionRoot(id, { transport })
   session.onStyle(() => void swapThemeCss(id))
   await loadThemeCss(id)
   ;(window as any).__session = session
-  render(() => <App session={session} />, root)
+  // the phone layout is chosen by the address (?layout=phone), never by the window width: the desktop page stays the desktop page
+  const layout: Layout = new URLSearchParams(location.search).get('layout') === 'phone' ? 'phone' : 'desktop'
+  render(() => <TransportProvider value={transport}><LayoutProvider layout={layout}><App session={session} /></LayoutProvider></TransportProvider>, root)
 }
 void boot()

@@ -50,7 +50,7 @@ button.meta-chip{cursor:pointer;font-family:ui-monospace,SFMono-Regular,Menlo,mo
 :root{--header-h:49px;--sticky-h:2.9rem}
 /* the list keeps the screen still itself (list/controller.ts) */
 html,body{overflow-anchor:none}
-#content{max-width:calc(100vw * var(--w));margin:0 auto;padding:2rem 2rem calc(6rem + var(--composer-h,0px))}
+#content{max-width:calc(100vw * var(--w));margin:0 auto;padding:2rem 2rem calc(6rem + var(--composer-h,0px) + var(--ask-h,0px))}
 .status-msg{color:var(--fg-muted);padding:2rem 0;text-align:center}
 /* padding-bottom (not margin) holds the sticky prompt bar, so the next turn's prompt arrives right behind it */
 .turn{position:relative;margin:0;padding-bottom:3rem;scroll-margin-top:calc(var(--header-h) + 6px)}
@@ -98,13 +98,13 @@ html.cv .turn-items>.assistant-msg,html.cv .turn-items>details.tool-group{conten
 @media(prefers-reduced-motion:reduce){.turn-skeleton i{animation:none}}
 
 /* "↓ N new" pill and the turn counter */
-.new-pill{position:fixed;left:50%;bottom:calc(1.3rem + var(--composer-h,0px));z-index:20;transform:translate(-50%,10px);opacity:0;visibility:hidden;
+.new-pill{position:fixed;left:50%;bottom:calc(1.3rem + var(--composer-h,0px) + var(--ask-h,0px));z-index:20;transform:translate(-50%,10px);opacity:0;visibility:hidden;
   display:inline-flex;align-items:center;padding:.5rem 1rem;border-radius:999px;cursor:pointer;
   background:var(--accent);color:var(--bg);border:0;font:inherit;font-size:.82rem;font-weight:600;font-variant-numeric:tabular-nums;
   box-shadow:0 10px 26px -8px rgba(0,0,0,.55);transition:opacity .18s,transform .18s,visibility 0s linear .18s}
 .new-pill.shown{opacity:1;visibility:visible;transform:translate(-50%,0);transition-delay:0s}
 .new-pill:hover{filter:brightness(1.1)}
-.turn-counter{position:fixed;right:1rem;bottom:calc(.9rem + var(--composer-h,0px));z-index:15;padding:.2rem .65rem;border-radius:999px;
+.turn-counter{position:fixed;right:1rem;bottom:calc(.9rem + var(--composer-h,0px) + var(--ask-h,0px));z-index:15;padding:.2rem .65rem;border-radius:999px;
   font-size:.72rem;color:var(--fg-muted);font-variant-numeric:tabular-nums;pointer-events:none;
   background:color-mix(in srgb,var(--panel) 80%,transparent);border:1px solid var(--stroke);
   -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);opacity:0;visibility:hidden;transition:opacity .2s}
@@ -268,3 +268,59 @@ body.turns-open .composer{left:280px}
 .cc-label{font-size:.7rem;color:var(--fg-muted)}
 .cc-cols pre{margin:0;white-space:pre-wrap;word-break:break-word;font-size:.78rem}
 .cc-actions{display:flex;gap:.5rem}
+
+/* composer buttons */
+.composer-row{display:flex;align-items:center;gap:.5rem}
+.composer-row .composer-hint{flex:1;min-height:1em}
+.composer-btn{font-size:.8rem}
+.composer-btn.primary{color:var(--accent);border-color:var(--accent)}
+.composer-btn:disabled{opacity:.45;cursor:default}
+
+/* asks: the banner above the composer (AskLayer.tsx) and the form over the page; the forms (asks/forms.tsx) don't depend on either */
+.ask-banner{position:fixed;left:0;right:0;bottom:var(--composer-h,0px);z-index:15;display:flex;align-items:center;gap:.6rem;padding:.5rem 1.2rem;cursor:pointer;
+  background:var(--panel);border-top:1px solid var(--accent);font-size:.85rem;box-sizing:border-box}
+body.turns-open .ask-banner{left:280px}
+.ask-banner-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ask-banner-title{color:var(--fg-muted)}
+.ask-pulse{width:.6rem;height:.6rem;border-radius:50%;background:var(--accent);flex:none;animation:ask-pulse 1.6s ease-in-out infinite}
+@keyframes ask-pulse{50%{opacity:.3}}
+@media (prefers-reduced-motion:reduce){.ask-pulse{animation:none}}
+.ask-count{font-size:.72rem;color:var(--fg-muted);padding:.05rem .45rem;border:1px solid var(--stroke);border-radius:999px;white-space:nowrap}
+.ask-btn{font:inherit;font-size:.82rem;background:transparent;color:var(--fg);border:1px solid var(--stroke);border-radius:6px;padding:.3rem .7rem;cursor:pointer;display:inline-flex;align-items:center;gap:.4rem}
+.ask-btn:hover:not(:disabled){background:rgba(127,127,127,.12)}
+.ask-btn:focus-visible,.ask-opt:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.ask-btn:disabled{opacity:.5;cursor:default}
+.ask-btn.primary{color:var(--accent);border-color:var(--accent)}
+.ask-btn.danger{color:var(--err-fg);border-color:var(--err-border)}
+.ask-btn kbd,.ask-key{font:inherit;font-size:.7rem;min-width:1.1rem;text-align:center;padding:0 .25rem;border:1px solid var(--stroke);border-radius:4px;color:var(--fg-muted)}
+.ask-overlay{position:fixed;inset:0;z-index:40;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.45);padding:1rem}
+.ask-dialog{box-sizing:border-box;width:min(46rem,100%);max-height:calc(100vh - 2rem);overflow:auto;background:var(--panel);color:var(--fg);border:1px solid var(--stroke);border-radius:10px;padding:.9rem 1.1rem;box-shadow:0 10px 40px rgba(0,0,0,.4)}
+.ask-head{display:flex;align-items:center;gap:.7rem;margin-bottom:.6rem;font-size:.8rem;color:var(--fg-muted)}
+.ask-kind{flex:1;text-transform:uppercase;letter-spacing:.05em;font-size:.7rem}
+.ask-step{display:inline-flex;align-items:center;gap:.4rem}
+.ask-form{display:flex;flex-direction:column;gap:.7rem}
+.ask-q{display:flex;flex-direction:column;gap:.3rem}
+.ask-qhead{font-size:.7rem;color:var(--fg-muted);text-transform:uppercase;letter-spacing:.04em}
+.ask-qtext{font-weight:600}
+.ask-desc{font-weight:400;font-size:.8rem;color:var(--fg-muted)}
+.ask-opt{display:flex;align-items:center;gap:.55rem;width:100%;box-sizing:border-box;text-align:left;font:inherit;font-size:.88rem;color:var(--fg);background:transparent;border:1px solid var(--stroke);border-radius:7px;padding:.4rem .6rem;cursor:pointer}
+.ask-opt:hover{background:rgba(127,127,127,.1)}
+.ask-opt.on{border-color:var(--accent);background:rgba(127,127,127,.08)}
+.ask-other{cursor:default}
+.ask-other input{flex:1;min-width:0;font:inherit;font-size:.88rem;color:var(--fg);background:var(--bg);border:1px solid var(--stroke);border-radius:5px;padding:.2rem .45rem}
+.ask-label{flex:1}
+.ask-tool{font-weight:600;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.ask-input{margin:0;padding:.55rem .7rem;background:var(--code-bg);border-radius:6px;font-size:.8rem;white-space:pre-wrap;word-break:break-word;max-height:40vh;overflow:auto}
+.ask-plan-wrap{max-height:50vh;overflow:auto;border:1px solid var(--stroke);border-radius:6px;padding:.2rem .8rem}
+.ask-choices,.ask-actions{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+.ask-feedback,.ask-field input[type=text],.ask-field input[type=number],.ask-field select{box-sizing:border-box;font:inherit;font-size:.88rem;color:var(--fg);background:var(--bg);border:1px solid var(--stroke);border-radius:6px;padding:.35rem .5rem}
+.ask-feedback{width:100%;resize:vertical}
+.ask-field{display:flex;flex-direction:column;gap:.2rem}
+.ask-flabel{font-size:.82rem}
+.ask-req{color:var(--err-fg)}
+.ask-hint{font-size:.7rem;color:var(--fg-muted)}
+.ask-err{font-size:.82rem;color:var(--err-fg);background:var(--err-bg);border:1px solid var(--err-border);border-radius:6px;padding:.4rem .6rem;margin-top:.5rem}
+.ask-form .ask-err{margin-top:0}
+.ask-ended{padding:1.2rem .4rem;text-align:center;color:var(--fg-muted)}
+.ask-computer{padding:.5rem .7rem;border:1px dashed var(--stroke);border-radius:6px;color:var(--fg-muted);text-align:center}
+.ask-opts-ro{margin:.2rem 0 0;padding-left:1.2rem;font-size:.86rem}

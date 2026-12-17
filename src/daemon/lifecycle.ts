@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process'
 import { Router, createTcpServer, send } from './http.ts'
 import { createSocketServer, probe, sockRequest, unlinkQuiet } from './socket.ts'
 import { acquire } from './lock.ts'
+import { PROTOCOL, type Protocol } from '../shared/ask-protocol.ts'
 import { ensureRunDir, loadToken, readInfo, sockPathOf, writeInfo, defaultRunDir } from './run.ts'
 
 export const DEFAULT_IDLE_MS = 30 * 60 * 1000
@@ -93,7 +94,7 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
     return closed
   }
 
-  sock.get('/health', ({ res }) => send(res, 200, { version: opts.version, pid: process.pid, port }))
+  sock.get('/health', ({ res }) => send(res, 200, { version: opts.version, pid: process.pid, port, protocol: PROTOCOL }))
   sock.post('/admin/exit', ({ res }) => { send(res, 200, { ok: true }); res.once('finish', () => void close()) })
 
   arm()
@@ -116,9 +117,10 @@ export interface EnsureOptions {
   /** Extra args for the spawned daemon, appended after `daemon`. */
   extraArgs?: string[]
 }
-export interface EnsureResult { port: number; token: string; version: string; started: boolean }
+/** `protocol` is the running daemon's data protocol (D9); {0,0} for a daemon from before it existed. */
+export interface EnsureResult { port: number; token: string; version: string; protocol: Protocol; started: boolean }
 
-async function health(sockPath: string): Promise<{ version: string; pid: number; port: number } | null> {
+async function health(sockPath: string): Promise<{ version: string; pid: number; port: number; protocol?: Protocol } | null> {
   try {
     const r = await sockRequest(sockPath, 'GET', '/health', undefined, 1500)
     return r.status === 200 && r.json && typeof r.json.version === 'string' ? r.json : null
@@ -150,6 +152,6 @@ export async function ensure(opts: EnsureOptions): Promise<EnsureResult> {
     if (!h) throw new Error('daemon did not become ready')
   }
   const info = readInfo(runDir)
-  return { port: h.port, token: String(info?.token ?? ''), version: h.version, started }
+  return { port: h.port, token: String(info?.token ?? ''), version: h.version, protocol: h.protocol ?? { major: 0, minor: 0 }, started }
 }
 

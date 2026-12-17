@@ -2,14 +2,15 @@
 // a file opens over the conversation (FileView.tsx) as a history entry, so Back, Esc and the button all return.
 import { createSignal } from 'solid-js'
 import type { SessionIndex } from '../../shared/model'
-import { fileNav, filesPinned, openFile, setOpenFile } from './ui'
+import { isPhone } from './layout'
+import { embedded, fileNav, filesPinned, openFile, setOpenFile } from './ui'
 
 // ---- peek: the pointer over the edge strip, the header button or the panel opens it; leaving closes it after a moment
 const [peek, setPeek] = createSignal(false)
 let leaveTimer: ReturnType<typeof setTimeout> | undefined
 export const peekIn = (): void => { clearTimeout(leaveTimer); setPeek(true) }
 export const peekOut = (): void => { clearTimeout(leaveTimer); leaveTimer = setTimeout(() => setPeek(false), 250) }
-export const filesVisible = (): boolean => filesPinned() || peek()
+export const filesVisible = (): boolean => filesPinned() || (!isPhone() && peek())
 /** all turns' files instead of the current turn's */
 export const [filesAll, setFilesAll] = createSignal(false)
 
@@ -39,6 +40,7 @@ interface FileState { mdpFile?: string }
 
 /** Show a file over the conversation. The first one pushes a history entry; switching files replaces it. */
 export function showFile(path: string): void {
+  if (embedded()) { setOpenFile(path); return } // the host owns the history
   if (openFile() === null) history.pushState({ mdpFile: path } satisfies FileState, '', location.href)
   else history.replaceState({ mdpFile: path } satisfies FileState, '', location.href)
   setOpenFile(path)
@@ -46,11 +48,12 @@ export function showFile(path: string): void {
 /** Back to the conversation (button, Esc): through the history when the file view has an entry there. */
 export function closeFile(): void {
   if (openFile() === null) return
-  if ((history.state as FileState | null)?.mdpFile) history.back() // popstate closes the view
+  if (!embedded() && (history.state as FileState | null)?.mdpFile) history.back() // popstate closes the view
   else { fileNav.backAt = performance.now(); setOpenFile(null) }
 }
 /** Browser Back/Forward move between the conversation and the file entry. Returns the disposer. */
 export function installFileHistory(): () => void {
+  if (embedded()) return () => {}
   const onPop = () => {
     const p = (history.state as FileState | null)?.mdpFile ?? null
     if (p === null) fileNav.backAt = performance.now()

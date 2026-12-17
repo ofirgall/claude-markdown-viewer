@@ -2,7 +2,8 @@
 // corner buttons zoom and reset, a double-click opens it full screen), the full-screen overlay that steps
 // through the turn's diagrams, and the error view. The view (pan/zoom) is kept per diagram source, so a
 // remount or a live re-render doesn't lose it.
-import { setOverlayOpen } from '../conversation/ui'
+import { isPhone } from '../conversation/layout'
+import { appRoot, setOverlayOpen } from '../conversation/ui'
 import { CHECK_ICON, COPY_ICON } from '../render/enhance'
 import { ensureRendered, svgFor } from './index'
 
@@ -61,6 +62,7 @@ export function showSvg(block: HTMLElement, source: string, svg: string, opts: {
   const center = () => ({ px: stage.offsetWidth / 2, py: stage.offsetHeight / 2 })
   const reset = () => { v = { x: 0, y: 0, k: 1 }; apply() }
   const scrollHint = full ? 'scroll' : 'Ctrl + scroll'
+  const phone = isPhone()
   btn('−', `Zoom out (${scrollHint})`, () => { const c = center(); zoomAt(1 / ZOOM_STEP, c.px, c.py) })
   const pct = btn('100%', 'Reset', reset)
   pct.classList.add('mmd-pct')
@@ -77,7 +79,7 @@ export function showSvg(block: HTMLElement, source: string, svg: string, opts: {
     block.classList.add('has-title')
   } else block.replaceChildren(stage, tools)
   block.classList.add('mmd-pz')
-  block.title = `Drag to pan · ${scrollHint} to zoom · double-click to ${full ? 'close' : 'open full screen'}`
+  if (!phone) block.title = `Drag to pan · ${scrollHint} to zoom · double-click to ${full ? 'close' : 'open full screen'}`
   apply()
 
   const ac = new AbortController()
@@ -95,25 +97,79 @@ export function showSvg(block: HTMLElement, source: string, svg: string, opts: {
     const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY
     zoomAt(Math.exp(-dy * (Math.abs(dy) < 40 ? 0.01 : 0.002)), px, py)
   }, { passive: false, signal: ac.signal })
-  let drag: { id: number; sx: number; sy: number; x: number; y: number } | null = null
+  // Pointers: one drags (pans), two pinch (zoom at their midpoint and pan with it). On the phone, inline diagrams don't
+  // capture the finger (the page must scroll under it): a tap opens the diagram, and the gestures belong to the full-screen view.
+  const touchInline = !full && isPhone()
+  const pts = new Map<number, { x: number; y: number }>()
+  let pan: { sx: number; sy: number; x: number; y: number; t: number; k: number } | null = null
+  let pinch: { d: number; k: number; ax: number; ay: number } | null = null
+  let travelled = 0 // how far the finger went in this gesture: a tap is a small one
+  let multi = false
+  const rel = (p: { x: number; y: number }) => {
+    const r = block.getBoundingClientRect()
+    return { px: p.x - r.left - stage.offsetLeft, py: p.y - r.top - stage.offsetTop }
+  }
+  const two = () => { const [a, b] = [...pts.values()]; return { a: a!, b: b! } }
   block.addEventListener('pointerdown', e => {
-    if (e.button !== 0 || (e.target as Element).closest('.mmd-tools, a')) return
-    drag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, x: v.x, y: v.y }
+    if (e.button !== 0 || (e.target as Element).closest('.mmd-tools, .mmd-nav, a')) return
+    if (touchInline) { travelled = 0; pan = { sx: e.clientX, sy: e.clientY, x: v.x, y: v.y, t: e.timeStamp, k: v.k }; return }
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY })
     block.setPointerCapture(e.pointerId)
     block.classList.add('mmd-dragging')
+    if (pts.size === 1) { travelled = 0; multi = false; pan = { sx: e.clientX, sy: e.clientY, x: v.x, y: v.y, t: e.timeStamp, k: v.k } }
+    else if (pts.size === 2) {
+      multi = true
+      const { a, b } = two()
+      const mid = rel({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
+      pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, k: v.k, ax: (mid.px - v.x) / v.k, ay: (mid.py - v.y) / v.k }
+    }
   }, on)
   block.addEventListener('pointermove', e => {
-    if (!drag || e.pointerId !== drag.id) return
-    v = { ...v, x: drag.x + e.clientX - drag.sx, y: drag.y + e.clientY - drag.sy }
-    apply()
+    if (touchInline) { if (pan) travelled = Math.max(travelled, Math.hypot(e.clientX - pan.sx, e.clientY - pan.sy)); return }
+    if (!pts.has(e.pointerId)) return
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (pts.size >= 2 && pinch) {
+      const { a, b } = two()
+      const k = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, pinch.k * (Math.hypot(a.x - b.x, a.y - b.y) / pinch.d)))
+      const mid = rel({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
+      v = { k, x: mid.px - pinch.ax * k, y: mid.py - pinch.ay * k }
+      apply()
+    } else if (pan && pts.size === 1) {
+      travelled = Math.max(travelled, Math.hypot(e.clientX - pan.sx, e.clientY - pan.sy))
+      v = { ...v, x: pan.x + e.clientX - pan.sx, y: pan.y + e.clientY - pan.sy }
+      apply()
+    }
   }, on)
   const end = (e: PointerEvent) => {
-    if (!drag || e.pointerId !== drag.id) return
-    drag = null
+    if (touchInline) { pan = null; return }
+    if (!pts.has(e.pointerId)) return
+    const was = pts.size
+    pts.delete(e.pointerId)
+    if (was >= 2) {
+      pinch = null
+      // the finger left over carries on as a pan from where it is
+      const rest = [...pts.values()][0]
+      pan = rest ? { sx: rest.x, sy: rest.y, x: v.x, y: v.y, t: e.timeStamp, k: v.k } : null
+      return
+    }
     block.classList.remove('mmd-dragging')
+    const g = pan
+    pan = null
+    // a quick, mostly horizontal swipe on an unzoomed diagram steps to the turn's next or previous one
+    if (full && g && e.type === 'pointerup' && !multi && g.k <= 1.05 && v.k <= 1.05) {
+      const dx = e.clientX - g.sx, dy = e.clientY - g.sy
+      if (Math.abs(dx) > 60 && Math.abs(dx) > 1.5 * Math.abs(dy)) { v = { x: g.x, y: g.y, k: g.k }; apply(); void stepDiagram(dx < 0 ? 1 : -1) }
+    }
   }
   block.addEventListener('pointerup', end, on)
   block.addEventListener('pointercancel', end, on)
+  // on the phone a tap on an inline diagram opens it full screen
+  if (touchInline) {
+    block.addEventListener('click', e => {
+      if (travelled > 8 || (e.target as Element).closest('.mmd-tools, a')) return
+      openDiagram(block)
+    }, on)
+  }
   // a double-click opens the diagram full screen, or closes it there
   block.addEventListener('dblclick', e => {
     if ((e.target as Element).closest('.mmd-tools, .mmd-nav')) return
@@ -169,6 +225,7 @@ let backdrop: HTMLElement | null = null
 let fullFrom: HTMLElement | null = null
 let fullSource = ''
 let stepping = 0
+let scrollAt = 0
 
 /** The diagrams `block` is stepped through with: those of its turn (or of the whole document page). */
 function siblings(block: HTMLElement): HTMLElement[] {
@@ -180,7 +237,8 @@ export function openDiagram(inline: HTMLElement): void {
   const source = inline.dataset.source ?? ''
   const svg = svgFor(source)
   if (!svg) return
-  closeDiagram()
+  const first = !backdrop
+  close(true)
   fullFrom = inline
   fullSource = source
   const bd = document.createElement('div')
@@ -193,8 +251,9 @@ export function openDiagram(inline: HTMLElement): void {
   showSvg(block, source, svg, { full: true })
   bd.append(block)
   bd.addEventListener('click', e => { if (e.target === bd) closeDiagram() })
-  document.body.append(bd)
-  document.documentElement.classList.add('mmd-locked')
+  if (first) { scrollAt = window.scrollY; addEventListener('keydown', onKey, true) }
+  appRoot().append(bd)
+  appRoot().classList.add('mmd-locked')
   backdrop = bd
   setOverlayOpen(true)
 
@@ -230,13 +289,18 @@ export function openDiagram(inline: HTMLElement): void {
   }
 }
 
-export function closeDiagram(): void {
+export const closeDiagram = (): void => close(false)
+function close(keep: boolean): void {
   if (!backdrop) return
   backdrop.remove()
   backdrop = null
   fullFrom = null
-  document.documentElement.classList.remove('mmd-locked')
+  if (keep) return // another diagram opens right away: the lock, the keys and the scroll position stay
+  removeEventListener('keydown', onKey, true)
+  appRoot().classList.remove('mmd-locked')
   setOverlayOpen(false)
+  // closing returns to the same place in the conversation
+  if (Math.abs(window.scrollY - scrollAt) > 1) window.scrollTo({ top: scrollAt, behavior: 'instant' })
 }
 
 /** Open the previous (-1) or next (1) diagram of the turn, rendering it first if it has not been (diagrams that fail are skipped). */
@@ -254,8 +318,8 @@ export async function stepDiagram(d: -1 | 1): Promise<void> {
   }
 }
 
-// Owns ←/→/Esc while a diagram is full screen (the page keymap also yields: ui.overlayOpen()).
-addEventListener('keydown', e => {
+// Owns ←/→/Esc while a diagram is full screen (the page keymap also yields: ui.overlayOpen()); installed on open, removed on close.
+function onKey(e: KeyboardEvent): void {
   if (!backdrop || e.metaKey || e.ctrlKey || e.altKey) return
   if (e.key === 'Escape') closeDiagram()
   else if (e.key === 'ArrowLeft') void stepDiagram(-1)
@@ -263,4 +327,4 @@ addEventListener('keydown', e => {
   else return
   e.preventDefault()
   e.stopImmediatePropagation()
-}, true)
+}

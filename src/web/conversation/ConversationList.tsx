@@ -3,6 +3,7 @@ import type { IndexTurn } from '../../shared/model'
 import type { Session } from './data/session'
 import { TurnView } from './TurnView'
 import { createListController, type ListController, type SectionHandle } from './list/controller'
+import { useLayout } from './layout'
 import { scrollToEnd, scrollToTurn } from './nav'
 import { currentTurn, follow, newCount, setNewCount, turnCount } from './ui'
 
@@ -59,10 +60,13 @@ function Section(p: { entry: IndexTurn; ctrl: ListController; session: Session }
   )
 }
 
+/** "↓ N new" when output arrived while follow was off. On the phone it also shows without news, as the way back to following. */
 function NewPill() {
+  const layout = useLayout()
+  const shown = () => !follow() && (newCount() > 0 || layout() === 'phone')
   return (
-    <button type="button" class="new-pill" classList={{ shown: !follow() && newCount() > 0 }} data-testid="new-pill" tabindex={follow() || newCount() === 0 ? -1 : 0} onClick={() => scrollToEnd()}>
-      ↓ {newCount()} new
+    <button type="button" class="new-pill" classList={{ shown: shown() }} data-testid="new-pill" tabindex={shown() ? 0 : -1} onClick={() => scrollToEnd()}>
+      <Show when={newCount() > 0} fallback="↓ Follow">↓ {newCount()} new</Show>
     </button>
   )
 }

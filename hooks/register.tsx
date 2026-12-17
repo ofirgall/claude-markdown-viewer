@@ -1,5 +1,8 @@
 import type { EngineInterface, Register } from 'claude-code'
 import { agentKeyFromEnv, createBridgeClient, type Ensured } from './bridge-client'
+import { AskHttpError, createAskClient } from './ask-client'
+import { createAskHooks, type AskHooks } from './ask-hooks'
+import { createDialogTracker, createKeyDelivery } from './ask-keys'
 import { createPusher, mirror, type PostResult, type PusherDeps } from './push'
 
 // Pushes the conversation to the preview daemon (dist/mdp.mjs) over its Unix
@@ -225,7 +228,8 @@ async function startBridge($: EngineInterface) {
       return { port: Number(parsed.port), token: String(parsed.token) } satisfies Ensured
     },
     post: async (url, headers, body) => {
-      const r = await $.http.fetch(url, { method: 'POST', headers, body })
+      // 20 s: agent.keys may queue up to 15 s behind another delivery in the bridge
+      const r = await $.http.fetch(url, { method: 'POST', headers, body, timeoutMs: 20_000 })
       return { status: r.status, text: r.text }
     },
     stream: async function* (url, headers, signal) {
@@ -246,6 +250,56 @@ async function startBridge($: EngineInterface) {
   })
   bridge = b
   void b.start()
+}
+
+// ---- asks (ask-client.ts, ask-keys.ts, ask-hooks.ts): published to the daemon, answered from its pages and the phone.
+// Built lazily from the first hook that needs them: the wait streams outlive the hook, like the bridge client's.
+let askHooks: AskHooks | undefined
+let askClient: ReturnType<typeof createAskClient> | undefined
+let dialogs: ReturnType<typeof createDialogTracker> | undefined
+
+function asksOf($: EngineInterface): { hooks: AskHooks; client: NonNullable<typeof askClient>; dialogs: NonNullable<typeof dialogs> } | undefined {
+  if (!runDir) return undefined // session.start has not run: the daemon's socket is unknown
+  if (!askHooks || !askClient || !dialogs) {
+    const log = (line: string) => void $.ui.log(`markdown-preview: ${line}`, { to: 'debug' })
+    const client = createAskClient({
+      session: () => sessionId,
+      post: async (path, body) => {
+        const r = await $.http.fetch(`http://mdp${path}`, {
+          method: 'POST', socketPath: sockPath(), headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+        })
+        return { status: r.status }
+      },
+      wait: async function* (path, signal) {
+        const feed = $.http.stream(`http://mdp${path}`, { socketPath: sockPath(), timeoutMs: 600_000 }, { signal })
+        for await (const piece of feed) if (piece.text) yield piece.text
+        const end = await feed.result
+        if (!end.ok) throw new AskHttpError(end.status)
+      },
+      // after an interrupt the engine's clock refuses for a moment: fall back to a plain timer for the retry of a closing
+      sleep: (ms, signal) => $.clock.sleep(ms, { signal }).catch(err => {
+        const t = (globalThis as { setTimeout?: (f: () => void, ms: number) => unknown }).setTimeout
+        if (signal.aborted || !t) throw err
+        return new Promise<void>(r => { t(r, ms) })
+      }),
+      now: () => $.clock.now(),
+      reensure: async () => { await ensureDaemon($) },
+      log,
+    })
+    const tracker = createDialogTracker(ms => $.clock.sleep(ms), () => Date.now())
+    const keys = createKeyDelivery({
+      agent: () => agentKey,
+      version: () => bridge?.version(),
+      rpc: (op, args) => bridge ? bridge.rpc(op, args) : Promise.reject(new Error('no bridge')),
+      sleep: ms => $.clock.sleep(ms),
+      now: () => Date.now(),
+      log,
+    })
+    askClient = client
+    dialogs = tracker
+    askHooks = createAskHooks({ client, keys, dialogs: tracker, now: () => Date.now(), log })
+  }
+  return { hooks: askHooks, client: askClient, dialogs }
 }
 
 export const register: Register = (on, options) => {
@@ -276,11 +330,13 @@ export const register: Register = (on, options) => {
     }
     await replaceOldAssets($).catch(err => $.ui.log(`markdown-preview: old page notice: ${String(err)}`, { to: 'debug' }))
     void pusher.request(depsOf($))
+    asksOf($) // built here, from a context that lives as long as the session
     await startBridge($).catch(err => $.ui.log(`markdown-preview: prompt bridge: ${String(err)}`, { to: 'debug' }))
     return started
   })
 
   on('session.end', async ($, e, next) => {
+    await asksOf($)?.client.closeSession(sessionId).catch(() => {}) // the daemon cannot see a session end
     bridge?.stop()
     return next(e)
   })
@@ -291,6 +347,7 @@ export const register: Register = (on, options) => {
     const loaded = await next(e)
     if (!loaded.id) return loaded
     if (loaded.id !== sessionId) {
+      await asksOf($)?.client.closeSession(sessionId).catch(() => {})
       sessionId = loaded.id
       pusher.reset()
       void pusher.request(depsOf($))
@@ -316,15 +373,67 @@ export const register: Register = (on, options) => {
     return { text: fallback ? 'Opened the preview in the browser.' : `Open ${url} in your browser.` }
   })
 
+  on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
+    const a = asksOf($)
+    return a ? a.hooks.question(e, next) : next(e)
+  })
+  on('tool.call', { tool: 'ExitPlanMode' }, async ($, e, next) => {
+    const a = asksOf($)
+    return a ? a.hooks.plan(e, next) : next(e)
+  })
+
   on('tool.call', async ($, e, next) => {
-    const ran = await next(e)
-    void pusher.request(depsOf($))
-    return ran
+    void asksOf($)?.hooks.flush()
+    try {
+      return await next(e)
+    } finally {
+      asksOf($)?.hooks.finished(e) // ran or refused: its permission dialog is gone
+      void pusher.request(depsOf($))
+    }
+  })
+
+  // a permission dialog is about to open: publish it (the verdict is returned unchanged)
+  on('tool.check', async ($, e, next) => {
+    const a = asksOf($)
+    return a ? a.hooks.check(e, next) : next(e)
+  })
+
+  // the only signal that a dialog is open: its render carries the call's id (ask-keys.ts)
+  on('ui.render', { component: 'Ask' }, async ($, e, next) => {
+    asksOf($)?.dialogs.opened(e.props.tool_use_id)
+    return next(e)
+  })
+  on('ui.render', { component: 'AskUserQuestion' }, async ($, e, next) => {
+    if (e.props.tool_use_id) asksOf($)?.dialogs.opened(e.props.tool_use_id)
+    return next(e)
+  })
+
+  // Esc on a dialog interrupts the turn and aborts the call's hooks before the wrapper above can close its ask
+  on('classic.Interrupt', async ($, e, next) => {
+    void asksOf($)?.hooks.turnEnded(sessionId, 'interrupted')
+    return next(e)
+  })
+
+  on('classic.Elicitation', async ($, e, next) => {
+    const a = asksOf($)
+    return a ? a.hooks.elicitation(e, next) : next(e)
+  })
+  on('classic.ElicitationResult', async ($, e, next) => {
+    const a = asksOf($)
+    return a ? a.hooks.elicitationResult(e, next) : next(e)
+  })
+
+  on('turn.start', async ($, e, next) => {
+    void asksOf($)?.hooks.flush() // closings an interrupt made fail
+    return next(e)
   })
 
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
-    if (e.agentId === undefined) void pusher.request(depsOf($), { ended: true })
+    if (e.agentId === undefined) {
+      void asksOf($)?.hooks.turnEnded(sessionId, 'turn-ended')
+      void pusher.request(depsOf($), { ended: true })
+    }
     return done
   })
 }

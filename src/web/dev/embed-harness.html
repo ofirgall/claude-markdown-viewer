@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>embed harness</title>
+    <style>
+      /* the host application's own styles: the embed's CSS must not change them */
+      body { margin: 0; background: rgb(18, 52, 86); font-family: serif }
+      header#host-header { padding: 4px 8px; background: rgb(1, 2, 3); color: white; position: static }
+    </style>
+  </head>
+  <body>
+    <div id="host"></div>
+    <header id="host-header">Host application</header>
+    <script type="module" src="./embed-harness.ts"></script>
+  </body>
+</html>

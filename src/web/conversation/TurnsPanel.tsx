@@ -1,7 +1,8 @@
 import { For, Show, createEffect, on } from 'solid-js'
 import type { Session } from './data/session'
 import { scrollToTurn } from './nav'
-import { currentTurn, turnsOpen } from './ui'
+import { isPhone } from './layout'
+import { currentTurn, setTurnsOpen, turnsOpen } from './ui'
 
 /** The turns list: every prompt of the session; the current turn is highlighted and kept in view. */
 export function TurnsPanel(p: { session: Session }) {
@@ -22,7 +23,7 @@ export function TurnsPanel(p: { session: Session }) {
         <ol ref={list}>
           <For each={p.session.state.index?.turns ?? []}>{t => (
             <li data-n={t.n} classList={{ active: currentTurn() === t.n, failed: t.failed }} data-testid="turns-item">
-              <button type="button" onClick={() => scrollToTurn(t.n, { align: 'start' })} title={t.prompt}>
+              <button type="button" onClick={() => { scrollToTurn(t.n, { align: 'start' }); if (isPhone()) setTurnsOpen(false) }} title={t.prompt}>
                 <span class="tp-n">{t.n}</span>
                 <span class="tp-text">{t.prompt}</span>
               </button>

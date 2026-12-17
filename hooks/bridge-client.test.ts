@@ -340,3 +340,24 @@ describe('answering the bridge', () => {
     c.stop()
   })
 })
+
+describe('rpc and version (ask key delivery)', () => {
+  it('reports the hello version and calls ops over the live connection; neither once stopped', async () => {
+    const r = rig()
+    const base = r.deps.post
+    r.deps.post = async (url, headers, body) => {
+      const m = JSON.parse(body)
+      if (m.op === 'hello') { r.posts.push({ url, headers, msg: m }); return { status: 200, text: JSON.stringify({ t: 'res', id: m.id, ok: true, result: { version: { major: 1, minor: 1 }, session: 'x' } }) } }
+      return base(url, headers, body)
+    }
+    const c = createBridgeClient(r.deps)
+    expect(c.version()).toBeUndefined()
+    await expect(c.rpc('agent.keys', {})).rejects.toThrow('not connected')
+    void c.start(); await tick()
+    expect(c.version()).toEqual({ major: 1, minor: 1 })
+    await expect(c.rpc('agent.keys', { agent: 'a', keys: [] })).resolves.toMatchObject({ ok: true })
+    expect(ops(r)).toContain('agent.keys')
+    c.stop()
+    expect(c.version()).toBeUndefined()
+  })
+})

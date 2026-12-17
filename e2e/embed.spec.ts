@@ -1,0 +1,234 @@
+// The embed build (mobile-viewer 6.4), mounted by a stand-in host page (src/web/dev/embed-harness.ts) with a fake transport.
+import { test, expect, type Page } from './test'
+
+test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+
+const host = (page: Page) => page.getByTestId('title').first()
+async function open(page: Page, protocol?: { major: number; minor: number } | null) {
+  const urls: string[] = []
+  page.on('request', r => urls.push(r.url()))
+  await page.goto('/dev/embed-harness.html')
+  if (protocol !== undefined) await page.evaluate(p => { (window as any).__host.fake.protocol = p ?? undefined }, protocol)
+  return urls
+}
+const H = (page: Page) => ({
+  mount: (o: object = {}) => page.evaluate(o => (window as any).__host.mount(o).then(() => undefined), o),
+  unmount: () => page.evaluate(() => (window as any).__host.unmount()),
+  get: <T,>(fn: string) => page.evaluate(f => (window as any).__host[f](), fn) as Promise<T>,
+  events: () => page.evaluate(() => (window as any).__host.events) as Promise<any[]>,
+})
+
+test('mounts a session through the host\'s transport: turns, Markdown, code and live updates, with no request to the host\'s own API', async ({ page }) => {
+  const urls = await open(page)
+  const h = H(page)
+  await h.mount()
+  await expect(host(page)).toHaveText('Embedded conversation')
+  await expect(page.getByTestId('turn').first()).toBeAttached()
+  await page.waitForFunction(() => !!(window as any).__list?.ctrl.started())
+  await expect(page.locator('section.turn[data-mounted="true"] .assistant-msg .md').first()).toContainText('Paragraph 0 of turn')
+  await expect(page.locator('.md .code-wrap').first()).toBeVisible() // a highlighted code block
+  // every byte came through the transport
+  const fetched = await page.evaluate(() => (window as any).__host.fake.fetched as string[])
+  expect(fetched).toContain('index')
+  expect(fetched.some(p => /^t\/\d+/.test(p))).toBe(true)
+  expect(urls.filter(u => /\/api\/|\/s\/|\.sse|\/events/.test(u))).toEqual([])
+  // a live update arrives on the event stream
+  await page.evaluate(() => (window as any).__host.fake.emit('index', { ...(window as any).__host.fake.index(), title: 'Renamed live', protocol: undefined }, '11'))
+  await expect(host(page)).toHaveText('Renamed live')
+})
+
+test('the host\'s header actions show and call back; the layout is the phone\'s unless the host says desktop', async ({ page }) => {
+  await open(page)
+  const h = H(page)
+  await h.mount()
+  await expect(page.getByTestId('action-terminal')).toHaveText('Terminal')
+  await page.getByTestId('action-terminal').tap()
+  await page.getByTestId('action-back').tap()
+  expect(await page.evaluate(() => (window as any).__host.clicks)).toEqual(['terminal', 'back'])
+  await expect(page.locator('.phone-header')).toBeVisible()
+  await h.unmount()
+  await h.mount({ layout: 'desktop' })
+  await expect(page.locator('.phone-header')).toHaveCount(0)
+  await expect(page.getByTestId('action-terminal')).toBeVisible()
+})
+
+test('the on callbacks report the current turn, a pending ask and the agent', async ({ page }) => {
+  await open(page)
+  const h = H(page)
+  await h.mount()
+  await page.waitForFunction(() => !!(window as any).__list?.ctrl.started())
+  await expect.poll(async () => (await h.events()).filter(e => e.turn).at(-1)?.turn?.[1]).toBe(6)
+  await page.getByTestId('turns-btn').tap()
+  await page.getByTestId('turns-item').nth(2).tap()
+  await expect.poll(async () => (await h.events()).filter(e => e.turn).at(-1)?.turn?.[0]).toBe(3)
+  await expect.poll(async () => (await h.events()).find(e => e.agent)?.agent).toBe('reachable')
+  await page.evaluate(() => (window as any).__host.fake.emit('ask', { id: 'q1', kind: 'question', payload: { questions: [{ question: 'Which one?', options: ['a', 'b'] }] }, answerable: true, openedAt: 1, state: 'open' }, '12'))
+  await expect(page.getByTestId('ask-banner')).toContainText('Which one?')
+  await expect.poll(async () => (await h.events()).filter(e => e.ask).at(-1)?.ask).toEqual([{ id: 'q1', kind: 'question', answerable: true, title: 'Which one?' }])
+  await page.evaluate(() => (window as any).__host.fake.emit('ask-done', { id: 'q1', by: 'terminal' }, '13'))
+  await expect.poll(async () => (await h.events()).filter(e => e.ask).at(-1)?.ask).toEqual([])
+  await page.evaluate(() => (window as any).__host.fake.emit('prompt', { reachable: false, ops: { read: null, fill: null, submit: null, steer: null } }, '14'))
+  await expect.poll(async () => (await h.events()).filter(e => e.agent).at(-1)?.agent).toBe('unavailable')
+})
+
+test('the Mermaid engine loads from the embed\'s own folder, and only when a diagram nears the screen', async ({ page }) => {
+  const urls = await open(page)
+  const h = H(page)
+  await h.mount()
+  await page.waitForFunction(() => !!(window as any).__list?.ctrl.started())
+  await page.waitForTimeout(500)
+  expect(urls.filter(u => /mermaid-engine/.test(u))).toEqual([])
+  await page.getByTestId('turns-btn').tap()
+  await page.getByTestId('turns-item').nth(3).tap()
+  await expect(page.locator('section.turn[data-n="4"] .mermaid-block.mmd-pz')).toBeVisible({ timeout: 15000 })
+  const eng = urls.filter(u => /mermaid-engine/.test(u))
+  expect(eng.length).toBeGreaterThan(0)
+  expect(eng.every(u => u.includes('/embed/assets/'))).toBe(true)
+  // the Markdown worker is the embed's too
+  expect(urls.some(u => /\/embed\/assets\/md\.worker-/.test(u))).toBe(true)
+})
+
+test('unmounting leaves no listener, observer, worker, interval, stream or element behind, and remounting works', async ({ page }) => {
+  await open(page)
+  const h = H(page)
+  await h.mount()
+  await page.waitForFunction(() => !!(window as any).__list?.ctrl.started())
+  await expect(page.locator('section.turn[data-mounted="true"] .assistant-msg .md').first()).toBeVisible()
+  await page.getByTestId('composer-open').tap() // the composer's own listeners too
+  await page.getByTestId('composer-done').tap()
+  expect((await h.get<{ made: number }>('workers')).made).toBeGreaterThan(0)
+  expect(await page.evaluate(() => (window as any).__host.fake.openStreams())).toBe(1)
+  await h.unmount()
+  expect(await h.get<string[]>('leftover')).toEqual([])
+  const w = await h.get<{ made: number; ended: number }>('workers')
+  expect(w.ended).toBe(w.made)
+  expect(await page.evaluate(() => (window as any).__host.fake.openStreams())).toBe(0)
+  expect(await h.get<number>('intervals')).toBe(0)
+  expect(await h.get<number>('observers')).toBe(0)
+  const left = await page.evaluate(() => ({
+    children: document.getElementById('host')!.childNodes.length,
+    cls: document.getElementById('host')!.className,
+    attrs: document.getElementById('host')!.getAttributeNames(),
+    vars: ['--composer-h', '--ask-h', '--header-h'].filter(v => document.documentElement.style.getPropertyValue(v)),
+    stray: document.querySelectorAll('#searchBar, .mmd-overlay, .sheet, section.turn').length,
+    bodyCls: document.body.className,
+    htmlCls: document.documentElement.className,
+  }))
+  expect(left).toEqual({ children: 0, cls: '', attrs: ['id'], vars: [], stray: 0, bodyCls: '', htmlCls: '' })
+  // no further requests or events after unmount
+  const fetched = await page.evaluate(() => (window as any).__host.fake.fetched.length)
+  await page.evaluate(() => (window as any).__host.fake.emit('index', { ...(window as any).__host.fake.index() }, '99'))
+  await page.waitForTimeout(300)
+  expect(await page.evaluate(() => (window as any).__host.fake.fetched.length)).toBe(fetched)
+  // and it can be mounted again
+  await h.mount()
+  await expect(host(page)).toHaveText('Embedded conversation')
+  await h.unmount()
+  expect(await h.get<string[]>('leftover')).toEqual([])
+})
+
+test('a daemon of another protocol major shows the update notice, no turns, and tells the host', async ({ page }) => {
+  await open(page, { major: 2, minor: 0 })
+  const h = H(page)
+  await h.mount()
+  await expect(page.getByTestId('update-notice')).toBeVisible()
+  await expect(page.getByTestId('update-notice')).toContainText('Update')
+  await expect(page.getByTestId('turn')).toHaveCount(0)
+  await expect(page.getByTestId('header')).toHaveCount(0)
+  const fetched = await page.evaluate(() => (window as any).__host.fake.fetched as string[])
+  expect(fetched.filter(p => /^t\//.test(p))).toEqual([])
+  expect((await h.events()).find(e => e.update)?.update).toEqual({ daemon: { major: 2, minor: 0 }, supported: 1 })
+  await expect.poll(() => page.evaluate(() => (window as any).__host.fake.openStreams())).toBe(0)
+  await h.unmount()
+})
+
+test('a daemon of the same major but a newer minor renders normally', async ({ page }) => {
+  await open(page, { major: 1, minor: 7 })
+  await H(page).mount()
+  await expect(host(page)).toHaveText('Embedded conversation')
+  await expect(page.getByTestId('update-notice')).toHaveCount(0)
+})
+
+test('the embed\'s CSS stays inside the mount element: the host\'s own header and page keep their styles', async ({ page }) => {
+  await open(page)
+  const before = await page.evaluate(() => ({ hdr: getComputedStyle(document.getElementById('host-header')!).position, bg: getComputedStyle(document.body).backgroundColor, ff: getComputedStyle(document.body).fontFamily }))
+  await H(page).mount()
+  await expect(host(page)).toBeVisible()
+  const after = await page.evaluate(() => ({ hdr: getComputedStyle(document.getElementById('host-header')!).position, bg: getComputedStyle(document.body).backgroundColor, ff: getComputedStyle(document.body).fontFamily, hbg: getComputedStyle(document.getElementById('host-header')!).backgroundColor }))
+  expect(after.hdr).toBe(before.hdr)
+  expect(after.bg).toBe(before.bg)
+  expect(after.ff).toBe(before.ff)
+  expect(after.hbg).toBe('rgb(1, 2, 3)')
+  // while the embed's own header is styled by it
+  expect(await page.locator('.mdp-embed header').evaluate(e => getComputedStyle(e).position)).toBe('sticky')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
+})
+
+test('a second mount while one is active is refused', async ({ page }) => {
+  await open(page)
+  await H(page).mount()
+  const err = await page.evaluate(() => (window as any).__host.mount().then(() => '', (e: Error) => e.message))
+  expect(err).toContain('already mounted')
+})
+
+test('openAsk opens the form on a given open ask, and says false for one that is not open', async ({ page }) => {
+  await open(page)
+  const h = H(page)
+  await h.mount()
+  const ask = (id: string, q: string, seq: string) => page.evaluate(([id, q, seq]) => (window as any).__host.fake.emit('ask', { id, kind: 'question', payload: { questions: [{ question: q, options: ['a', 'b'] }] }, answerable: true, openedAt: 1, state: 'open' }, seq), [id, q, seq])
+  await ask('q1', 'First one?', '12')
+  await ask('q2', 'Second one?', '13')
+  await expect(page.getByTestId('ask-count')).toHaveText('2 asks')
+  expect(await page.evaluate(() => (window as any).__host.openAsk('nope'))).toBe(false)
+  await expect(page.getByTestId('ask-overlay')).toHaveCount(0)
+  expect(await page.evaluate(() => (window as any).__host.openAsk('q2'))).toBe(true)
+  await expect(page.getByTestId('ask-overlay')).toContainText('Second one?')
+  await expect(page.getByTestId('ask-pos')).toHaveText('2 of 2')
+  expect(await page.evaluate(() => (window as any).__host.openAsk('q1'))).toBe(true)
+  await expect(page.getByTestId('ask-overlay')).toContainText('First one?')
+})
+
+test('the embed never reads or writes the host\'s location.hash or history; on.turn still reports', async ({ page }) => {
+  await open(page)
+  await page.evaluate(() => { location.hash = '#/c/x/y'; (window as any).__hashes = [] })
+  await page.waitForTimeout(100)
+  await page.evaluate(() => addEventListener('hashchange', () => (window as any).__hashes.push(location.hash)))
+  const len = await page.evaluate(() => history.length)
+  const h = H(page)
+  await h.mount()
+  await page.waitForFunction(() => !!(window as any).__list?.ctrl.started())
+  for (const y of [300, 900, 1500, 2200, 3000, 0]) {
+    await page.evaluate(y => window.scrollTo(0, y), y)
+    await page.waitForTimeout(350) // longer than the desktop page's 200 ms address debounce
+  }
+  await page.getByTestId('turns-btn').tap()
+  await page.getByTestId('turns-item').nth(3).tap()
+  await expect.poll(async () => (await h.events()).filter(e => e.turn).at(-1)?.turn?.[0]).toBe(4)
+  await page.waitForTimeout(400)
+  expect(await page.evaluate(() => location.hash)).toBe('#/c/x/y')
+  expect(await page.evaluate(() => (window as any).__hashes)).toEqual([])
+  expect(await page.evaluate(() => history.length)).toBe(len)
+})
+
+test('tapping the header\'s host actions and buttons never moves the scroll', async ({ page }) => {
+  await open(page)
+  const h = H(page)
+  await h.mount()
+  await page.waitForFunction(() => !!(window as any).__list?.ctrl.started())
+  const y = () => page.evaluate(() => Math.round(window.scrollY))
+  await page.waitForTimeout(500) // the list opens following the end; a scroll up leaves that
+  await page.evaluate(() => window.scrollTo(0, 600))
+  await page.waitForTimeout(400)
+  const y0 = await y()
+  expect(y0).toBeGreaterThan(500)
+  await expect(page.locator('.phone-header')).toBeInViewport() // the header sticks: a real tap needs no scrolling into view
+  const near = async () => expect(Math.abs((await y()) - y0)).toBeLessThanOrEqual(4)
+  await page.getByTestId('action-terminal').tap(); await page.waitForTimeout(400); await near()
+  const box = (await page.getByTestId('action-terminal').boundingBox())!
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2); await page.waitForTimeout(400); await near()
+  await page.getByTestId('turns-btn').tap(); await page.waitForTimeout(300)
+  await page.getByTestId('turns-btn').tap(); await page.waitForTimeout(400); await near()
+  await page.getByTestId('search-btn').tap(); await page.waitForTimeout(300)
+  await page.getByTestId('search-btn').tap(); await page.waitForTimeout(400); await near()
+  await page.getByTestId('more-btn').tap(); await page.getByTestId('more-btn').tap(); await page.waitForTimeout(300); await near()
+})

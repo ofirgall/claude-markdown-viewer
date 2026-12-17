@@ -120,3 +120,13 @@ export interface BridgeFile {
 /** SPEC 8.2: the version check a client applies to the bridge's `hello` result or `version` error. */
 export const versionOk = (v: unknown): v is ProtocolVersion =>
   typeof v === 'object' && v !== null && (v as ProtocolVersion).major === PROTOCOL.major
+
+// ---- agent.keys (protocol minor >= 1): a client presses keys in an agent's terminal, for the ask dialogs (mobile-viewer D5).
+export const AGENT_KEYS = 'agent.keys'
+/** protocol minor from which `agent.keys` exists; with minor 0 a client treats keys as unavailable without calling it */
+export const AGENT_KEYS_MINOR = 1
+/** abstract key names: up down left right enter tab escape space backspace, and the digits 0-9 */
+export type AgentKeyStep = { key: string } | { text: string }
+export interface AgentKeysArgs { agent: AgentKey; keys: AgentKeyStep[]; gap_ms?: number }
+/** errors: `no_driver` (no driver reaches the agent), `unsupported` (the driver can't press these keys), `unavailable`, `bad_request` */
+export type AgentKeysResult = Record<string, never>

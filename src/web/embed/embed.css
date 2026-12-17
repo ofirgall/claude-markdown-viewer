@@ -1,0 +1,8 @@
+/* The embed's own bits: the mount element is the app's root (the page's html/body rules are scoped onto it, see scope-css.ts). */
+.mdp-embed{position:relative;min-height:100vh}
+.mdp-update{box-sizing:border-box;padding:2.5rem 1.4rem;text-align:center;color:var(--fg)}
+.mdp-update h2{margin:0 0 .6rem;font-size:1.1rem}
+.mdp-update p{margin:0;color:var(--fg-muted);font-size:.9rem;line-height:1.5}
+/* `body.layout-phone{overflow-x:hidden}` lands on the mount element and turns it into a scroll container (overflow-y computes to auto),
+   which makes the sticky header stick to an element that never scrolls: the header scrolled away with the page. `clip` clips without that. */
+.mdp-embed.layout-phone{overflow-x:clip;overflow-y:visible}

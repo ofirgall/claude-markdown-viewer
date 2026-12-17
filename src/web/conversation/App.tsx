@@ -1,5 +1,6 @@
-import { createEffect, onCleanup, onMount } from 'solid-js'
+import { Show, createEffect, onCleanup, onMount } from 'solid-js'
 import type { Session } from './data/session'
+import { useTransport } from './data/transport'
 import { Header } from './Header'
 import { ConversationList } from './ConversationList'
 import { TurnsPanel } from './TurnsPanel'
@@ -9,24 +10,38 @@ import { installKeys } from './keys'
 import { Composer } from './Composer'
 import { FilesPanel } from './FilesPanel'
 import { FileView } from './FileView'
+import { AskLayer } from './asks/AskLayer'
 import { closeSearch } from './search/state'
-import { filesPinned, openFile, turnsOpen } from './ui'
+import { useLayout } from './layout'
+import { PhoneHeader } from './phone/PhoneHeader'
+import { installSwipe } from './phone/swipe'
+import { appRoot, filesPinned, openFile, setFilesPinned, setTurnsOpen, turnsOpen } from './ui'
 
 export function App(p: { session: Session }) {
-  createEffect(() => { document.body.classList.toggle('turns-open', turnsOpen()) })
-  createEffect(() => { document.body.classList.toggle('files-pinned', filesPinned()) })
-  createEffect(() => { document.body.classList.toggle('file-open', !!openFile()); if (openFile()) closeSearch() })
-  initSearch(p.session)
-  onMount(() => onCleanup(installKeys(p.session)))
+  const layout = useLayout()
+  const phone = () => layout() === 'phone'
+  createEffect(() => { appRoot().classList.toggle('turns-open', turnsOpen()) })
+  createEffect(() => { appRoot().classList.toggle('files-pinned', filesPinned()) })
+  createEffect(() => { appRoot().classList.toggle('file-open', !!openFile()); if (openFile()) closeSearch() })
+  onCleanup(() => appRoot().classList.remove('turns-open', 'files-pinned', 'file-open'))
+  initSearch(p.session, useTransport())
+  // the desktop's keymap is not installed on the phone; its touch counterpart is the swipe handler
+  onMount(() => onCleanup(phone() ? installSwipe() : installKeys(p.session)))
+  // a phone's sheets sit over each other and the file: opening a file closes the files sheet, so Back returns to the conversation
+  createEffect(() => { if (phone() && openFile()) { setFilesPinned(false); setTurnsOpen(false) } })
   return (
     <>
-      <Header session={p.session} />
+      <Show when={phone()} fallback={<Header session={p.session} />}><PhoneHeader session={p.session} /></Show>
       <TurnsPanel session={p.session} />
+      <Show when={phone() && (turnsOpen() || filesPinned())}>
+        <div class="sheet-backdrop" data-testid="sheet-backdrop" onClick={() => { setTurnsOpen(false); setFilesPinned(false) }} />
+      </Show>
       <SearchBar />
       <FilesPanel session={p.session} />
       <FileView session={p.session} />
       <ConversationList session={p.session} />
       <Composer session={p.session} />
+      <AskLayer session={p.session} />
     </>
   )
 }

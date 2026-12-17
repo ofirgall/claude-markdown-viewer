@@ -156,3 +156,10 @@ createRoot(() => {
     })
   }, { defer: true }))
 })
+
+/** Unmount: stop observing, close the full-screen view. Cached SVGs stay (they are keyed by source). */
+export function disposeDiagrams(): void {
+  io?.disconnect()
+  io = undefined
+  closeDiagram()
+}

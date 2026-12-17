@@ -1,6 +1,7 @@
 import { For, Match, Show, Switch, createResource, createSignal } from 'solid-js'
 import type { Call } from '../../shared/model'
 import { fetchBlob, type BlobText } from './data/blobs'
+import { useTransport } from './data/transport'
 import { Md } from './Md'
 import { isToolOpen, setToolOpen } from './ui'
 
@@ -17,10 +18,11 @@ const full = (c: Call) => (c.label.startsWith(c.name) ? c.label : `${c.name} ${c
 
 /** One side of a call (its input or its output), fetched when this is mounted (that is, when the call is open). */
 function BlobPart(p: { session: string; title: string; hash: string; lang: string }) {
+  const transport = useTransport()
   const [full, setFull] = createSignal(false)
   const [blob] = createResource(
     () => ({ h: p.hash, f: full() }),
-    k => fetchBlob(p.session, k.h, k.f).catch((): BlobText => ({ text: 'Could not load this.', truncated: null })),
+    k => fetchBlob(transport, p.session, k.h, k.f).catch((): BlobText => ({ text: 'Could not load this.', truncated: null })),
   )
   return (
     <div class="call-part" data-testid={`call-${p.title.toLowerCase()}`}>

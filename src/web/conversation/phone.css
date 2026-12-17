@@ -1,0 +1,89 @@
+/* The phone layout (mobile-viewer D3): the same page, with the shell parts swapped. Every rule hangs on `body.layout-phone`
+   (the layout is chosen by the host or the address, never by the window width). Desktop rules stay where they are. */
+body.layout-phone{overflow-x:hidden;-webkit-text-size-adjust:100%}
+body.layout-phone,body.layout-phone .btn{touch-action:manipulation}
+body.layout-phone .btn{min-width:36px;min-height:36px;display:inline-flex;align-items:center;justify-content:center;gap:.25rem}
+body.layout-phone header:hover::after{opacity:0}
+
+/* header: one row of buttons, the branch and pull request under the title */
+body.layout-phone header .header-bar{flex-direction:column;align-items:stretch;gap:.15rem;padding:.3rem .5rem}
+.ph-row{display:flex;align-items:center;gap:.2rem;min-width:0}
+.ph-row h1{flex:1 1 0;min-width:0;font-size:.9rem}
+.ph-action{font-size:.8rem}
+.ph-meta{display:flex;align-items:center;gap:.35rem;min-width:0;overflow:hidden;font-size:.72rem;color:var(--fg-muted);padding:0 .3rem .15rem}
+.ph-meta .meta-chip{max-width:60%}
+.ph-more{position:absolute;right:.5rem;top:calc(100% + 2px);z-index:31;display:flex;flex-direction:column;gap:.1rem;padding:.3rem;
+  background:var(--panel);border:1px solid var(--stroke);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+.ph-more .btn{justify-content:flex-start;gap:.5rem;padding:.4rem .7rem;white-space:nowrap}
+
+/* the column fills the screen */
+body.layout-phone #content{max-width:none;margin:0;padding:.9rem .8rem calc(5rem + var(--composer-h,0px) + var(--ask-h,0px))}
+body.layout-phone.turns-open #content{max-width:none;margin:0}
+body.layout-phone .md{overflow-wrap:anywhere}
+body.layout-phone .md pre,body.layout-phone .md .code-wrap,body.layout-phone .md table{max-width:100%}
+body.layout-phone .md table{display:block;overflow-x:auto}
+body.layout-phone .md .code-wrap .copy-btn{opacity:1}
+body.layout-phone .turn-counter{display:none}
+body.layout-phone .sticky-prompt{font-size:.74rem}
+
+/* turns: a drawer over the column, closed by its backdrop or by choosing a turn */
+body.layout-phone .turns-panel{width:min(86vw,340px);z-index:30;box-shadow:12px 0 28px -16px rgba(0,0,0,.6)}
+.sheet-backdrop{position:fixed;left:0;right:0;bottom:0;top:var(--header-h);z-index:28;background:rgba(0,0,0,.45)}
+body.layout-phone.turns-open .composer,body.layout-phone.turns-open .ask-banner{left:0}
+body.layout-phone .turns-panel li button{padding:.6rem .6rem;font-size:.88rem}
+
+/* edited files: a sheet from the bottom */
+body.layout-phone .files-edge{display:none}
+body.layout-phone .files-panel{left:0;right:0;top:auto;bottom:0;width:auto;max-height:72vh;z-index:30;border-left:0;border-top:1px solid var(--stroke);
+  border-radius:14px 14px 0 0;box-shadow:0 -12px 28px -16px rgba(0,0,0,.6);transform:translateY(100%);padding-bottom:env(safe-area-inset-bottom)}
+body.layout-phone .files-panel.open{transform:none}
+body.layout-phone .fp-file{padding:.6rem .6rem}
+body.layout-phone .fp-btn{padding:.3rem .7rem}
+body.layout-phone [data-testid=files-pin]{display:none}
+
+/* search: a sheet from the top, so the matches stay in view below it */
+body.layout-phone #searchBar{left:0;right:0;top:var(--header-h);width:auto;max-height:60vh;overflow:auto;border-width:0 0 1px;border-radius:0 0 14px 14px;z-index:29}
+body.layout-phone #searchBar kbd{display:none}
+
+/* an edited file: full screen under the header, the conversation stays where it was */
+body.layout-phone .fv-content,body.layout-phone .fv-msg{max-width:none;padding:1rem .8rem 4rem}
+body.layout-phone.file-open .composer,body.layout-phone.file-open .ask-banner,body.layout-phone.file-open .new-pill{display:none}
+
+/* "follow" pill: sits above the bottom bars */
+body.layout-phone .new-pill{padding:.6rem 1.1rem}
+
+/* composer: a bar that opens the full-screen sheet */
+body.layout-phone .composer-bar{flex-direction:row;align-items:center;padding:.45rem .7rem calc(.45rem + env(safe-area-inset-bottom))}
+body.layout-phone .composer>*{max-width:none}
+.composer-open{flex:1;min-width:0;min-height:44px;text-align:left;font:inherit;font-size:.9rem;color:var(--fg);padding:.5rem .9rem;border:1px solid var(--stroke);
+  border-radius:999px;background:var(--bg);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;cursor:text}
+.composer-ph{color:var(--fg-muted)}
+.composer-flag{flex:none;width:1.4rem;height:1.4rem;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-weight:700;
+  color:var(--err-fg);background:var(--err-bg);border:1px solid var(--err-border)}
+.sheet{position:fixed;left:0;right:0;top:0;height:100dvh;z-index:50;display:flex;flex-direction:column;gap:.6rem;box-sizing:border-box;
+  padding:.6rem .8rem calc(.6rem + env(safe-area-inset-bottom));background:var(--bg);color:var(--fg)}
+.sheet-head{display:flex;align-items:center;justify-content:space-between;gap:.6rem}
+.sheet-title{font-weight:600;font-size:.9rem}
+.sheet-text{flex:1;min-height:0;resize:none;box-sizing:border-box;width:100%;font:inherit;font-size:16px;line-height:1.45;padding:.6rem .7rem;border:1px solid var(--stroke);
+  border-radius:10px;background:var(--panel);color:var(--fg);outline:none}
+.sheet-text:focus{border-color:var(--accent)}
+.composer-sheet .composer-row{justify-content:flex-end;gap:.6rem}
+.composer-sheet .composer-btn{min-width:5rem;min-height:44px}
+
+/* asks: the form is a full-screen sheet */
+body.layout-phone .ask-banner{padding:.55rem .8rem;min-height:48px}
+body.layout-phone .ask-banner kbd{display:none}
+body.layout-phone .ask-overlay{z-index:50;padding:0;background:var(--bg);align-items:stretch}
+body.layout-phone .ask-dialog{width:100%;height:100dvh;max-height:none;border:0;border-radius:0;box-shadow:none;padding:.7rem .9rem calc(.8rem + env(safe-area-inset-bottom))}
+body.layout-phone .ask-btn{min-height:40px}
+body.layout-phone .ask-opt{min-height:44px}
+body.layout-phone .ask-plan-wrap,body.layout-phone .ask-input{max-height:none}
+body.layout-phone .ask-feedback,body.layout-phone .ask-field input,body.layout-phone .ask-field select,body.layout-phone .ask-other input{font-size:16px}
+
+/* diagrams: a tap opens one full screen, where pinch zooms, a drag pans and a swipe steps */
+body.layout-phone .mermaid-block.mmd-pz:not(.mmd-full){touch-action:auto;cursor:pointer}
+body.layout-phone .mermaid-block:not(.mmd-full) .mmd-tools{display:none}
+body.layout-phone .mmd-overlay{background:var(--bg);animation:none}
+body.layout-phone .mermaid-block.mmd-full{width:100vw;height:100dvh;padding:2.8rem .4rem .4rem;border:0;border-radius:0;box-shadow:none;touch-action:none}
+body.layout-phone .mmd-full .mmd-tools button{min-width:2.4rem;height:2.2rem}
+body.layout-phone .mmd-nav{display:none}

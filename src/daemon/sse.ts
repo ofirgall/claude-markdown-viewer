@@ -13,7 +13,10 @@ import type { SseEvents } from '../shared/model.ts'
 export const RING = 256
 export type EventName = keyof SseEvents
 
-interface Entry { seq: number; frame: string }
+// `ask` and `ask-done` ride the session's current seq without raising it (an ask is not an ingest), so a client
+// that reconnects with since == that seq would miss one emitted after it last looked. They are replayed at
+// seq >= since instead of > since; the page applies them by id, so seeing one twice changes nothing.
+interface Entry { seq: number; frame: string; sticky: boolean }
 interface Ring { entries: Entry[]; floor: number; clients: Set<Client> }
 interface Client { write(s: string): void; end(): void }
 
@@ -37,7 +40,7 @@ export class SseHub {
     // a session seen first through a push: what came before is not replayable
     const r = this.ring(session, seq - 1)
     const f = frame(name, data, seq)
-    r.entries.push({ seq, frame: f })
+    r.entries.push({ seq, frame: f, sticky: name === 'ask' || name === 'ask-done' })
     const max = this.opts.ring ?? RING
     while (r.entries.length > max) r.floor = Math.max(r.floor, r.entries.shift()!.seq)
     for (const c of r.clients) c.write(f)
@@ -70,7 +73,7 @@ export class SseHub {
     const client: Client = { write: s => (held ? held.push(s) : void res.write(s)), end: () => void res.end() }
     r.clients.add(client)
     if (since !== undefined) {
-      if (since <= seq && since >= r.floor) for (const e of r.entries) { if (e.seq > since) res.write(e.frame) }
+      if (since <= seq && since >= r.floor) for (const e of r.entries) { if (e.seq > since || (e.sticky && e.seq === since)) res.write(e.frame) }
       else for (const f of await fresh(since)) res.write(f)
     }
     for (const f of held) res.write(f)

@@ -82,6 +82,16 @@ function tokenEq(a: string | null | undefined, token: string): boolean {
   return crypto.timingSafeEqual(x, y)
 }
 
+/** The token from `Authorization: Bearer <token>`, or null. */
+export function bearerOf(req: http.IncomingMessage): string | null {
+  const m = /^Bearer +(\S+)$/i.exec(req.headers.authorization ?? '')
+  return m ? m[1]! : null
+}
+/** Does the request carry the token as a Bearer header (proxy access, mobile-viewer D7)? */
+export function hasBearer(req: http.IncomingMessage, token: string): boolean {
+  return tokenEq(bearerOf(req), token)
+}
+
 /** Does the request carry the token as its cookie (a `?k=` token alone does not count)? */
 export function hasCookie(req: http.IncomingMessage, token: string, port: number): boolean {
   return tokenEq(cookieOf(req, cookieName(port)), token)
@@ -104,6 +114,21 @@ export function createTcpServer(router: Router, token: string, getPort: () => nu
     let url: URL
     try { url = new URL(req.url ?? '/', `http://127.0.0.1:${port}`) } catch { return send(res, 400, 'bad request') }
     const k = url.searchParams.get('k')
+    // Proxy access (mobile-viewer D7): a local host process sends the token in a header, on /api/* only. The Host check above
+    // still applies. A browser cannot attach this header cross-site without a preflight, which nothing here answers; a request
+    // that has both an Origin (so it came from a page) and the Bearer token is refused, so a page that holds the token
+    // cannot use this path to skip the cookie, header and Origin rules of the page's writes.
+    if (bearerOf(req) !== null && url.pathname.startsWith('/api/')) {
+      if (!tokenEq(bearerOf(req), token)) {
+        log?.(`http: 401 ${req.method} ${url.pathname}: wrong bearer token`)
+        return send(res, 401, 'unauthorized')
+      }
+      if (req.headers.origin !== undefined) {
+        log?.(`http: 403 ${req.method} ${url.pathname}: bearer token with an Origin header`)
+        return send(res, 403, { error: 'bearer with origin' })
+      }
+      return void await router.dispatch(req, res, url)
+    }
     if (tokenEq(k, token)) {
       const cookie = `${cookieName(port)}=${token}; HttpOnly; SameSite=Strict; Path=/`
       if (req.method === 'GET' && (req.headers.accept ?? '').includes('text/html')) {
