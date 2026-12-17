@@ -74,6 +74,23 @@ export EDITOR="agents-bridge editor"
 
 The bridge finds the agent from its terminal (`AGENTS_BRIDGE_AGENT`, `HERDR_PANE_ID`, `HC_TERMINAL_ID`). When no bridge is running or nothing can take the prompt, it runs your own editor instead, so Ctrl-G never hangs or loses the prompt: `$AGENTS_BRIDGE_FALLBACK_EDITOR`, then `$VISUAL`, then `$EDITOR`, then `vi`.
 
+#### Ctrl-G in a KoalaVim pane beside the agent
+
+With [kv](https://github.com/KoalaVim/kv) installed, Ctrl-G can open the prompt in a light [KoalaVim](https://github.com/KoalaVim/KoalaVim) pane split next to the agent (herdr or herdr-app), kept in step with this page's composer. `:q` puts the text back in the agent's prompt box, not sent. Set it for the agents only, so `git commit` and other programs keep your usual editor:
+
+```zsh
+# ~/.zshrc (or a file it sources)
+if type kv &> /dev/null; then
+	claude() { EDITOR='kv --edit-prompt' VISUAL='kv --edit-prompt' command claude "$@"; }
+	codex() { EDITOR='kv --edit-prompt' VISUAL='kv --edit-prompt' command codex "$@"; }
+fi
+```
+
+The same lines live in [ofirgall/dotfiles](https://github.com/ofirgall/dotfiles/blob/master/packages/shell/zsh/my-zsh-conf/env.zsh), ready to copy.
+
+- **Where the pane opens** comes from agents-bridge, not KoalaVim: `config.json` in the bridge's state dir (`~/Library/Application Support/agents-bridge` on macOS, `~/.local/state/agents-bridge` on Linux), for example `{"editor_pane":{"direction":"down","size":0.4}}` for a bottom pane at 40%. The default is `right`, `0.5`. Restart the bridge (`agents-bridge stop`) to apply it; `agents-bridge config` prints what is in effect.
+- **Closing is instant** when this plugin is a version with the agents-bridge client: it registers the session with the bridge, which hands the text straight to Claude Code. With an older plugin, or an agent without one, the bridge falls back to pressing Ctrl-G again and writing the text through the `$EDITOR` round trip, which takes a second or two.
+
 **Without agents-bridge** everything else works as before; there is just no composer. `mdp bridge --ensure` prints the bridge's `{port,token,editor}`, `{"missing":true}` when it is not installed, or `{"error":...}`. The protocol is specified in agents-bridge's `SPEC.md`; the viewer's copy of its types is `src/shared/prompt-protocol.ts`.
 
 ## Any Markdown file: `mdp`
