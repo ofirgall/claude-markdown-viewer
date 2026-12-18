@@ -50,28 +50,25 @@ body.layout-phone .fv-content,body.layout-phone .fv-msg{max-width:none;padding:1
 body.layout-phone.file-open .composer,body.layout-phone.file-open .ask-banner,body.layout-phone.file-open .new-pill{display:none}
 
 /* "follow" pill: sits above the bottom bars */
-body.layout-phone .new-pill{padding:.6rem 1.1rem}
+body.layout-phone .new-pill{padding:.6rem 1.1rem;bottom:calc(1.3rem + var(--composer-h,0px) + var(--ask-h,0px) + var(--kb,0px))}
 
-/* composer: a bar that opens the full-screen sheet */
-body.layout-phone .composer-bar{flex-direction:row;align-items:center;padding:.45rem .7rem calc(.45rem + env(safe-area-inset-bottom))}
+/* composer: a bar above the keyboard that grows in place (Composer.tsx). --kb is the keyboard's height as the visual viewport shows it. */
+body.layout-phone .composer{bottom:var(--kb,0px);gap:.3rem;padding:.4rem .6rem max(.4rem,calc(env(safe-area-inset-bottom) - var(--kb,0px)));max-height:none}
 body.layout-phone .composer>*{max-width:none}
-.composer-open{flex:1;min-width:0;min-height:44px;text-align:left;font:inherit;font-size:.9rem;color:var(--fg);padding:.5rem .9rem;border:1px solid var(--stroke);
-  border-radius:999px;background:var(--bg);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;cursor:text}
-.composer-ph{color:var(--fg-muted)}
-.composer-flag{flex:none;width:1.4rem;height:1.4rem;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-weight:700;
-  color:var(--err-fg);background:var(--err-bg);border:1px solid var(--err-border)}
+body.layout-phone .composer textarea{font-size:16px;line-height:1.35;padding:.45rem .7rem;border-radius:18px;min-height:calc(1.35em + .9rem)}
+body.layout-phone .composer-hint{display:none}
+body.layout-phone .composer:not(.focused) .composer-row{display:none}
+body.layout-phone .composer-row{justify-content:flex-end;gap:.5rem}
+body.layout-phone .composer-btn{min-width:4.5rem;min-height:40px}
+body.layout-phone .composer-conflict{max-height:22vh;font-size:.75rem;padding:.35rem .5rem}
+body.layout-phone .composer-conflict pre{max-height:6em;overflow:auto;margin:0}
+body.layout-phone .composer-note{font-size:.72rem}
+/* the full-screen base of the asks' sheet */
 .sheet{position:fixed;left:0;right:0;top:0;height:100dvh;z-index:50;display:flex;flex-direction:column;gap:.6rem;box-sizing:border-box;
   padding:.6rem .8rem calc(.6rem + env(safe-area-inset-bottom));background:var(--bg);color:var(--fg)}
-.sheet-head{display:flex;align-items:center;justify-content:space-between;gap:.6rem}
-.sheet-title{font-weight:600;font-size:.9rem}
-.sheet-text{flex:1;min-height:0;resize:none;box-sizing:border-box;width:100%;font:inherit;font-size:16px;line-height:1.45;padding:.6rem .7rem;border:1px solid var(--stroke);
-  border-radius:10px;background:var(--panel);color:var(--fg);outline:none}
-.sheet-text:focus{border-color:var(--accent)}
-.composer-sheet .composer-row{justify-content:flex-end;gap:.6rem}
-.composer-sheet .composer-btn{min-width:5rem;min-height:44px}
 
 /* asks: the form is a full-screen sheet */
-body.layout-phone .ask-banner{padding:.55rem .8rem;min-height:48px}
+body.layout-phone .ask-banner{bottom:calc(var(--composer-h,0px) + var(--kb,0px));padding:.55rem .8rem;min-height:48px}
 body.layout-phone .ask-banner kbd{display:none}
 body.layout-phone .ask-overlay{z-index:50;padding:0;background:var(--bg);align-items:stretch}
 body.layout-phone .ask-dialog{width:100%;height:100dvh;max-height:none;border:0;border-radius:0;box-shadow:none;padding:.7rem .9rem calc(.8rem + env(safe-area-inset-bottom))}

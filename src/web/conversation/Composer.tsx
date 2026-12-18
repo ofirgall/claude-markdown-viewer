@@ -1,4 +1,4 @@
-import { Show, createEffect, createSignal, onCleanup, onMount } from 'solid-js'
+import { Show, createEffect, onCleanup, onMount } from 'solid-js'
 import type { Session } from './data/session'
 import { useTransport } from './data/transport'
 import { canSteer, conflict, elsewhere, focused, initComposer, installComposerSync, keepMine, problem, reachable, refresh, registerField, send, sending, setFocused, setText, takeTheirs, text, write } from './draft'
@@ -12,9 +12,9 @@ const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
 export function Composer(p: { session: Session }) {
   initComposer(p.session, useTransport())
   const layout = useLayout()
-  return <Show when={reachable()}><Show when={layout() === 'phone'} fallback={<ComposerBox />}><PhoneComposer /></Show></Show>
+  return <Show when={reachable()}><ComposerBox phone={layout() === 'phone'} /></Show>
 }
-/** The conflict, "changed elsewhere" and error notes: the same on the page and in the phone's sheet. */
+/** The conflict, "changed elsewhere" and error notes: the same on the page and on the phone (compact there). */
 function ComposerNotes() {
   return (
     <>
@@ -44,7 +44,26 @@ function ComposerNotes() {
 }
 
 
-function ComposerBox() {
+/**
+ * The phone's bar sits at the bottom of the *visual* viewport: iOS leaves the layout viewport alone when the keyboard opens, so a
+ * `bottom:0` bar would be under it. `--kb` is how far the visual viewport's bottom is above the layout viewport's.
+ */
+function trackKeyboard(onChange: () => void): () => void {
+  const vv = window.visualViewport
+  const root = document.documentElement
+  if (!vv) { root.style.setProperty('--kb', '0px'); return () => root.style.removeProperty('--kb') }
+  const apply = () => {
+    root.style.setProperty('--kb', `${Math.max(0, Math.round(window.innerHeight - vv.offsetTop - vv.height))}px`)
+    onChange()
+  }
+  apply()
+  vv.addEventListener('resize', apply)
+  vv.addEventListener('scroll', apply)
+  return () => { vv.removeEventListener('resize', apply); vv.removeEventListener('scroll', apply); root.style.removeProperty('--kb') }
+}
+
+/** Phone: the bar grows in place, up to 40% of the visible viewport. Page: a third of the window. */
+function ComposerBox(p: { phone: boolean }) {
   let root!: HTMLDivElement
   let ta!: HTMLTextAreaElement
   onMount(() => {
@@ -54,8 +73,11 @@ function ComposerBox() {
   })
   const grow = () => {
     ta.style.height = 'auto'
-    ta.style.height = `${Math.min(ta.scrollHeight, window.innerHeight / 3)}px`
+    const room = p.phone ? (window.visualViewport?.height ?? window.innerHeight) * 0.4 : window.innerHeight / 3
+    ta.style.maxHeight = `${room}px`
+    ta.style.height = `${Math.min(ta.scrollHeight, room)}px`
   }
+  createEffect(() => { if (p.phone) onCleanup(trackKeyboard(() => queueMicrotask(() => ta && grow()))) })
   createEffect(() => { text(); focused(); queueMicrotask(() => ta && grow()) })
 
   // the list's bottom inset follows this element's height; in follow mode the newest line stays in view
@@ -73,16 +95,21 @@ function ComposerBox() {
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send('submit') }
     else if (e.key === 'Enter' && e.altKey) { e.preventDefault(); if (canSteer()) void send('steer') }
   }
+  // a sent prompt ends editing on the phone: the bar collapses and the conversation follows
+  const submit = async (mode: 'submit' | 'steer') => {
+    await send(mode)
+    if (p.phone && !problem() && !text()) { ta.blur(); scrollToEnd() }
+  }
   const mod = isMac ? '⌘' : 'Ctrl'
   return (
-      <div ref={root} class="composer" classList={{ focused: focused(), sending: sending() }} data-testid="composer">
+      <div ref={root} class="composer" classList={{ focused: focused(), sending: sending(), phone: p.phone }} data-testid="composer">
         <ComposerNotes />
         <textarea
           ref={ta}
           data-testid="composer-input"
           rows="1"
           spellcheck={false}
-          placeholder="Write the next prompt (i)"
+          placeholder={p.phone ? 'Write the next prompt' : 'Write the next prompt (i)'}
           aria-label="Next prompt"
           value={text()}
           onInput={e => { setText(e.currentTarget.value); grow() }}
@@ -97,83 +124,11 @@ function ComposerBox() {
           {/* mousedown is kept from taking the focus, so the box keeps its caret and the draft isn't written mid-click */}
           <Show when={canSteer()}>
             <button type="button" class="btn btn-text composer-btn" data-testid="composer-steer" title={`Steer the running turn (Alt+Enter)`} disabled={sending() || !text().trim()}
-              onMouseDown={e => e.preventDefault()} onClick={() => void send('steer')}>Steer</button>
+              onMouseDown={e => e.preventDefault()} onClick={() => void submit('steer')}>Steer</button>
           </Show>
           <button type="button" class="btn btn-text composer-btn primary" data-testid="composer-send" title={`Send (${mod}+Enter)`} disabled={sending() || !text().trim()}
-            onMouseDown={e => e.preventDefault()} onClick={() => void send('submit')}>Send</button>
+            onMouseDown={e => e.preventDefault()} onClick={() => void submit('submit')}>Send</button>
         </div>
       </div>
-  )
-}
-
-/**
- * The phone's composer: a bar above the bottom edge that shows the draft, and the box itself as a full-screen sheet that
- * opens on a tap. Leaving the sheet (Done, or the app going to the background) writes the draft, as blurring does on the page.
- */
-function PhoneComposer() {
-  let root!: HTMLDivElement
-  const [open, setOpen] = createSignal(false)
-  const ro = new ResizeObserver(() => {
-    document.documentElement.style.setProperty('--composer-h', `${root?.offsetHeight ?? 0}px`)
-    if (follow()) scrollToEnd()
-  })
-  onMount(() => { ro.observe(root); onCleanup(installComposerSync()) })
-  onCleanup(() => { ro.disconnect(); document.documentElement.style.removeProperty('--composer-h') })
-  const first = () => text().trim().split('\n')[0] ?? ''
-  return (
-    <>
-      <div ref={root} class="composer composer-bar" classList={{ sending: sending() }} data-testid="composer">
-        <button type="button" class="composer-open" data-testid="composer-open" onClick={() => setOpen(true)}>
-          <Show when={first()} fallback={<span class="composer-ph">Write the next prompt</span>}>{first()}</Show>
-        </button>
-        <Show when={conflict() || elsewhere() || problem()}><span class="composer-flag" aria-hidden="true">!</span></Show>
-      </div>
-      <Show when={open()}><ComposerSheet onClose={() => setOpen(false)} /></Show>
-    </>
-  )
-}
-
-function ComposerSheet(p: { onClose: () => void }) {
-  let ta!: HTMLTextAreaElement
-  onMount(() => {
-    registerField(ta)
-    ta.focus()
-    ta.setSelectionRange(ta.value.length, ta.value.length)
-  })
-  onCleanup(() => registerField(undefined))
-  // leaving writes the draft; a conflict keeps the sheet open, so both texts are in front of the reader
-  const done = async () => { await write(); if (conflict()) return; ta.blur(); p.onClose() }
-  const submit = async (mode: 'submit' | 'steer') => {
-    await send(mode)
-    if (!problem() && !text()) { p.onClose(); scrollToEnd() }
-  }
-  return (
-    <div class="sheet composer-sheet" data-testid="composer-sheet" role="dialog" aria-modal="true" aria-label="Next prompt" classList={{ sending: sending() }}>
-      <div class="sheet-head">
-        <span class="sheet-title">Next prompt</span>
-        <button type="button" class="btn btn-text" data-testid="composer-done" onClick={() => void done()}>Done</button>
-      </div>
-      <ComposerNotes />
-      <textarea
-        ref={ta}
-        class="sheet-text"
-        data-testid="composer-input"
-        spellcheck={false}
-        placeholder="Write the next prompt"
-        aria-label="Next prompt"
-        value={text()}
-        onInput={e => setText(e.currentTarget.value)}
-        onFocus={() => { setFocused(true); void refresh() }}
-        onBlur={() => { setFocused(false); void write() }}
-      />
-      <div class="composer-row">
-        <Show when={canSteer()}>
-          <button type="button" class="btn btn-text composer-btn" data-testid="composer-steer" disabled={sending() || !text().trim()}
-            onMouseDown={e => e.preventDefault()} onClick={() => void submit('steer')}>Steer</button>
-        </Show>
-        <button type="button" class="btn btn-text composer-btn primary" data-testid="composer-send" disabled={sending() || !text().trim()}
-          onMouseDown={e => e.preventDefault()} onClick={() => void submit('submit')}>Send</button>
-      </div>
-    </div>
   )
 }

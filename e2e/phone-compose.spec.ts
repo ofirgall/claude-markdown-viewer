@@ -1,4 +1,4 @@
-// The phone's full-screen composer and ask sheet (mobile-viewer 6.3), against the real daemon with a stand-in agent and a stand-in mod.
+// The phone's composer (a bar above the keyboard) and ask sheet (mobile-viewer 6.3), against the real daemon with a stand-in agent and a stand-in mod.
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
@@ -16,7 +16,7 @@ let plugin: StubPlugin
 let editor: EditorClient
 const SESSION = 'phone-c1'
 const sock = () => path.join(d.runDir, 'ingest.sock')
-test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+test.use({ viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true })
 
 test.beforeEach(async () => {
   dirs = makeDirs()
@@ -41,52 +41,128 @@ async function start(page: Page, ops: Parameters<typeof stubPlugin>[2] = ['read'
   await page.waitForTimeout(600)
 }
 const background = (page: Page) => page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange')) })
+const foreground = (page: Page) => page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => false }) })
 
-test('focusing the composer opens a full-screen sheet; backgrounding the app writes the draft; reopening shows it', async ({ page }) => {
+// a stand-in visualViewport the tests shrink to simulate the keyboard (Chromium's own never moves without one)
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    const vv: any = new EventTarget()
+    let kb = 0
+    Object.defineProperties(vv, {
+      height: { get: () => window.innerHeight - kb }, width: { get: () => window.innerWidth }, offsetTop: { get: () => 0 }, offsetLeft: { get: () => 0 }, scale: { get: () => 1 },
+    })
+    ;(window as any).__keyboard = (h: number) => { kb = h; vv.dispatchEvent(new Event('resize')) }
+    Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => vv })
+  })
+})
+const keyboard = (page: Page, h: number) => page.evaluate(h => (window as any).__keyboard(h), h)
+const bar = async (page: Page) => (await page.getByTestId('composer').boundingBox())!
+const VH = 812
+
+test('focusing the composer keeps the conversation visible: the bar stays at the bottom, no sheet', async ({ page }) => {
   await start(page)
-  const sheet = page.getByTestId('composer-sheet')
-  await expect(sheet).toHaveCount(0)
-  await page.getByTestId('composer-open').tap()
-  await expect(sheet).toBeVisible()
-  const b = (await sheet.boundingBox())!
-  expect([b.x, b.y, b.width, b.height]).toEqual([0, 0, 390, 844])
+  const before = await bar(page)
+  await page.getByTestId('composer-input').tap()
+  await expect(page.getByTestId('composer-input')).toBeFocused()
+  await expect(page.getByTestId('composer-sheet')).toHaveCount(0)
+  const b = await bar(page)
+  expect(b.y).toBeGreaterThan(VH * 0.6) // a short draft: the bar is only a little taller
+  expect(b.y + b.height).toBeCloseTo(VH, 0)
+  expect(b.height).toBeLessThan(before.height + 70)
+  // some turn content is in view above the bar
+  const visible = await page.evaluate(top => [...document.querySelectorAll('section.turn[data-mounted="true"] .md')].some(e => { const r = e.getBoundingClientRect(); return r.height > 0 && r.top < top - 20 && r.bottom > 80 }), b.y)
+  expect(visible).toBe(true)
+  await expect(page.getByTestId('composer-send')).toBeVisible()
+})
+
+test('the box grows with its text and stops at 40% of the visible viewport; text is 16px', async ({ page }) => {
+  await start(page)
   const box = page.getByTestId('composer-input')
+  await box.tap()
+  expect(await box.evaluate(e => getComputedStyle(e).fontSize)).toBe('16px')
+  const h0 = (await box.boundingBox())!.height
+  await box.fill('one\ntwo\nthree')
+  const h3 = (await box.boundingBox())!.height
+  expect(h3).toBeGreaterThan(h0 + 20)
+  await box.fill(Array.from({ length: 60 }, (_, i) => `line ${i}`).join('\n'))
+  const hMax = (await box.boundingBox())!.height
+  expect(hMax).toBeLessThanOrEqual(VH * 0.4 + 1)
+  expect(hMax).toBeGreaterThan(VH * 0.4 - 30)
+  expect(await box.evaluate(e => e.scrollHeight > e.clientHeight)).toBe(true) // scrolls inside
+  // the cap follows the visible viewport: with a keyboard up it is 40% of what is left
+  await keyboard(page, 300)
+  await expect.poll(async () => (await box.boundingBox())!.height).toBeLessThanOrEqual((VH - 300) * 0.4 + 1)
+  // blur collapses it to one line
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur())
+  await box.fill('')
+  await expect.poll(async () => (await box.boundingBox())!.height).toBeCloseTo(h0, -1)
+})
+
+test('the bar sits at the visual viewport\'s bottom when the keyboard opens, and the ask banner stays above it', async ({ page }) => {
+  await start(page)
+  await page.getByTestId('composer-input').tap()
+  await keyboard(page, 336)
+  await expect.poll(async () => { const b = await bar(page); return Math.round(b.y + b.height) }).toBe(VH - 336)
+  const b = await bar(page)
+  void publish('kb1', 'question', Q('Which?', 'a', 'b'))
+  const banner = page.getByTestId('ask-banner')
+  await expect(banner).toBeVisible({ timeout: 3000 })
+  const ab = (await banner.boundingBox())!
+  expect(Math.round(ab.y + ab.height)).toBe(Math.round(b.y))
+  // the list's padding follows the bar and the banner
+  const pad = await page.evaluate(() => parseFloat(getComputedStyle(document.getElementById('content')!).paddingBottom))
+  expect(pad).toBeGreaterThanOrEqual(b.height + ab.height)
+  await keyboard(page, 0)
+  await expect.poll(async () => { const x = await bar(page); return Math.round(x.y + x.height) }).toBe(VH)
+})
+
+test('backgrounding the app writes the draft; the bar shows it when the reader is back', async ({ page }) => {
+  await start(page)
+  const box = page.getByTestId('composer-input')
+  await box.tap()
   await expect(box).toBeFocused()
   await box.fill('typed on the phone')
   expect(editor.get().text).toBe('') // nothing written yet: the reader is still in the box
   await background(page)
   await expect.poll(() => editor.get().text).toBe('typed on the phone')
-  // leave the sheet and come back: the draft is there
-  await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => false }) })
-  await page.getByTestId('composer-done').tap()
-  await expect(sheet).toHaveCount(0)
-  await expect(page.getByTestId('composer-open')).toContainText('typed on the phone')
-  await page.getByTestId('composer-open').tap()
-  await expect(page.getByTestId('composer-input')).toHaveValue('typed on the phone')
+  await foreground(page)
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur())
+  await expect(box).toHaveValue('typed on the phone')
 })
 
-test('Send and Steer buttons in the sheet act as the desktop keys; a sent prompt closes the sheet', async ({ page }) => {
+test('Send and Steer buttons act as the desktop keys; a sent prompt collapses the bar', async ({ page }) => {
   await start(page)
-  await page.getByTestId('composer-open').tap()
+  await page.getByTestId('composer-input').tap()
   await expect(page.getByTestId('composer-steer')).toBeDisabled() // nothing to send yet
   await page.getByTestId('composer-input').fill('steer this')
   await page.getByTestId('composer-steer').tap()
   await expect.poll(() => plugin.calls.filter(c => c.op === 'steer').length).toBe(1)
   expect(plugin.calls.find(c => c.op === 'steer')!.args.text).toBe('steer this')
-  await expect(page.getByTestId('composer-sheet')).toHaveCount(0)
-  await page.getByTestId('composer-open').tap()
+  await expect(page.getByTestId('composer-input')).not.toBeFocused()
+  await page.getByTestId('composer-input').tap()
   await page.getByTestId('composer-input').fill('send this')
   await page.getByTestId('composer-send').tap()
   await expect.poll(() => plugin.calls.filter(c => c.op === 'submit').length).toBe(1)
   expect(plugin.calls.find(c => c.op === 'submit')!.args.text).toBe('send this')
-  await expect(page.getByTestId('composer-sheet')).toHaveCount(0)
+  await expect(page.getByTestId('composer-input')).not.toBeFocused()
+  await expect(page.getByTestId('composer-send')).toBeHidden()
 })
 
 test('no Steer button when the agent cannot steer', async ({ page }) => {
   await start(page, ['read', 'fill', 'submit'])
-  await page.getByTestId('composer-open').tap()
+  await page.getByTestId('composer-input').tap()
   await expect(page.getByTestId('composer-send')).toBeVisible()
   await expect(page.getByTestId('composer-steer')).toHaveCount(0)
+})
+
+test('a draft changed elsewhere shows the compact marker in the bar', async ({ page }) => {
+  await start(page)
+  await page.getByTestId('composer-input').tap()
+  await page.getByTestId('composer-input').fill('mine')
+  await editor.put('theirs')
+  await expect(page.getByTestId('composer-elsewhere')).toBeVisible()
+  const b = await bar(page)
+  expect(b.height).toBeLessThan(VH * 0.4)
 })
 
 // ---- asks
@@ -126,7 +202,7 @@ test('an ask shows the banner without moving the scroll; tapping it opens the sh
   const sheet = page.getByTestId('ask-overlay')
   await expect(sheet).toBeVisible()
   const b = (await page.locator('.ask-dialog').boundingBox())!
-  expect([b.x, b.y, b.width, b.height]).toEqual([0, 0, 390, 844])
+  expect([b.x, b.y, b.width, b.height]).toEqual([0, 0, 375, 812])
   await expect(page.getByTestId('ask-pos')).toHaveText('1 of 2')
   await expect(page.getByTestId('ask-form')).toContainText('Which first?')
   // step to the second and back

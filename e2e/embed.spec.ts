@@ -94,8 +94,8 @@ test('unmounting leaves no listener, observer, worker, interval, stream or eleme
   await h.mount()
   await page.waitForFunction(() => !!(window as any).__list?.ctrl.started())
   await expect(page.locator('section.turn[data-mounted="true"] .assistant-msg .md').first()).toBeVisible()
-  await page.getByTestId('composer-open').tap() // the composer's own listeners too
-  await page.getByTestId('composer-done').tap()
+  await page.getByTestId('composer-input').tap() // the composer's own listeners too
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur())
   expect((await h.get<{ made: number }>('workers')).made).toBeGreaterThan(0)
   expect(await page.evaluate(() => (window as any).__host.fake.openStreams())).toBe(1)
   await h.unmount()
@@ -109,7 +109,7 @@ test('unmounting leaves no listener, observer, worker, interval, stream or eleme
     children: document.getElementById('host')!.childNodes.length,
     cls: document.getElementById('host')!.className,
     attrs: document.getElementById('host')!.getAttributeNames(),
-    vars: ['--composer-h', '--ask-h', '--header-h'].filter(v => document.documentElement.style.getPropertyValue(v)),
+    vars: ['--composer-h', '--ask-h', '--header-h', '--kb'].filter(v => document.documentElement.style.getPropertyValue(v)),
     stray: document.querySelectorAll('#searchBar, .mmd-overlay, .sheet, section.turn').length,
     bodyCls: document.body.className,
     htmlCls: document.documentElement.className,
@@ -125,6 +125,23 @@ test('unmounting leaves no listener, observer, worker, interval, stream or eleme
   await expect(host(page)).toHaveText('Embedded conversation')
   await h.unmount()
   expect(await h.get<string[]>('leftover')).toEqual([])
+})
+
+test('the embed leaves the host\'s document title alone, and the host\'s scroll is restored after unmount', async ({ page }) => {
+  await open(page)
+  const h = H(page)
+  await h.mount() // loads the embed's stylesheet and script, as a host has done before it mounts
+  await h.unmount()
+  await page.evaluate(() => { document.title = 'Host page'; document.body.insertAdjacentHTML('beforeend', '<div id="pad" style="height:3000px"></div>'); window.scrollTo(0, 120) })
+  expect(await page.evaluate(() => window.scrollY)).toBe(120)
+  await h.mount()
+  await expect(host(page)).toHaveText('Embedded conversation')
+  await page.waitForFunction(() => !!(window as any).__list?.ctrl.started())
+  expect(await page.title()).toBe('Host page')
+  await page.evaluate(() => window.scrollTo(0, 900)) // the reader scrolls the conversation
+  await h.unmount()
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(120)
+  expect(await page.title()).toBe('Host page')
 })
 
 test('a daemon of another protocol major shows the update notice, no turns, and tells the host', async ({ page }) => {

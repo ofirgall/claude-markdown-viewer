@@ -51,9 +51,21 @@ While an ask is open for the session, the phone layout SHALL show an "asking" ba
 - **WHEN** Claude asks a question while the reader is scrolled up in an older turn
 - **THEN** the banner shows without moving the scroll position, and tapping it opens the question form
 
-### Requirement: Full-screen composer
-In the phone layout, focusing the composer SHALL open it as a full-screen sheet with Send and, when the agent supports steering, Steer buttons. Moving the app to the background SHALL count as leaving the composer, so the draft is written.
+### Requirement: Composer above the keyboard
+In the phone layout, the composer SHALL stay a bar at the bottom of the screen and expand in place when focused, never as a full-screen sheet. It SHALL sit directly above the on-screen keyboard, collapse to one line when it loses focus, and treat moving the app to the background as leaving it, so the draft is written.
 
 #### Scenario: App backgrounded mid-draft
-- **WHEN** the reader types in the composer sheet, then switches to another app
-- **THEN** the draft is written to the agent's shared draft, and reopening the composer shows it
+- **WHEN** the reader types in the composer, then switches to another app
+- **THEN** the draft is written to the agent's shared draft, and the composer shows it when the reader returns
+
+#### Scenario: The conversation stays visible while composing
+- **WHEN** the reader focuses the composer on a phone
+- **THEN** the bar expands in place above the keyboard and the conversation stays visible above it
+
+#### Scenario: The box grows to a limit
+- **WHEN** the reader types more lines than fit
+- **THEN** the box grows with its text up to about 40% of the visible viewport and then scrolls, with Send (and Steer when supported) inline in the bar and the text at least 16px
+
+#### Scenario: The keyboard opens
+- **WHEN** the on-screen keyboard opens
+- **THEN** the bar sits at the bottom of the visual viewport, the asking banner stays just above it, and the conversation's bottom padding follows the bar's height

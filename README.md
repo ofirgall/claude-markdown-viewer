@@ -53,7 +53,7 @@ Keys are off while a text field has the focus or an ask form is open.
 
 ## Write the next prompt from the page
 
-When the session's agent can be reached, a one-line composer sits under the conversation (it grows up to a third of the window). It edits the agent's *draft*, one per agent, which agents-bridge keeps and other editors (an `$EDITOR` round trip, Neovim, the agent's own prompt box through a plugin) can edit too. There is no composer for an ended session or an agent nothing can reach, and it appears or goes within seconds when that changes.
+When the session's agent can be reached, a one-line composer sits under the conversation (it grows up to a third of the window; on the phone layout it stays a bar above the keyboard and grows in place up to 40% of the visible screen, with Send and Steer inline). It edits the agent's *draft*, one per agent, which agents-bridge keeps and other editors (an `$EDITOR` round trip, Neovim, the agent's own prompt box through a plugin) can edit too. There is no composer for an ended session or an agent nothing can reach, and it appears or goes within seconds when that changes.
 
 | Key (in the composer) | Action |
 | --- | --- |

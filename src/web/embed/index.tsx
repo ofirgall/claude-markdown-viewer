@@ -121,6 +121,7 @@ function Root(p: { session: Session; options: MountOptions }) {
 
 export function mountConversation(el: HTMLElement, options: MountOptions): Unmount {
   if (active) throw new Error('a conversation is already mounted: unmount it first')
+  const scroll = { x: window.scrollX, y: window.scrollY } // the host page's place, given back on unmount
   // the mount element is the app's root: state classes, theme and width live on it, not on the host's document
   el.classList.add('mdp-embed')
   if ((navigator as any).userAgentData) el.classList.add('cv') // content-visibility inside turns is only stable in Chromium
@@ -149,7 +150,7 @@ export function mountConversation(el: HTMLElement, options: MountOptions): Unmou
     resetUi()
     setHostActions([])
     const root = document.documentElement
-    for (const v of ['--composer-h', '--ask-h', '--header-h']) root.style.removeProperty(v)
+    for (const v of ['--composer-h', '--ask-h', '--header-h', '--kb']) root.style.removeProperty(v)
     ;(window as any).__list = undefined
     el.replaceChildren()
     el.classList.remove('mdp-embed', 'cv', 'layout-phone', 'turns-open', 'files-pinned', 'files-visible', 'file-open', 'mmd-locked')
@@ -159,6 +160,8 @@ export function mountConversation(el: HTMLElement, options: MountOptions): Unmou
     setAppRoot(undefined)
     setEmbedded(false)
     setPrefsRoot(undefined)
+    window.scrollTo(scroll.x, scroll.y)
+    requestAnimationFrame(() => window.scrollTo(scroll.x, scroll.y)) // again once the host has put its own page back
   }
   active = unmount
   return Object.assign(unmount, { unmount, openAsk })

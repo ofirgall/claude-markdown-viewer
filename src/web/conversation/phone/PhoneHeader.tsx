@@ -5,7 +5,7 @@ import type { Session } from '../data/session'
 import { toggleSearch } from '../search/state'
 import { hostActions } from '../host'
 import { theme, toggleTheme } from '../prefs'
-import { filesPinned, searchOpen, setTurnsOpen, toggleAllTools, toggleFilesPinned, toolsOpen, turnsOpen } from '../ui'
+import { embedded, filesPinned, searchOpen, setTurnsOpen, toggleAllTools, toggleFilesPinned, toolsOpen, turnsOpen } from '../ui'
 import { BranchIcon, FilesIcon, MoonIcon, PrIcon, SearchIcon, SunIcon, TurnsIcon } from '../icons'
 import { Chip, branchUrl } from '../Header'
 
@@ -14,7 +14,7 @@ export function PhoneHeader(p: { session: Session }) {
   const meta = () => idx()?.meta ?? null
   const title = () => idx()?.title || meta()?.title || 'Conversation'
   const [more, setMore] = createSignal(false)
-  createEffect(() => { document.title = `${title()} - Markdown preview` })
+  createEffect(() => { if (!embedded()) document.title = `${title()} - Markdown preview` })
   const actions = (where: 'start' | 'end') => hostActions().filter(a => (a.placement ?? 'end') === where)
   const action = (a: ReturnType<typeof hostActions>[number]) => (
     <button type="button" class="btn btn-text ph-action" title={a.title ?? a.label} data-testid={`action-${a.id}`} onClick={a.onClick}>{a.label}</button>

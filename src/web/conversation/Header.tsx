@@ -6,7 +6,7 @@ import { peekIn, peekOut } from './files'
 import { toggleSearch } from './search/state'
 import { cycleWidth, headerPinned, setWidth, theme, toggleHeaderPinned, toggleTheme, width } from './prefs'
 import {
-  filesPinned, follow, searchOpen, setTurnsOpen, toggleFilesPinned, toggleAllTools, toolsOpen, turnsOpen,
+  embedded, filesPinned, follow, searchOpen, setTurnsOpen, toggleFilesPinned, toggleAllTools, toolsOpen, turnsOpen,
 } from './ui'
 import {
   BranchIcon, FilesIcon, PinIcon, FollowIcon, IdIcon, MoonIcon, PrIcon, SearchIcon, SunIcon, TurnsIcon, WidthIcon, WsIcon,
@@ -32,7 +32,7 @@ export function Header(p: { session: Session }) {
   const id = () => meta()?.id || p.session.id
   const title = () => idx()?.title || meta()?.title || 'Conversation'
   const [copied, setCopied] = createSignal(false)
-  createEffect(() => { document.title = `${title()} - Markdown preview` })
+  createEffect(() => { if (!embedded()) document.title = `${title()} - Markdown preview` })
 
   const copyId = () => {
     void navigator.clipboard?.writeText(id()).then(() => {
