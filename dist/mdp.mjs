@@ -623,13 +623,13 @@ async function readEditedMarkdown(files, path) {
 var sha1 = (s) => createHash("sha1").update(s).digest("hex");
 /** Strip system reminders and command wrapper tags from a prompt. */
 var clean = (s) => s.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").replace(/<\/?(command-name|command-message|command-args|local-command-stdout)>/g, "").trim();
-var oneLine = (s, max = 70) => {
+var oneLine$1 = (s, max = 70) => {
 	const line = s.replace(/\s+/g, " ").trim();
 	return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 };
 var toolLabel = (tool, input) => {
 	const pick = input.command ?? input.file_path ?? input.pattern ?? input.url ?? input.query ?? input.description ?? input.skill ?? input.prompt;
-	return typeof pick === "string" ? `${tool} — ${oneLine(pick, 80)}` : tool;
+	return typeof pick === "string" ? `${tool} — ${oneLine$1(pick, 80)}` : tool;
 };
 var hashMessage = (m) => sha1(JSON.stringify(m));
 /**
@@ -864,7 +864,7 @@ function applyIngest(s, body) {
 				n,
 				rev: nextSeq,
 				sealed: false,
-				prompt: oneLine(b.turn.prompt, 400),
+				prompt: oneLine$1(b.turn.prompt, 400),
 				failed: b.turn.failed,
 				counts,
 				items: b.turn.items.length,
@@ -1620,7 +1620,7 @@ var SseHub = class {
 		r.entries.push({
 			seq,
 			frame: f,
-			sticky: name === "ask" || name === "ask-done"
+			sticky: name === "ask" || name === "ask-done" || name === "queue"
 		});
 		const max = this.opts.ring ?? 256;
 		while (r.entries.length > max) r.floor = Math.max(r.floor, r.entries.shift().seq);
@@ -1996,6 +1996,94 @@ function registerAsks(d, o) {
 		followers.clear();
 	});
 	return reg;
+}
+// src/shared/queue-protocol.ts
+var QUEUE_ID = /^[A-Za-z0-9._:@-]{1,200}$/;
+// src/daemon/queue.ts
+var MAX_PENDING = 50;
+var MAX_TEXT = 1e5;
+var STATES = [
+	"queued",
+	"entered",
+	"dropped",
+	"failed"
+];
+var oneLine = (s) => s.replace(/\s+/g, " ").trim();
+var preview = (s) => {
+	const t = oneLine(s);
+	return t.length > 120 ? t.slice(0, 119) + "…" : t;
+};
+function registerQueue(d, o) {
+	const sessions = /* @__PURE__ */ new Map();
+	const list = (session) => [...sessions.get(session)?.values() ?? []].map(({ id, preview, at }) => ({
+		id,
+		preview,
+		at
+	}));
+	let chain = Promise.resolve();
+	const emit = (session, ended) => {
+		const ev = {
+			pending: list(session),
+			...ended ? { ended } : {}
+		};
+		chain = chain.then(async () => {
+			const seq = (await o.store.index(session))?.seq ?? 0;
+			o.hub.emit(session, seq, "queue", ev);
+		}).catch(() => {});
+	};
+	d.sock.post("/queue", async (ctx) => {
+		d.touch();
+		const b = await o.jsonBody(ctx);
+		if (!b) return;
+		const { session, id, state } = b;
+		if (typeof session !== "string" || !isSessionId(session) || typeof id !== "string" || !QUEUE_ID.test(id) || !STATES.includes(state) || b.text !== void 0 && typeof b.text !== "string" || b.reason !== void 0 && typeof b.reason !== "string" || b.preview !== void 0 && typeof b.preview !== "string") return send(ctx.res, 400, {
+			error: "bad_request",
+			message: "session, id and state (queued|entered|dropped|failed) are required"
+		});
+		const text = typeof b.text === "string" ? b.text.slice(0, MAX_TEXT) : void 0;
+		const map = sessions.get(session) ?? /* @__PURE__ */ new Map();
+		const had = map.get(id);
+		if (state === "queued") {
+			if (had) return send(ctx.res, 200, {
+				ok: true,
+				changed: false
+			});
+			if (map.size >= MAX_PENDING) map.delete(map.keys().next().value);
+			const at = typeof b.at === "number" && Number.isFinite(b.at) ? b.at : Date.now();
+			map.set(id, {
+				id,
+				preview: typeof b.preview === "string" && b.preview ? preview(b.preview) : preview(text ?? ""),
+				at,
+				text: text ?? ""
+			});
+			sessions.set(session, map);
+			o.log(`queue queued session=${session} id=${id}`);
+			emit(session);
+			return send(ctx.res, 200, {
+				ok: true,
+				changed: true
+			});
+		}
+		map.delete(id);
+		if (map.size) sessions.set(session, map);
+		else sessions.delete(session);
+		const ended = {
+			id,
+			state
+		};
+		if (typeof b.reason === "string" && b.reason) ended.reason = b.reason.slice(0, 300);
+		if (state !== "entered") {
+			const full = text ?? had?.text;
+			if (full) ended.text = full;
+		}
+		o.log(`queue ${state} session=${session} id=${id}${ended.reason ? ` reason=${ended.reason}` : ""}`);
+		emit(session, ended);
+		send(ctx.res, 200, {
+			ok: true,
+			changed: !!had
+		});
+	});
+	return { pending: list };
 }
 // src/daemon/bridge-error.ts
 var BridgeError = class BridgeError extends Error {
@@ -3005,6 +3093,12 @@ function registerRoutes(d, o) {
 		log: plog,
 		heartbeatMs: o.heartbeatMs
 	});
+	const queue = registerQueue(d, {
+		hub,
+		store,
+		jsonBody,
+		log: plog
+	});
 	if (bridge) {
 		d.tcp.get(new RegExp(`^/api/s/${SID}/draft$`), async (ctx) => {
 			if (!guard(ctx, false)) return;
@@ -3042,7 +3136,12 @@ function registerRoutes(d, o) {
 		await bridge?.warm?.(match[1]);
 		const prompt = promptInfo(match[1]);
 		const open = asks.open(match[1]);
-		const extra = prompt || open.length ? JSON.stringify([prompt, open.map((a) => [a.id, a.state])]) : "";
+		const queued = queue.pending(match[1]);
+		const extra = prompt || open.length || queued.length ? JSON.stringify([
+			prompt,
+			open.map((a) => [a.id, a.state]),
+			queued.map((q) => q.id)
+		]) : "";
 		const tag = extra ? `${idx.seq}.${crypto.createHash("sha1").update(extra).digest("hex").slice(0, 8)}` : String(idx.seq);
 		await reply(req, res, {
 			type: "application/json",
@@ -3050,6 +3149,7 @@ function registerRoutes(d, o) {
 				...idx,
 				...prompt ? { prompt } : {},
 				asks: open,
+				queued,
 				protocol: PROTOCOL$1
 			}),
 			cache: "no-cache",

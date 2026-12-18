@@ -225,3 +225,56 @@ test('an ask shows the banner without moving the scroll; tapping it opens the sh
   await expect(page.getByTestId('ask-banner')).toBeVisible()
   void second
 })
+
+// ---- queued sends on the phone: compact rows inside the bar, at most two, the newest turn stays above it
+const queue = (id: string, state: string, extra: Record<string, unknown> = {}) => socketPost(sock(), '/queue', { session: SESSION, id, state, at: Date.now(), ...extra })
+
+test('queued sends are one ellipsized line each in the bar (two at most, then +N); they go when they enter', async ({ page }) => {
+  await start(page)
+  const before = await bar(page)
+  await queue('q1', 'queued', { text: 'a very long prompt that goes on and on and on and on and on and on and on and on and on' })
+  const rows = page.getByTestId('queued-send')
+  await expect(rows).toHaveCount(1)
+  const one = await bar(page)
+  expect(one.y + one.height).toBeCloseTo(VH, 0)
+  expect(before.height).toBeLessThan(one.height)
+  expect(one.height - before.height).toBeLessThanOrEqual(24) // about one line
+  const r = (await rows.first().boundingBox())!
+  expect(r.width).toBeLessThanOrEqual(375)
+  expect(r.height).toBeLessThan(22) // one line, not wrapped
+  await queue('q2', 'queued', { text: 'second' })
+  await queue('q3', 'queued', { text: 'third' })
+  await queue('q4', 'queued', { text: 'fourth' })
+  await expect(rows).toHaveCount(2)
+  await expect(page.getByTestId('queued-more')).toHaveText('+2')
+  const many = await bar(page)
+  expect(many.height - before.height).toBeLessThanOrEqual(48)
+  // the newest turn stays clear of the taller bar
+  const gap = await page.evaluate(() => {
+    const last = [...document.querySelectorAll('section.turn')].at(-1)!
+    return document.querySelector('[data-testid=composer]')!.getBoundingClientRect().top - last.getBoundingClientRect().bottom
+  })
+  expect(gap).toBeGreaterThanOrEqual(-2)
+  for (const id of ['q1', 'q2', 'q3', 'q4']) await queue(id, 'entered')
+  await expect(page.getByTestId('composer-queued')).toHaveCount(0)
+  expect((await bar(page)).height).toBeCloseTo(before.height, 0)
+})
+
+test('a dropped send shows the error line in the bar and the text comes back to the box', async ({ page }) => {
+  await start(page)
+  await queue('q1', 'queued', { text: 'please retry me' })
+  await expect(page.getByTestId('queued-send')).toHaveCount(1)
+  await queue('q1', 'dropped', { reason: 'session ended', text: 'please retry me' })
+  await expect(page.getByTestId('unsent-send')).toHaveText(/Not sent — session ended/)
+  await expect(page.getByTestId('composer-input')).toHaveValue('please retry me')
+  await expect(page.getByTestId('composer-queued')).toHaveCount(0)
+})
+
+test('while a send waits, the Send button on the phone says Queue', async ({ page }) => {
+  await start(page)
+  await queue('q1', 'queued', { text: 'waiting' })
+  await expect(page.getByTestId('queued-send')).toHaveCount(1)
+  await page.getByTestId('composer-input').tap()
+  await expect(page.getByTestId('composer-send')).toHaveText('Queue')
+  await expect(page.getByTestId('composer-steer')).toBeVisible()
+})

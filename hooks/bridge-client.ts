@@ -43,6 +43,8 @@ export interface BridgeDeps {
     fill: (a: { text: string; mode: 'replace' }) => Promise<{ isFilled: boolean; refusal?: string }>
     submit: (a: { text: string; wait?: boolean }) => Promise<unknown>
   }
+  /** told about each detached submit (not steer: it enters the running turn), so the pages can show it waiting; never awaited */
+  onSubmit?: (session: string, text: string, result: Promise<unknown>) => void
   /** one line per step; the caller adds the timestamp */
   log: (line: string) => void
 }
@@ -111,7 +113,9 @@ export function createBridgeClient(deps: BridgeDeps) {
       case 'steer': {
         const text = given ?? (await deps.prompt.read()).text
         // resolves only once the turn has run: accepted here, so reply now (SPEC 8.8)
-        detach(deps.prompt.submit(op === 'steer' ? { text, wait: false } : { text }), op)
+        const result = deps.prompt.submit(op === 'steer' ? { text, wait: false } : { text })
+        detach(result, op)
+        if (op === 'submit') try { deps.onSubmit?.(deps.sessionId, text, Promise.resolve(result)) } catch (e) { log(`queue report failed: ${String(e)}`) }
         return { applied: true } satisfies PluginApplyResult
       }
       default:

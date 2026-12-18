@@ -62,7 +62,7 @@ When the session's agent can be reached, a one-line composer sits under the conv
 | `Cmd/Ctrl+Enter` | Send the text as the agent's next prompt; the draft is cleared on success, kept with the reason on failure |
 | `Alt+Enter` | Steer the agent while it works (only shown when the agent supports it) |
 
-The composer also has a **Send** button, and a **Steer** button when the agent supports steering, which do what `Cmd/Ctrl+Enter` and `Alt+Enter` do. Both are disabled while the box is empty, and clicking them keeps the caret in the box.
+The composer also has a **Send** button, and a **Steer** button when the agent supports steering, which do what `Cmd/Ctrl+Enter` and `Alt+Enter` do. Both are disabled while the box is empty, and clicking them keeps the caret in the box. A prompt sent while Claude is mid-turn waits for the turn to end: it shows as a one-line "Queued — Claude is busy" row in the bar (two at most, then "+N") until it enters, the Send button says it will wait, and a send that never enters becomes an error line with its reason and its text back in an empty draft.
 
 **Syncing** happens at focus boundaries, never per keystroke: the draft is fetched when you focus the composer (and when the tab or window becomes visible or focused) and written when you leave it (blur, tab hidden, window blur, `Esc`). If the draft changed elsewhere while you typed, a "changed elsewhere" marker shows; if both sides changed, the conflict shows both texts and you choose "keep mine" (write over it) or "take theirs" (drop your text). Replaced drafts go to a per-agent history.
 

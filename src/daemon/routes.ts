@@ -8,6 +8,7 @@ import type http from 'node:http'
 import type { Daemon } from './lifecycle.ts'
 import { send, hasCookie, hasBearer, cookieTrouble, type Ctx } from './http.ts'
 import { registerAsks } from './asks.ts'
+import { registerQueue } from './queue.ts'
 import { PROTOCOL } from '../shared/ask-protocol.ts'
 import { BridgeError } from './bridge-error.ts'
 import { IMMUTABLE, etagOf, reply } from './compress.ts'
@@ -259,6 +260,7 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
   }
 
   const asks = registerAsks(d, { hub, store, guard, jsonBody, log: plog, heartbeatMs: o.heartbeatMs })
+  const queue = registerQueue(d, { hub, store, jsonBody, log: plog })
 
   if (bridge) {
     d.tcp.get(new RegExp(`^/api/s/${SID}/draft$`), async ctx => {
@@ -294,10 +296,11 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
     await bridge?.warm?.(match![1]!)
     const prompt = promptInfo(match![1]!)
     const open = asks.open(match![1]!)
-    // the bridge state and the asks change without a push, so they are part of the validator
-    const extra = prompt || open.length ? JSON.stringify([prompt, open.map(a => [a.id, a.state])]) : ''
+    const queued = queue.pending(match![1]!)
+    // the bridge state, the asks and the queued sends change without a push, so they are part of the validator
+    const extra = prompt || open.length || queued.length ? JSON.stringify([prompt, open.map(a => [a.id, a.state]), queued.map(q => q.id)]) : ''
     const tag = extra ? `${idx.seq}.${crypto.createHash('sha1').update(extra).digest('hex').slice(0, 8)}` : String(idx.seq)
-    await reply(req, res, { type: 'application/json', body: JSON.stringify({ ...idx, ...(prompt ? { prompt } : {}), asks: open, protocol: PROTOCOL }), cache: 'no-cache', etag: `"${tag}"` })
+    await reply(req, res, { type: 'application/json', body: JSON.stringify({ ...idx, ...(prompt ? { prompt } : {}), asks: open, queued, protocol: PROTOCOL }), cache: 'no-cache', etag: `"${tag}"` })
   })
 
   // Is the session known to the daemon, and live? There is no session-end signal, so "live" is: its mod pushed since this

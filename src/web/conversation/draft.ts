@@ -15,6 +15,10 @@ export const [elsewhere, setElsewhere] = createSignal(false)
 export const [conflict, setConflict] = createSignal<Conflict | null>(null)
 export const [problem, setProblem] = createSignal<string | null>(null)
 export const [sending, setSending] = createSignal(false)
+/** sends that never entered Claude (dropped or failed), newest last; each says why */
+export interface UnsentNote { id: string; preview: string; reason: string }
+export const [unsent, setUnsent] = createSignal<UnsentNote[]>([])
+export const dismissUnsent = (id: string): void => { setUnsent(l => l.filter(n => n.id !== id)) }
 
 let session: Session | undefined
 let transport: Transport | undefined
@@ -31,9 +35,20 @@ const api = (path: string, init: RequestInit = {}) =>
 export const reachable = (): boolean => !gone() && !!session?.state.prompt?.reachable
 export const canSteer = (): boolean => !!session?.state.prompt?.ops.steer
 
+let offQueue: (() => void) | undefined
 export function initComposer(s: Session, t: Transport): void {
   session = s
   transport = t
+  offQueue?.()
+  // a send that did not enter: say why, and give the words back when the draft has none of its own
+  offQueue = s.onQueueEnded(e => {
+    if (e.state === 'entered') return
+    const preview = (e.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 120)
+    batch(() => {
+      setUnsent(l => [...l.filter(n => n.id !== e.id), { id: e.id, preview, reason: e.reason || (e.state === 'failed' ? 'it failed' : 'it was dropped') }].slice(-5))
+      if (e.text && !text().trim()) { setText(e.text); setElsewhere(false) }
+    })
+  })
   s.onDraft(e => {
     setGone(false)
     if (conflict() || writing !== null) return // a write in flight settles it (its echo or a 409 carries the same news)
@@ -136,6 +151,7 @@ export function installComposerSync(): () => void {
 
 /** Forget everything about the session (the embed's unmount; a mounted conversation starts from a clean composer). */
 export function resetDraft(): void {
-  batch(() => { setText(''); setFocused(false); setElsewhere(false); setConflict(null); setProblem(null); setSending(false); setGone(false) })
+  batch(() => { setText(''); setFocused(false); setElsewhere(false); setConflict(null); setProblem(null); setSending(false); setGone(false); setUnsent([]) })
+  offQueue?.(); offQueue = undefined
   session = undefined; transport = undefined; el = undefined; rev = 0; synced = ''; writing = null
 }

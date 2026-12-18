@@ -323,6 +323,17 @@ describe('answering the bridge', () => {
     c.stop()
   })
 
+  it('tells onSubmit about a submit, not a steer, and a throwing onSubmit does not touch the submit', async () => {
+    const onSubmit = vi.fn(() => { throw new Error('queue down') })
+    const { r, c } = await start({ onSubmit })
+    r.streams[0]!.push(req('d1', 'submit', { agent: 'a', text: 'go' }) + req('d2', 'steer', { agent: 'a', text: 'now' })); await tick()
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    expect(onSubmit).toHaveBeenCalledWith('sess-1', 'go', expect.any(Promise))
+    expect(replies(r)).toHaveLength(2)
+    expect(replies(r).every(m => m.ok && m.result.applied)).toBe(true)
+    c.stop()
+  })
+
   it('submit without text sends what the box holds', async () => {
     const { r, c } = await start()
     r.streams[0]!.push(req('d1', 'submit', { agent: 'a' })); await tick()

@@ -1,7 +1,7 @@
-import { Show, createEffect, onCleanup, onMount } from 'solid-js'
+import { For, Show, createEffect, createSignal, onCleanup, onMount } from 'solid-js'
 import type { Session } from './data/session'
 import { useTransport } from './data/transport'
-import { canSteer, conflict, elsewhere, focused, initComposer, installComposerSync, keepMine, problem, reachable, refresh, registerField, send, sending, setFocused, setText, takeTheirs, text, write } from './draft'
+import { canSteer, conflict, elsewhere, focused, initComposer, installComposerSync, dismissUnsent, keepMine, problem, reachable, refresh, registerField, send, sending, setFocused, setText, takeTheirs, text, unsent, write } from './draft'
 import { scrollToEnd } from './nav'
 import { follow } from './ui'
 import { useLayout } from './layout'
@@ -12,7 +12,60 @@ const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
 export function Composer(p: { session: Session }) {
   initComposer(p.session, useTransport())
   const layout = useLayout()
-  return <Show when={reachable()}><ComposerBox phone={layout() === 'phone'} /></Show>
+  return <Show when={reachable()}><ComposerBox phone={layout() === 'phone'} session={p.session} /></Show>
+}
+
+/** a send that is only a moment in the queue (Claude was idle) never shows: no flicker, no jump of the bar */
+const SHOW_AFTER_MS = 400
+const SHOWN = 2
+
+/**
+ * Sends Claude has not taken yet, and sends that never entered. One line each, ellipsized; at most two of each kind,
+ * the rest as "+N". They sit inside the bar, so --composer-h (and the newest turn above it) follows them.
+ */
+function QueueNotes(p: { session: Session; onWaiting: (n: number) => void }) {
+  const [shown, setShown] = createSignal<ReadonlySet<string>>(new Set())
+  const timers = new Map<string, ReturnType<typeof setTimeout>>()
+  createEffect(() => {
+    const ids = new Set(p.session.state.queued.map(q => q.id))
+    for (const q of p.session.state.queued) {
+      if (shown().has(q.id) || timers.has(q.id)) continue
+      timers.set(q.id, setTimeout(() => { timers.delete(q.id); setShown(s => new Set(s).add(q.id)) }, SHOW_AFTER_MS))
+    }
+    for (const [id, t] of timers) if (!ids.has(id)) { clearTimeout(t); timers.delete(id) }
+  })
+  onCleanup(() => { for (const t of timers.values()) clearTimeout(t) })
+  const visible = () => p.session.state.queued.filter(q => shown().has(q.id))
+  createEffect(() => p.onWaiting(visible().length))
+  return (
+    <>
+      <Show when={visible().length}>
+        <div class="composer-queue" data-testid="composer-queued">
+          <For each={visible().slice(0, SHOWN)}>
+            {(q, i) => (
+              <div class="queue-row" data-testid="queued-send">
+                <span class="queue-text">Queued — Claude is busy · {q.preview}</span>
+                <Show when={i() === SHOWN - 1 && visible().length > SHOWN}><span class="queue-more" data-testid="queued-more">+{visible().length - SHOWN}</span></Show>
+              </div>
+            )}
+          </For>
+        </div>
+      </Show>
+      <Show when={unsent().length}>
+        <div class="composer-queue" data-testid="composer-unsent">
+          <For each={unsent().slice(-SHOWN)}>
+            {n => (
+              <div class="queue-row err" role="alert" data-testid="unsent-send">
+                <span class="queue-text">Not sent — {n.reason}{n.preview ? ` · ${n.preview}` : ''}</span>
+                <button type="button" class="queue-x" aria-label="Dismiss" title="Dismiss" data-testid="unsent-dismiss" onMouseDown={e => e.preventDefault()} onClick={() => dismissUnsent(n.id)}>×</button>
+              </div>
+            )}
+          </For>
+          <Show when={unsent().length > SHOWN}><div class="queue-row err"><span class="queue-more">+{unsent().length - SHOWN} more</span></div></Show>
+        </div>
+      </Show>
+    </>
+  )
 }
 /** The conflict, "changed elsewhere" and error notes: the same on the page and on the phone (compact there). */
 function ComposerNotes() {
@@ -63,7 +116,8 @@ function trackKeyboard(onChange: () => void): () => void {
 }
 
 /** Phone: the bar grows in place, up to 40% of the visible viewport. Page: a third of the window. */
-function ComposerBox(p: { phone: boolean }) {
+function ComposerBox(p: { phone: boolean; session: Session }) {
+  const [waiting, setWaiting] = createSignal(0)
   let root!: HTMLDivElement
   let ta!: HTMLTextAreaElement
   onMount(() => {
@@ -104,6 +158,7 @@ function ComposerBox(p: { phone: boolean }) {
   return (
       <div ref={root} class="composer" classList={{ focused: focused(), sending: sending(), phone: p.phone }} data-testid="composer">
         <ComposerNotes />
+        <QueueNotes session={p.session} onWaiting={setWaiting} />
         <textarea
           ref={ta}
           data-testid="composer-input"
@@ -126,8 +181,9 @@ function ComposerBox(p: { phone: boolean }) {
             <button type="button" class="btn btn-text composer-btn" data-testid="composer-steer" title={`Steer the running turn (Alt+Enter)`} disabled={sending() || !text().trim()}
               onMouseDown={e => e.preventDefault()} onClick={() => void submit('steer')}>Steer</button>
           </Show>
-          <button type="button" class="btn btn-text composer-btn primary" data-testid="composer-send" title={`Send (${mod}+Enter)`} disabled={sending() || !text().trim()}
-            onMouseDown={e => e.preventDefault()} onClick={() => void submit('submit')}>Send</button>
+          <button type="button" class="btn btn-text composer-btn primary" data-testid="composer-send" title={waiting() ? `Claude is busy: this will wait for its turn (${mod}+Enter)` : `Send (${mod}+Enter)`}
+            aria-label={waiting() ? 'Send: waits for Claude' : undefined} data-waiting={waiting() ? '' : undefined} disabled={sending() || !text().trim()}
+            onMouseDown={e => e.preventDefault()} onClick={() => void submit('submit')}>{waiting() ? 'Queue' : 'Send'}</button>
         </div>
       </div>
   )

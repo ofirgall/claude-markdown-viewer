@@ -3,6 +3,7 @@ import { agentKeyFromEnv, createBridgeClient, type Ensured } from './bridge-clie
 import { AskHttpError, createAskClient } from './ask-client'
 import { createAskHooks, type AskHooks } from './ask-hooks'
 import { createDialogTracker, createKeyDelivery } from './ask-keys'
+import { createQueueClient } from './queue-client'
 import { createPusher, mirror, type PostResult, type PusherDeps } from './push'
 
 // Pushes the conversation to the preview daemon (dist/mdp.mjs) over its Unix
@@ -214,6 +215,21 @@ async function readAgentKey($: EngineInterface): Promise<string | undefined> {
 // the Claude process id for the hello name, when this runtime exposes one
 const claudePid: number | undefined = (globalThis as { process?: { pid?: number } }).process?.pid
 
+// ---- queued sends (queue-client.ts): each detached submit is reported to the daemon, so the pages show it waiting
+let queueClient: ReturnType<typeof createQueueClient> | undefined
+function queueOf($: EngineInterface): ReturnType<typeof createQueueClient> {
+  return queueClient ??= createQueueClient({
+    post: async (path, body) => {
+      const r = await $.http.fetch(`http://mdp${path}`, {
+        method: 'POST', socketPath: sockPath(), headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), timeoutMs: 5_000,
+      })
+      return { status: r.status }
+    },
+    now: () => $.clock.now(),
+    log: line => void $.ui.log(`markdown-preview: ${line}`, { to: 'debug' }),
+  })
+}
+
 async function startBridge($: EngineInterface) {
   bridge?.stop()
   const b = createBridgeClient({
@@ -246,6 +262,7 @@ async function startBridge($: EngineInterface) {
       submit: a => $.prompt.submit(a),
     },
     pid: claudePid,
+    onSubmit: (session, text, result) => queueOf($).track(session, text, result),
     log: line => void $.ui.log(`markdown-preview: ${new Date().toISOString()} ${line}`, { to: 'debug' }),
   })
   bridge = b
@@ -337,6 +354,7 @@ export const register: Register = (on, options) => {
 
   on('session.end', async ($, e, next) => {
     await asksOf($)?.client.closeSession(sessionId).catch(() => {}) // the daemon cannot see a session end
+    await queueClient?.endSession(sessionId).catch(() => {})
     bridge?.stop()
     return next(e)
   })
@@ -348,6 +366,7 @@ export const register: Register = (on, options) => {
     if (!loaded.id) return loaded
     if (loaded.id !== sessionId) {
       await asksOf($)?.client.closeSession(sessionId).catch(() => {})
+      await queueClient?.endSession(sessionId).catch(() => {})
       sessionId = loaded.id
       pusher.reset()
       void pusher.request(depsOf($))

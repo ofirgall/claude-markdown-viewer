@@ -4,6 +4,7 @@ import { batch, createEffect, createRoot, type Accessor } from 'solid-js'
 import { createStore, produce, reconcile } from 'solid-js/store'
 import type { Item, SessionIndex, SseEvents, Turn } from '../../../shared/model'
 import type { Ask, AskDone } from '../../../shared/ask-protocol'
+import type { QueueEnded, QueuedSend } from '../../../shared/queue-protocol'
 import { connectEvents, type SseClient, type SseStatus } from './sse'
 import { sameOrigin, type Transport } from './transport'
 
@@ -24,6 +25,8 @@ export interface SessionState {
   prompt: SessionIndex['prompt'] | null
   /** the asks open for the session (open or being delivered), oldest first */
   asks: Ask[]
+  /** the sends Claude has not taken yet (the mod's detached submits), oldest first */
+  queued: QueuedSend[]
 }
 
 export interface Session {
@@ -41,6 +44,8 @@ export interface Session {
   onDraft(fn: (e: SseEvents['draft']) => void): void
   /** Called when an ask closes (an `ask-done`), also for one the page never showed. Replays are not repeated. */
   onAskDone(fn: (e: AskDone) => void): () => void
+  /** Called once for each queued send that ended (entered, dropped or failed). Replays are not repeated. */
+  onQueueEnded(fn: (e: QueueEnded) => void): () => void
   /** Called on every live/turn update. `added` is the number of new messages and tool calls it brought
    * (a new turn counts its prompt too); 0 for in-place changes such as a call finishing. */
   onActivity(fn: (e: { n: number; live: boolean; added: number }) => void): void
@@ -62,11 +67,13 @@ export interface SessionOptions {
 export function createSession(id: string, opts: SessionOptions = {}): Session {
   const transport = opts.transport ?? sameOrigin(id)
   const maxConcurrent = opts.maxConcurrent ?? 6
-  const [state, setState] = createStore<SessionState>({ index: null, status: 'connecting', turns: {}, prompt: null, asks: [] })
+  const [state, setState] = createStore<SessionState>({ index: null, status: 'connecting', turns: {}, prompt: null, asks: [], queued: [] })
   const styleFns: (() => void)[] = []
   const fileFns = new Set<(e: { path: string; hash: string }) => void>()
   const draftFns: ((e: SseEvents['draft']) => void)[] = []
   const askDoneFns = new Set<(e: AskDone) => void>()
+  const queueEndedFns = new Set<(e: QueueEnded) => void>()
+  const endedSends = new Set<string>() // an `ended` replayed on reconnect is not told twice
   const closedAsks = new Set<string>() // an `ask` replayed after its `ask-done` must not reopen it
   const activityFns: ((e: { n: number; live: boolean; added: number }) => void)[] = []
   let sse: SseClient | undefined
@@ -150,8 +157,13 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
     if (first) for (const f of askDoneFns) f(e) // before the ask leaves the state, so a listener can still see which one it was
     setState('asks', state.asks.filter(a => a.id !== e.id))
   }
+  const applyQueue = (e: SseEvents['queue']) => {
+    setState('queued', reconcile(e.pending, { key: 'id' }))
+    if (e.ended && !endedSends.has(e.ended.id)) { endedSends.add(e.ended.id); for (const f of queueEndedFns) f(e.ended) }
+  }
   const applyIndex = (full: SessionIndex) => {
-    const { prompt, asks, ...idx } = full
+    const { prompt, asks, queued, ...idx } = full
+    if (queued) setState('queued', reconcile(queued, { key: 'id' }))
     if (asks) for (const a of asks) applyAsk(a)
     if (prompt) setState('prompt', prompt)
     const prevCount = state.index?.turns.length
@@ -234,6 +246,7 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
           prompt: p => setState('prompt', p),
           ask: applyAsk,
           'ask-done': applyAskDone,
+          queue: applyQueue,
         },
       })
     } catch (e) {
@@ -263,6 +276,7 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
     onFile(fn) { fileFns.add(fn); return () => void fileFns.delete(fn) },
     onDraft: fn => void draftFns.push(fn),
     onAskDone(fn) { askDoneFns.add(fn); return () => void askDoneFns.delete(fn) },
+    onQueueEnded(fn) { queueEndedFns.add(fn); return () => void queueEndedFns.delete(fn) },
     onActivity: fn => void activityFns.push(fn),
     close() {
       closed = true

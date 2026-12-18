@@ -68,6 +68,33 @@ Cmd+Enter or Ctrl+Enter in the composer SHALL submit its text as the agent's nex
 - **WHEN** a submit fails because the agent has a dialog open
 - **THEN** the text stays in the composer and the reason is shown
 
+### Requirement: Queued sends are visible
+A prompt sent from the composer that Claude has not taken yet, because it is mid-turn, SHALL show in the composer as a queued send until it enters, and a send that never enters SHALL show as an error with its reason.
+
+#### Scenario: Sent while Claude works
+- **WHEN** the reader sends a prompt while Claude is in the middle of a turn
+- **THEN** the composer clears, shows one ellipsized line "Queued — Claude is busy" with the start of the prompt, and removes the line when the prompt enters Claude
+
+#### Scenario: Entered at once
+- **WHEN** Claude is idle and takes the prompt within a moment
+- **THEN** no queued line shows
+
+#### Scenario: Many waiting
+- **WHEN** more than two sends are queued
+- **THEN** two lines show, the rest as a count
+
+#### Scenario: Another send while one waits
+- **WHEN** a send is queued and the reader writes another prompt
+- **THEN** the Send button says it will wait for Claude, Steer is still offered, and the queued send stays visible
+
+#### Scenario: Dropped
+- **WHEN** a queued send is refused or its session ends before it enters
+- **THEN** the line becomes an error naming the reason, and the prompt's text returns to the draft if the draft is empty, else the draft is left as it is
+
+#### Scenario: Steer is not queued
+- **WHEN** the reader steers the running turn
+- **THEN** no queued line shows, because the text enters the running turn
+
 ### Requirement: Page keys yield to the composer
 While the composer has focus, the page's navigation and toggle keys SHALL NOT act. Esc SHALL write the draft, leave the composer and return the keys to the page. A page key SHALL focus the composer.
 

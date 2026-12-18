@@ -84,3 +84,5 @@ body.layout-phone .mmd-overlay{background:var(--bg);animation:none}
 body.layout-phone .mermaid-block.mmd-full{width:100vw;height:100dvh;padding:2.8rem .4rem .4rem;border:0;border-radius:0;box-shadow:none;touch-action:none}
 body.layout-phone .mmd-full .mmd-tools button{min-width:2.4rem;height:2.2rem}
 body.layout-phone .mmd-nav{display:none}
+body.layout-phone .queue-row{font-size:.72rem}
+body.layout-phone .queue-x{min-width:32px;min-height:24px}

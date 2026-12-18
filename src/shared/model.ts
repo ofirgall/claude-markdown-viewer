@@ -1,6 +1,7 @@
 // Model types shared by the daemon and the pages (design D3, D4).
 import type { SessionMessage } from './messages.ts'
 import type { Ask, AskDone, Protocol } from './ask-protocol.ts'
+import type { QueueEvent, QueuedSend } from './queue-protocol.ts'
 
 export type CallStatus = 'running' | 'done' | 'failed'
 
@@ -80,6 +81,8 @@ export interface SessionIndex {
   prompt?: { reachable: boolean; ops: Record<'read' | 'fill' | 'submit' | 'steer', 'plugin' | 'editor' | null> }
   /** the session's open asks (GET index only; the daemon's registry, not persisted) */
   asks?: Ask[]
+  /** the sends the mod submitted that Claude has not taken yet, oldest first (GET index only; in memory) */
+  queued?: QueuedSend[]
   /** the daemon's data protocol (GET index only) */
   protocol?: Protocol
 }
@@ -153,6 +156,8 @@ export interface SseEvents {
   ask: Ask
   /** an ask closed: answered on `by`, or ended with `outcome` */
   'ask-done': AskDone
+  /** the session's queued sends changed (queue-protocol.ts) */
+  queue: QueueEvent
   /** theme options or the custom CSS changed: re-link theme.css/custom.css */
   style: Record<string, never>
 }

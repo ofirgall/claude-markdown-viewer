@@ -1,5 +1,6 @@
+import path from 'node:path'
 import { test, expect, type Page } from './test'
-import { makeDirs, rmDirs, startDaemon, type DaemonHandle, type Dirs } from './daemon'
+import { makeDirs, rmDirs, socketPost, startDaemon, type DaemonHandle, type Dirs } from './daemon'
 import { META, Pusher, asst, user } from './fixtures'
 import { editorClient, stubPlugin, type EditorClient, type StubPlugin } from './plugin'
 import { createBridgeStub, type BridgeStub } from './bridge-stub'
@@ -291,4 +292,73 @@ test('Steer button hidden when steering is not supported', async ({ page }) => {
   await start(page)
   await expect(page.getByTestId('composer-send')).toBeVisible()
   await expect(page.getByTestId('composer-steer')).toHaveCount(0)
+})
+
+// ---- queued sends: the mod reports a detached submit over the ingest socket; the composer shows it while Claude is busy
+const queue = (id: string, state: string, extra: Record<string, unknown> = {}) =>
+  socketPost(path.join(d.runDir, 'ingest.sock'), '/queue', { session: SESSION, id, state, at: Date.now(), ...extra })
+
+test('a send waiting for Claude shows as a queued row until it enters, and the Send button says it waits', async ({ page }) => {
+  await start(page, { ops: ['read', 'fill', 'submit', 'steer'] })
+  await expect(page.getByTestId('composer-send')).toHaveText('Send')
+  await queue('q1', 'queued', { text: 'run the full suite and then fix what fails' })
+  const row = page.getByTestId('queued-send')
+  await expect(row).toHaveCount(1)
+  await expect(row).toHaveText('Queued — Claude is busy · run the full suite and then fix what fails')
+  await expect(page.getByTestId('composer-send')).toHaveText('Queue')
+  await expect(page.getByTestId('composer-send')).toHaveAttribute('title', /wait for its turn/)
+  await expect(page.getByTestId('composer-steer')).toBeVisible() // steering stays available
+  expect(await row.evaluate(e => getComputedStyle(e.querySelector('.queue-text')!).textOverflow)).toBe('ellipsis')
+  await expect.poll(() => bottomGap(page)).toBeGreaterThanOrEqual(0) // the newest turn is not under the taller bar
+  await queue('q1', 'entered')
+  await expect(page.getByTestId('composer-queued')).toHaveCount(0)
+  await expect(page.getByTestId('composer-send')).toHaveText('Send')
+  await expect(page.getByTestId('composer-unsent')).toHaveCount(0)
+})
+
+test('a send that enters at once never shows', async ({ page }) => {
+  await start(page)
+  await queue('q1', 'queued', { text: 'quick one' })
+  await queue('q1', 'entered')
+  await page.waitForTimeout(700)
+  await expect(page.getByTestId('composer-queued')).toHaveCount(0)
+})
+
+test('more than two waiting sends show two rows and a +N', async ({ page }) => {
+  await start(page)
+  for (const n of [1, 2, 3, 4]) await queue(`q${n}`, 'queued', { text: `prompt number ${n}` })
+  await expect(page.getByTestId('queued-send')).toHaveCount(2)
+  await expect(page.getByTestId('queued-more')).toHaveText('+2')
+  await expect(page.getByTestId('queued-send').first()).toContainText('prompt number 1') // oldest first
+  await queue('q1', 'entered')
+  await expect(page.getByTestId('queued-more')).toHaveText('+1')
+})
+
+test('a dropped send turns into an error line with its reason, and its text goes back into an empty draft', async ({ page }) => {
+  await start(page)
+  await queue('q1', 'queued', { text: 'my careful prompt' })
+  await expect(page.getByTestId('queued-send')).toHaveCount(1)
+  await queue('q1', 'dropped', { reason: 'blocked by a hook', text: 'my careful prompt' })
+  await expect(page.getByTestId('composer-queued')).toHaveCount(0)
+  const err = page.getByTestId('unsent-send')
+  await expect(err).toHaveText(/Not sent — blocked by a hook · my careful prompt/)
+  await expect(box(page)).toHaveValue('my careful prompt')
+  await page.getByTestId('unsent-dismiss').click()
+  await expect(err).toHaveCount(0)
+})
+
+test('a failed send keeps what the reader has typed since', async ({ page }) => {
+  await start(page)
+  await queue('q1', 'queued', { text: 'old words' })
+  await box(page).fill('something new')
+  await queue('q1', 'failed', { reason: 'boom', text: 'old words' })
+  await expect(page.getByTestId('unsent-send')).toHaveText(/Not sent — boom · old words/)
+  await expect(box(page)).toHaveValue('something new')
+})
+
+test('queued sends are on the index, so a page opened later shows them', async ({ page }) => {
+  await start(page)
+  await queue('q1', 'queued', { text: 'still waiting' })
+  await page.reload()
+  await expect(page.getByTestId('queued-send')).toHaveText(/still waiting/)
 })
