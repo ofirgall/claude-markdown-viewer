@@ -104,7 +104,7 @@ describe('4.1 pages, assets and headers', () => {
   })
 
   it('index: ETag = seq, 304 on If-None-Match, no-cache', async () => {
-    await push({ session: 's1', messages: convo })
+    await push({ session: 's1', messages: convo, ended: true }) // not working, so the tag is the bare seq
     const r = await get('/api/s/s1/index')
     expect(r.status).toBe(200)
     expect(r.headers.etag).toBe('"1"')
@@ -112,7 +112,7 @@ describe('4.1 pages, assets and headers', () => {
     expect((JSON.parse(r.body) as SessionIndex).turnCount).toBe(2)
     const c = await get('/api/s/s1/index', { 'if-none-match': '"1"' })
     expect(c.status).toBe(304)
-    await push({ session: 's1', base: 1, from: 4, messages: [asst('more')] })
+    await push({ session: 's1', base: 1, from: 4, messages: [asst('more')], ended: true })
     expect((await get('/api/s/s1/index', { 'if-none-match': '"1"' })).status).toBe(200)
     expect((await get('/api/s/nope/index')).status).toBe(404)
   })
@@ -424,4 +424,60 @@ describe('4.3 search', () => {
       if (query === 'zzzz') expect(res.total).toBe(0)
     }
   }, 60000)
+})
+
+describe('live-turn: the index says whether Claude is working', () => {
+  const idxOf = async () => JSON.parse((await get('/api/s/s1/index')).body) as SessionIndex & { working?: boolean }
+  // a daemon restart: a new daemon and store over the same session files; nothing has pushed yet
+  async function restart() {
+    routes.close()
+    await d.close()
+    d = await createDaemon({ runDir: path.join(dir, 'r2'), version: '1.0.0', idleMs: 60000 })
+    store = new SessionStore({ root: path.join(dir, 's') })
+    routes = registerRoutes(d, { store, webRoot: web, heartbeatMs: 50, styleMs: 50, fileMs: 40 })
+  }
+
+  it('is true mid-turn after a push and false once the push is ended', async () => {
+    await push({ session: 's1', messages: convo })
+    expect((await idxOf()).working).toBe(true)
+    await push({ session: 's1', base: 1, from: 4, messages: [asst('live reply')], ended: true })
+    expect((await idxOf()).working).toBe(false)
+  })
+
+  it('is false for an unsealed session that has not pushed since the daemon started', async () => {
+    await push({ session: 's1', messages: convo })
+    await restart()
+    expect((await idxOf()).turns.at(-1)!.sealed).toBe(false)
+    expect((await idxOf()).working).toBe(false)
+    const c = await sse('/api/s/s1/events?since=0')
+    await c.wait(e => e.some(x => x.event === 'index'))
+    expect(c.events.find(e => e.event === 'index')!.data.working).toBe(false)
+    c.close()
+  })
+
+  it('does not serve a 304 once working has flipped', async () => {
+    await push({ session: 's1', messages: convo })
+    const a = await get('/api/s/s1/index')
+    expect(JSON.parse(a.body).working).toBe(true)
+    expect((await get('/api/s/s1/index', { 'if-none-match': a.headers.etag! })).status).toBe(304)
+    await restart() // same seq, working flips to false
+    const b = await get('/api/s/s1/index', { 'if-none-match': a.headers.etag! })
+    expect(b.status).toBe(200)
+    expect(JSON.parse(b.body).working).toBe(false)
+    expect(b.headers.etag).not.toBe(a.headers.etag)
+  })
+
+  it('emits an index event when the first push after a restart flips working without an index change', async () => {
+    await push({ session: 's1', messages: convo })
+    await restart()
+    const c = await sse('/api/s/s1/events')
+    await c.wait(e => e.length >= 1)
+    const r = await push({ session: 's1', base: 1, from: 4, messages: [asst('live reply')] }) // identical tail: no index change
+    expect((r.json as any).changed.index).toBe(false)
+    await c.wait(e => e.some(x => x.event === 'index'))
+    const ev = c.events.find(x => x.event === 'index')!
+    expect(ev.data.working).toBe(true)
+    expect(ev.id).toBe(String((r.json as any).seq))
+    c.close()
+  })
 })

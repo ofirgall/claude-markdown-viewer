@@ -271,3 +271,52 @@ export function createPusher() {
     get acked() { return acked },
   }
 }
+
+/** The reply being streamed in the current step, not yet in the transcript. */
+export interface Draft {
+  turnId: string
+  /** the content block being streamed (TurnStepTextChunk.index) */
+  block: number
+  /** that block's text so far */
+  text: string
+}
+
+/**
+ * The messages with the streamed draft as a trailing assistant message. The
+ * engine records a response's content blocks one by one, each when the next
+ * starts, and never the block still streaming: so the draft is only that block,
+ * and it is dropped once the transcript's last message already holds its text
+ * (design D2, observed in task 1.1).
+ */
+export function withDraft(messages: readonly Msg[], draft: Draft | undefined): readonly Msg[] {
+  if (!draft || !draft.text) return messages
+  const last = messages[messages.length - 1]
+  if (last && last.role === 'assistant' && last.text === draft.text) return messages
+  return [...messages, { role: 'assistant', text: draft.text, toolUses: [] }]
+}
+
+export interface ThrottleDeps {
+  now: () => number
+  /** run `f` after `ms`; returns a canceller */
+  after: (f: () => void, ms: number) => () => void
+}
+
+/**
+ * Leading and trailing throttle: the first poke fires at once, pokes inside
+ * the window collapse into one trailing fire at the window's end.
+ */
+export function createThrottle(fire: () => void, ms: number, deps: ThrottleDeps) {
+  let last = -Infinity
+  let cancelTimer: (() => void) | undefined
+  const run = () => { cancelTimer = undefined; last = deps.now(); fire() }
+  return {
+    poke() {
+      if (cancelTimer) return
+      const wait = last + ms - deps.now()
+      if (wait <= 0) run()
+      else cancelTimer = deps.after(run, wait)
+    },
+    /** drop a pending trailing fire and reopen the window */
+    cancel() { cancelTimer?.(); cancelTimer = undefined; last = -Infinity },
+  }
+}

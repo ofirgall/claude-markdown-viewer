@@ -2873,13 +2873,24 @@ function registerRoutes(d, o) {
 	const chains = /* @__PURE__ */ new Map();
 	const optionsSeen = /* @__PURE__ */ new Map();
 	const pushed = /* @__PURE__ */ new Set();
+	const withLive = (id, idx) => {
+		const last = idx.turns[idx.turns.length - 1];
+		return {
+			...idx,
+			working: !!last && !last.sealed && pushed.has(id)
+		};
+	};
+	const lastWorking = /* @__PURE__ */ new Map();
 	async function emitChanges(id, seq, ch) {
 		const idx = await store.index(id);
 		if (!idx) return;
 		const opts = JSON.stringify(idx.options);
 		const styleChanged = optionsSeen.has(id) && optionsSeen.get(id) !== opts;
 		optionsSeen.set(id, opts);
-		if (ch.index) hub.emit(id, seq, "index", idx);
+		const live = withLive(id, idx);
+		const flipped = live.working !== (lastWorking.get(id) ?? false);
+		lastWorking.set(id, !!live.working);
+		if (ch.index || flipped) hub.emit(id, seq, "index", live);
 		for (const n of ch.turns) {
 			const t = idx.turns[n - 1];
 			if (t) hub.emit(id, seq, "turn", {
@@ -3137,16 +3148,18 @@ function registerRoutes(d, o) {
 		const prompt = promptInfo(match[1]);
 		const open = asks.open(match[1]);
 		const queued = queue.pending(match[1]);
-		const extra = prompt || open.length || queued.length ? JSON.stringify([
+		const served = withLive(match[1], idx);
+		const extra = prompt || open.length || queued.length || served.working ? JSON.stringify([
 			prompt,
 			open.map((a) => [a.id, a.state]),
-			queued.map((q) => q.id)
+			queued.map((q) => q.id),
+			served.working
 		]) : "";
 		const tag = extra ? `${idx.seq}.${crypto.createHash("sha1").update(extra).digest("hex").slice(0, 8)}` : String(idx.seq);
 		await reply(req, res, {
 			type: "application/json",
 			body: JSON.stringify({
-				...idx,
+				...served,
 				...prompt ? { prompt } : {},
 				asks: open,
 				queued,
@@ -3255,7 +3268,7 @@ function registerRoutes(d, o) {
 		const since = num(url.searchParams.get("since")) ?? num(req.headers["last-event-id"] ?? null);
 		await hub.subscribe(id, since, idx.seq, req, res, async (s) => {
 			const cur = await store.index(id);
-			const out = [frame("index", cur, cur.seq)];
+			const out = [frame("index", withLive(id, cur), cur.seq)];
 			for (const t of cur.turns) if (t.sealed && t.rev > s) out.push(frame("turn", {
 				n: t.n,
 				rev: t.rev

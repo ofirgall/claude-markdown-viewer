@@ -132,13 +132,23 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
   const optionsSeen = new Map<string, string>()
   const pushed = new Set<string>() // sessions whose mod pushed since this daemon started (status.live)
 
+  // `working` is derived, never stored: the newest turn is unsealed and the session's mod pushed since this daemon started
+  const withLive = (id: string, idx: SessionIndex): SessionIndex => {
+    const last = idx.turns[idx.turns.length - 1]
+    return { ...idx, working: !!last && !last.sealed && pushed.has(id) }
+  }
+  const lastWorking = new Map<string, boolean>() // what pages were last told, to catch a flip the index signature misses
+
   async function emitChanges(id: string, seq: number, ch: ChangeSummary) {
     const idx = await store.index(id)
     if (!idx) return
     const opts = JSON.stringify(idx.options)
     const styleChanged = optionsSeen.has(id) && optionsSeen.get(id) !== opts
     optionsSeen.set(id, opts)
-    if (ch.index) hub.emit(id, seq, 'index', idx)
+    const live = withLive(id, idx)
+    const flipped = live.working !== (lastWorking.get(id) ?? false)
+    lastWorking.set(id, !!live.working)
+    if (ch.index || flipped) hub.emit(id, seq, 'index', live)
     for (const n of ch.turns) {
       const t = idx.turns[n - 1]
       if (t) hub.emit(id, seq, 'turn', { n, rev: t.rev })
@@ -298,9 +308,10 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
     const open = asks.open(match![1]!)
     const queued = queue.pending(match![1]!)
     // the bridge state, the asks and the queued sends change without a push, so they are part of the validator
-    const extra = prompt || open.length || queued.length ? JSON.stringify([prompt, open.map(a => [a.id, a.state]), queued.map(q => q.id)]) : ''
+    const served = withLive(match![1]!, idx)
+    const extra = prompt || open.length || queued.length || served.working ? JSON.stringify([prompt, open.map(a => [a.id, a.state]), queued.map(q => q.id), served.working]) : ''
     const tag = extra ? `${idx.seq}.${crypto.createHash('sha1').update(extra).digest('hex').slice(0, 8)}` : String(idx.seq)
-    await reply(req, res, { type: 'application/json', body: JSON.stringify({ ...idx, ...(prompt ? { prompt } : {}), asks: open, queued, protocol: PROTOCOL }), cache: 'no-cache', etag: `"${tag}"` })
+    await reply(req, res, { type: 'application/json', body: JSON.stringify({ ...served, ...(prompt ? { prompt } : {}), asks: open, queued, protocol: PROTOCOL }), cache: 'no-cache', etag: `"${tag}"` })
   })
 
   // Is the session known to the daemon, and live? There is no session-end signal, so "live" is: its mod pushed since this
@@ -374,7 +385,7 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
     const since = num(url.searchParams.get('since')) ?? num((req.headers['last-event-id'] as string | undefined) ?? null)
     await hub.subscribe(id, since, idx.seq, req, res, async s => {
       const cur = (await store.index(id)) as SessionIndex
-      const out = [frame('index', cur, cur.seq)]
+      const out = [frame('index', withLive(id, cur), cur.seq)]
       for (const t of cur.turns) {
         if (t.sealed && t.rev > s) out.push(frame('turn', { n: t.n, rev: t.rev }, cur.seq))
         else if (!t.sealed) {

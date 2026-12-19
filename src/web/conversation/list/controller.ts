@@ -403,6 +403,9 @@ export function createListController(session: Session): ListController {
     scrollToTurn: (n, o = {}) => goTo(n, o, true),
     scrollToEnd(o = {}) {
       pending = null
+      // asking to follow outranks a key or wheel just before it: while its intent window ran, the page settling shorter
+      // (a clamp) read as the reader scrolling up and turned follow straight back off
+      intentUntil = 0
       followOn()
       pin(o.behavior === 'smooth')
     },
@@ -418,6 +421,9 @@ export function createListController(session: Session): ListController {
     scheduleHash,
     count: () => secs.size,
     userScroll: intent,
+    // disarmed, and the click that asked is no scroll of the reader: the page settling (turns re-measured, the anchor
+    // correcting, the end coming back into view) must not turn follow back on
+    stopFollow() { followOff(); armed = false; pending = null; intentUntil = 0 },
     onLayout: fn => void layoutFns.push(fn),
     started: () => started,
     mountedTurns: () => [...secs.values()].filter(s => s.mounted()).map(s => s.n),

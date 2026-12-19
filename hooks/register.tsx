@@ -4,7 +4,7 @@ import { AskHttpError, createAskClient } from './ask-client'
 import { createAskHooks, type AskHooks } from './ask-hooks'
 import { createDialogTracker, createKeyDelivery } from './ask-keys'
 import { createQueueClient } from './queue-client'
-import { createPusher, mirror, type PostResult, type PusherDeps } from './push'
+import { createPusher, createThrottle, mirror, withDraft, type Draft, type PostResult, type PusherDeps } from './push'
 
 // Pushes the conversation to the preview daemon (dist/mdp.mjs) over its Unix
 // socket: the mod diffs $.session.messages() against what the daemon has
@@ -177,9 +177,11 @@ const optionsOf = () => {
 // `$` is only ever used as $.noun.event(...) inside a hook, so each hook
 // builds the pusher's dependencies from its own handle.
 const pusher = createPusher()
+const DRAFT_PUSH_MS = 400 // design D3
+let draft: Draft | undefined // the streamed reply of the main loop's current step
 const depsOf = ($: EngineInterface): PusherDeps => ({
   session: async () => sessionId,
-  messages: async () => (await $.session.messages()).map(mirror),
+  messages: async () => withDraft((await $.session.messages()).map(mirror), draft),
   meta: async force => readMeta($, force),
   options: optionsOf,
   version: () => pluginVersion,
@@ -353,6 +355,8 @@ export const register: Register = (on, options) => {
   })
 
   on('session.end', async ($, e, next) => {
+    draft = undefined
+    await pusher.request(depsOf($), { ended: true }).catch(() => {}) // seal the live turn: a closed session is not working
     await asksOf($)?.client.closeSession(sessionId).catch(() => {}) // the daemon cannot see a session end
     await queueClient?.endSession(sessionId).catch(() => {})
     bridge?.stop()
@@ -362,9 +366,13 @@ export const register: Register = (on, options) => {
   // /resume, /clear, /branch, /rewind: session.end for the old conversation, then this, and no session.start.
   // Bind the new id, push it, and register it with the bridge again (session.end stopped the client).
   on('session.load', async ($, e, next) => {
+    // the old conversation, read before the swap, so its seal never carries the new one's messages
+    const before = sessionId ? await $.session.messages().then(m => m.map(mirror), () => undefined) : undefined
     const loaded = await next(e)
     if (!loaded.id) return loaded
     if (loaded.id !== sessionId) {
+      draft = undefined
+      if (before) await pusher.request({ ...depsOf($), messages: async () => before }, { ended: true }).catch(() => {}) // a no-op when session.end sealed it
       await asksOf($)?.client.closeSession(sessionId).catch(() => {})
       await queueClient?.endSession(sessionId).catch(() => {})
       sessionId = loaded.id
@@ -403,6 +411,7 @@ export const register: Register = (on, options) => {
 
   on('tool.call', async ($, e, next) => {
     void asksOf($)?.hooks.flush()
+    void pusher.request(depsOf($)) // the call shows as running
     try {
       return await next(e)
     } finally {
@@ -444,7 +453,53 @@ export const register: Register = (on, options) => {
 
   on('turn.start', async ($, e, next) => {
     void asksOf($)?.hooks.flush() // closings an interrupt made fail
-    return next(e)
+    const started = await next(e)
+    if (e.agentId === undefined) void pusher.request(depsOf($)) // the prompt shows at once
+    return started
+  })
+
+  // The reply as it streams: text chunks feed a draft message, pushed at most every 400 ms.
+  // Chunks are only read, never altered.
+  on('turn.step', async function* ($, e, next) {
+    if (e.agentId !== undefined) return yield* next(e)
+    // the previous step's tool results are recorded by now (not yet when tool.call's hook returns): show them done
+    if (e.index > 0) void pusher.request(depsOf($))
+    const push = createThrottle(() => void pusher.request(depsOf($)), DRAFT_PUSH_MS, {
+      now: () => Date.now(),
+      // the engine's clock; a plain timer if it refuses (as it does for a moment after an interrupt)
+      after: (f, ms) => {
+        let live = true
+        const fire = () => { if (live) f() }
+        $.clock.sleep(ms).then(fire, () => {
+          const t = (globalThis as { setTimeout?: (f: () => void, ms: number) => unknown }).setTimeout
+          if (t) t(fire, ms)
+          else fire()
+        })
+        return () => { live = false }
+      },
+    })
+    const mine: Draft = { turnId: e.turnId, block: -1, text: '' }
+    const stream = next(e)
+    try {
+      for await (const c of stream) {
+        if (c.kind === 'text' && c.text) {
+          // a new block: the one before is (about to be) recorded, so the draft starts over
+          if (c.index !== mine.block) { mine.block = c.index; mine.text = '' }
+          draft = mine
+          mine.text += c.text
+          push.poke()
+        } else if ((c.kind === 'thinking' || c.kind === 'tool') && mine.text) {
+          mine.text = '' // thinking or a tool call began: the text block before it is recorded
+          mine.block = -1
+        }
+        yield c
+      }
+      return await stream.result
+    } finally {
+      push.cancel()
+      if (draft === mine) draft = undefined
+      void pusher.request(depsOf($)) // the step is over: the recorded message replaces the draft
+    }
   })
 
   on('turn.complete', async ($, e, next) => {

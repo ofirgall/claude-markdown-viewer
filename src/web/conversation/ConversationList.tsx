@@ -79,6 +79,18 @@ function TurnCounter() {
   )
 }
 
+/** "Working…" at the end of the list while the index says Claude is in a turn (live-turn D6). In normal flow, so following keeps it in view. */
+function WorkingIndicator(p: { session: Session }) {
+  return (
+    <Show when={p.session.state.index?.working}>
+      <div class="working" role="status" aria-live="polite" data-testid="working">
+        <span class="working-spin" aria-hidden="true" />
+        <span>Working…</span>
+      </div>
+    </Show>
+  )
+}
+
 function List(p: { session: Session; turns: IndexTurn[] }) {
   const ctrl = createListController(p.session)
   onCleanup(() => ctrl.dispose())
@@ -90,6 +102,7 @@ function List(p: { session: Session; turns: IndexTurn[] }) {
   return (
     <>
       <For each={p.turns}>{t => <Section entry={t} ctrl={ctrl} session={p.session} />}</For>
+      <WorkingIndicator session={p.session} />
       <Show when={p.turns.length === 0}><div class="status-msg">No messages yet.</div></Show>
     </>
   )

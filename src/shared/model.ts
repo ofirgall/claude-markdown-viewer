@@ -85,6 +85,11 @@ export interface SessionIndex {
   queued?: QueuedSend[]
   /** the daemon's data protocol (GET index only) */
   protocol?: Protocol
+  /**
+   * Claude is in a turn: the newest turn is unsealed and the session's mod pushed since this daemon started.
+   * Set only on served copies (GET index, `index` events, the fresh replay); never stored. Absent: not working.
+   */
+  working?: boolean
 }
 
 /** A piece of a turn's text; item is the index into Turn.items, -1 for the prompt. */

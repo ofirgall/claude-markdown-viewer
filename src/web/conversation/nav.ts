@@ -18,6 +18,8 @@ export interface ListNav {
   count(): number
   /** Mark the scroll about to happen as the reader's own (keys/wheel drivers): moving away from the end turns follow off. */
   userScroll(): void
+  /** Follow off by the reader's choice (button, key): stays off until they scroll back to the end themselves. */
+  stopFollow(): void
 }
 
 let impl: ListNav | undefined
@@ -35,6 +37,7 @@ export const scrollToTop = (o?: ScrollOpts): void => impl?.scrollToTop(o)
 /** Follow on scrolls to the end; follow off just stops following. */
 export function setFollow(on: boolean): void {
   if (on) scrollToEnd()
+  else if (impl) impl.stopFollow()
   else setFollowSignal(false)
 }
 export const toggleFollow = (): void => setFollow(!follow())

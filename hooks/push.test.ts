@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createPusher, emptyAcked, hashMsg, mirror, planPush, type Msg, type PostResult, type PushBody } from './push'
+import { createPusher, createThrottle, emptyAcked, hashMsg, mirror, planPush, withDraft, type Msg, type PostResult, type PushBody } from './push'
 
 const u = (text: string): Msg => ({ role: 'user', text, toolUses: [] })
 const a = (text: string, toolUses: Msg['toolUses'] = []): Msg => ({ role: 'assistant', text, toolUses })
@@ -235,5 +235,94 @@ describe('createPusher', () => {
     await h.pusher.request()
     expect(bodies).toHaveLength(1)
     expect(h.pusher.acked.seq).toBe(1)
+  })
+})
+
+describe('withDraft', () => {
+  const draft = (text: string) => ({ turnId: 't', block: 0, text })
+  it('appends the streaming block as an assistant message', () => {
+    expect(withDraft([u('hi')], draft('wri'))).toEqual([u('hi'), a('wri')])
+  })
+  it('keeps the earlier recorded blocks and adds the streaming one after them', () => {
+    // the engine records a block when the next starts: an empty thinking message, then text before a tool
+    const msgs = [u('hi'), a(''), a('first block')]
+    expect(withDraft(msgs, draft('second'))).toEqual([...msgs, a('second')])
+  })
+  it('drops it once the transcript already holds the same text', () => {
+    const msgs = [u('hi'), a('wrote')]
+    expect(withDraft(msgs, draft('wrote'))).toBe(msgs)
+  })
+  it('ignores empty text and no draft', () => {
+    const msgs = [u('hi')]
+    expect(withDraft(msgs, draft(''))).toBe(msgs)
+    expect(withDraft(msgs, undefined)).toBe(msgs)
+  })
+  it('a draft replaces itself in the diff when the real message lands', () => {
+    const acked = ackAll(withDraft([u('hi')], draft('wri')) as Msg[])
+    const p = planPush(acked, { session: 's', messages: [u('hi'), a('written')] })
+    expect(p.body.from).toBe(1)
+    expect(p.body.messages).toEqual([a('written')])
+  })
+})
+
+describe('createThrottle', () => {
+  const fake = () => {
+    let t = 0
+    const timers: { at: number; f: () => void; dead: boolean }[] = []
+    return {
+      now: () => t,
+      after: (f: () => void, ms: number) => { const x = { at: t + ms, f, dead: false }; timers.push(x); return () => { x.dead = true } },
+      advance(ms: number) {
+        const end = t + ms
+        for (;;) {
+          const n = timers.filter(x => !x.dead && x.at <= end).sort((p, q) => p.at - q.at)[0]
+          if (!n) break
+          t = n.at; n.dead = true; n.f()
+        }
+        t = end
+      },
+    }
+  }
+  it('fires at once, then once more at the end of the window', () => {
+    const c = fake(); let n = 0
+    const th = createThrottle(() => { n++ }, 400, c)
+    th.poke(); expect(n).toBe(1)
+    c.advance(100); th.poke(); th.poke(); expect(n).toBe(1)
+    c.advance(299); expect(n).toBe(1)
+    c.advance(1); expect(n).toBe(2)
+    c.advance(1000); expect(n).toBe(2)
+  })
+  it('a poke after a quiet window fires at once', () => {
+    const c = fake(); let n = 0
+    const th = createThrottle(() => { n++ }, 400, c)
+    th.poke(); c.advance(500); th.poke(); expect(n).toBe(2)
+  })
+  it('cancel drops the trailing fire', () => {
+    const c = fake(); let n = 0
+    const th = createThrottle(() => { n++ }, 400, c)
+    th.poke(); th.poke(); th.cancel(); c.advance(1000); expect(n).toBe(1)
+  })
+})
+
+describe('seal on leave', () => {
+  it('an ended push for the old id goes out before the new id is bound', async () => {
+    let id = 'old'
+    const posts: { session: string; ended?: boolean }[] = []
+    const deps = (msgs: Msg[]) => ({
+      session: async () => id,
+      messages: async () => msgs,
+      meta: async () => undefined,
+      options: () => ({}),
+      version: () => '1',
+      post: async (b: PushBody): Promise<PostResult> => { posts.push({ session: b.session, ended: b.ended }); return { status: 200, seq: posts.length } },
+      reensure: async () => {},
+      log: () => {},
+    })
+    const p = createPusher()
+    await p.request(deps([u('hi')]))
+    await p.request(deps([u('hi')]), { ended: true })
+    id = 'new'; p.reset()
+    await p.request(deps([u('yo')]))
+    expect(posts.map(x => [x.session, !!x.ended])).toEqual([['old', false], ['old', true], ['new', false]])
   })
 })
