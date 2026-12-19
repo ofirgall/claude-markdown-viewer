@@ -4,6 +4,9 @@ import { AskHttpError, createAskClient } from './ask-client'
 import { createAskHooks, type AskHooks } from './ask-hooks'
 import { createDialogTracker, createKeyDelivery } from './ask-keys'
 import { createQueueClient } from './queue-client'
+import { ControlHttpError, createControlClient } from './control-client'
+import { createControls } from './controls'
+import { createModeKeys } from './mode-keys'
 import { createPusher, createThrottle, mirror, withDraft, type Draft, type PostResult, type PusherDeps } from './push'
 
 // Pushes the conversation to the preview daemon (dist/mdp.mjs) over its Unix
@@ -263,6 +266,10 @@ async function startBridge($: EngineInterface) {
       fill: a => $.prompt.fill(a),
       submit: a => $.prompt.submit(a),
     },
+    command: {
+      names: async () => (await $.command.list()).map(c => c.name),
+      run: a => $.command.run(a),
+    },
     pid: claudePid,
     onSubmit: (session, text, result) => queueOf($).track(session, text, result),
     log: line => void $.ui.log(`markdown-preview: ${new Date().toISOString()} ${line}`, { to: 'debug' }),
@@ -321,6 +328,84 @@ function asksOf($: EngineInterface): { hooks: AskHooks; client: NonNullable<type
   return { hooks: askHooks, client: askClient, dialogs }
 }
 
+
+// ---- session controls (control-client.ts, controls.ts, mode-keys.ts): Stop, mode, model, effort, thinking and the command
+// list, served to the daemon over the ingest socket's control stream. Built like the asks: from a context that lives as long
+// as the session, since the stream outlives the hook.
+const afterOf = ($: EngineInterface) => (f: () => void, ms: number): (() => void) => {
+  let live = true
+  const fire = () => { if (live) f() }
+  $.clock.sleep(ms).then(fire, () => {
+    // the engine's clock refuses for a moment after an interrupt: a plain timer then
+    const t = (globalThis as { setTimeout?: (f: () => void, ms: number) => unknown }).setTimeout
+    if (t) t(fire, ms)
+    else fire()
+  })
+  return () => { live = false }
+}
+
+let controlsCtx: { client: ReturnType<typeof createControlClient>; controls: ReturnType<typeof createControls> } | undefined
+
+function controlsOf($: EngineInterface): NonNullable<typeof controlsCtx> | undefined {
+  if (!runDir) return undefined // session.start has not run: the daemon's socket is unknown
+  if (controlsCtx) return controlsCtx
+  const log = (line: string) => void $.ui.log(`markdown-preview: ${new Date().toISOString()} ${line}`, { to: 'debug' })
+  const post = async (path: string, body: unknown) => {
+    const r = await $.http.fetch(`http://mdp${path}`, {
+      method: 'POST', socketPath: sockPath(), headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), timeoutMs: 5_000,
+    })
+    return { status: r.status }
+  }
+  const keys = createModeKeys({
+    agent: () => agentKey,
+    version: () => bridge?.version(),
+    rpc: (op, args) => bridge ? bridge.rpc(op, args) : Promise.reject(new Error('no bridge')),
+    sleep: (ms, signal) => $.clock.sleep(ms, { signal }),
+    log,
+  })
+  let controls: ReturnType<typeof createControls> | undefined
+  const client = createControlClient({
+    post,
+    wait: async function* (path, signal) {
+      const feed = $.http.stream(`http://mdp${path}`, { socketPath: sockPath(), timeoutMs: 600_000 }, { signal })
+      for await (const piece of feed) if (piece.text) yield piece.text
+      const end = await feed.result
+      if (!end.ok) throw new ControlHttpError(end.status)
+    },
+    sleep: (ms, signal) => $.clock.sleep(ms, { signal }),
+    now: () => $.clock.now(),
+    reensure: async () => { await ensureDaemon($) },
+    handle: relay => controls!.handle(relay),
+    onConnect: () => controls?.reconnected(),
+    log,
+  })
+  controls = createControls({
+    engine: {
+      sessionInfo: async () => {
+        const st = (await $.session.info()).state
+        return { status: st?.status ?? 'idle', ...(st?.waitingFor ? { waitingFor: st.waitingFor } : {}) }
+      },
+      model: () => $.session.model(),
+      cwd: () => $.session.cwd(),
+      mode: async () => { const { value } = await $.state.get({ plugin: 'engine', key: 'mode' }); return value },
+      configList: () => $.config.list(),
+      configSet: a => $.config.set(a),
+      commandRun: a => $.command.run(a),
+      commandList: () => $.command.list(),
+      abort: turnId => $.turn.abort({ turnId }),
+      settings: async () => (await $.settings.read()) as Record<string, unknown>,
+    },
+    keys,
+    session: () => sessionId,
+    reportState: (session, state) => client.reportState(session, state),
+    reportCommands: (session, commands) => client.reportCommands(session, commands),
+    after: afterOf($),
+    closeAsks: session => void asksOf($)?.hooks.turnEnded(session, 'stopped'),
+    log,
+  })
+  return (controlsCtx = { client, controls })
+}
+
 export const register: Register = (on, options) => {
   settings = options ?? {}
   on('session.start', async ($, e, next) => {
@@ -351,6 +436,8 @@ export const register: Register = (on, options) => {
     void pusher.request(depsOf($))
     asksOf($) // built here, from a context that lives as long as the session
     await startBridge($).catch(err => $.ui.log(`markdown-preview: prompt bridge: ${String(err)}`, { to: 'debug' }))
+    const c = controlsOf($)
+    if (c) { c.controls.reset(); c.client.bind(sessionId); void c.controls.sendCommands() }
     return started
   })
 
@@ -360,6 +447,7 @@ export const register: Register = (on, options) => {
     await asksOf($)?.client.closeSession(sessionId).catch(() => {}) // the daemon cannot see a session end
     await queueClient?.endSession(sessionId).catch(() => {})
     bridge?.stop()
+    controlsCtx?.client.unbind() // the daemon's controls for this session become unavailable
     return next(e)
   })
 
@@ -380,7 +468,30 @@ export const register: Register = (on, options) => {
       void pusher.request(depsOf($))
     }
     await startBridge($).catch(err => $.ui.log(`markdown-preview: prompt bridge: ${String(err)}`, { to: 'debug' }))
+    const c = controlsOf($)
+    if (c) { c.controls.reset(); c.client.bind(loaded.id); c.controls.schedule(true); void c.controls.sendCommands() }
     return loaded
+  })
+
+  // the controls follow the engine: the mode (also from the terminal's Shift+Tab), /config, a model switch, and commands
+  on('state.set', { plugin: 'engine', key: 'mode' }, async ($, e, next) => {
+    const r = await next(e)
+    controlsOf($)?.controls.noteMode(e.value)
+    return r
+  })
+  on('config.set', async ($, e, next) => {
+    const r = await next(e)
+    controlsOf($)?.controls.configChanged()
+    return r
+  })
+  on('classic.PostModelSwitch', async ($, e, next) => {
+    const r = await next(e)
+    controlsOf($)?.controls.configChanged()
+    return r
+  })
+  // after any command: the command list may have changed (/reload-plugins), and some commands change the controls
+  on('command.run', async ($, e, next) => {
+    try { return await next(e) } finally { controlsOf($)?.controls.commandRan(e.command) }
   })
 
   on('command.run', { command: COMMAND }, async ($, e) => {
@@ -454,6 +565,7 @@ export const register: Register = (on, options) => {
   on('turn.start', async ($, e, next) => {
     void asksOf($)?.hooks.flush() // closings an interrupt made fail
     const started = await next(e)
+    controlsOf($)?.controls.turnStart(e)
     if (e.agentId === undefined) void pusher.request(depsOf($)) // the prompt shows at once
     return started
   })
@@ -462,6 +574,7 @@ export const register: Register = (on, options) => {
   // Chunks are only read, never altered.
   on('turn.step', async function* ($, e, next) {
     if (e.agentId !== undefined) return yield* next(e)
+    controlsOf($)?.controls.turnStep(e) // the effort in force
     // the previous step's tool results are recorded by now (not yet when tool.call's hook returns): show them done
     if (e.index > 0) void pusher.request(depsOf($))
     const push = createThrottle(() => void pusher.request(depsOf($)), DRAFT_PUSH_MS, {
@@ -504,6 +617,7 @@ export const register: Register = (on, options) => {
 
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
+    controlsOf($)?.controls.turnComplete(e)
     if (e.agentId === undefined) {
       void asksOf($)?.hooks.turnEnded(sessionId, 'turn-ended')
       void pusher.request(depsOf($), { ended: true })

@@ -3,6 +3,11 @@ import { asst, user } from './fixtures'
 import type { SessionMessage } from '../src/shared/messages'
 import { bigSession } from './fixtures/big'
 import { atBottom, headerH, open, settle, setup, teardown, topOf, type Ctx } from './list-helpers'
+import path from 'node:path'
+import { startDaemon } from './daemon'
+import { createBridgeStub, type BridgeStub } from './bridge-stub'
+import { stubPlugin } from './plugin'
+import { createControlStub, type ControlStub } from './control-stub'
 
 let c: Ctx
 test.beforeEach(async () => { c = await setup() })
@@ -315,4 +320,69 @@ test('holding j, d, ] and turn keys on a 2 MB session cause no long task over 50
   await settle(page, 600)
   const long = await page.evaluate(() => (window as any).__long as number[])
   expect(long.filter(d => d > 50)).toEqual([])
+})
+
+// ---- the session controls' keys (composer-controls 12.4, U16): a bridge stub for the field and a stand-in mod on the control channel
+test.describe('control keys', () => {
+  let stub: BridgeStub
+  let ctl: ControlStub
+  test.beforeEach(async ({ page }) => {
+    // the daemon must find the bridge when it starts: restart it in the same dirs with the stub's bridge.json in place
+    await c.d.kill()
+    stub = await createBridgeStub({ dir: c.dirs.bridgeDir })
+    c.d = await startDaemon(c.dirs, { webRoot: path.join(c.dirs.base, 'web') })
+    await open(page, c, session(), '#turn-5')
+    await settle(page, 600)
+    stubPlugin(stub, 'list-1', ['read', 'fill', 'submit'])
+    ctl = createControlStub(c.d, 'list-1')
+    await ctl.connect()
+    await expect(page.getByTestId('mode-chip')).toBeVisible()
+  })
+  test.afterEach(async () => { await ctl.disconnect(); await stub.dispose() })
+
+  test('m, ArrowDown, Enter requests the next mode; Esc gives the focus back to the chip', async ({ page }) => {
+    await page.keyboard.press('m')
+    await expect(page.getByTestId('mode-picker')).toBeVisible()
+    await expect(page.getByTestId('mode-opt-default')).toBeFocused()
+    await page.keyboard.press('ArrowDown')
+    await expect(page.getByTestId('mode-opt-acceptEdits')).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('mode-picker')).toHaveCount(0)
+    await expect(page.getByTestId('mode-chip')).toHaveText('Accept edits', { timeout: 5000 })
+    expect(ctl.requests.map(r => [r.op, r.args.value])).toEqual([['mode', 'acceptEdits']])
+    await page.keyboard.press('m')
+    await expect(page.getByTestId('mode-picker')).toHaveAttribute('role', 'menu')
+    await expect(page.getByTestId('mode-opt-acceptEdits')).toHaveAttribute('role', 'menuitemradio')
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('mode-picker')).toHaveCount(0)
+    await expect(page.getByTestId('mode-chip')).toBeFocused()
+    await page.keyboard.press('M')
+    await expect(page.getByTestId('model-picker')).toBeVisible()
+    await expect(page.getByTestId('model-opt-opus')).toBeFocused()
+    await expect(page.getByTestId('thinking-switch')).toHaveAttribute('role', 'switch')
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('model-chip')).toBeFocused()
+  })
+
+  test('the page keys stand down while a picker is open; m typed in the composer is text', async ({ page }) => {
+    await page.keyboard.press('m')
+    await expect(page.getByTestId('mode-picker')).toBeVisible()
+    const before = await y(page)
+    await page.keyboard.down('j')
+    await settle(page, 400)
+    await page.keyboard.up('j')
+    expect(await y(page)).toBe(before)
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('i')
+    await expect(page.getByTestId('composer-input')).toBeFocused()
+    await page.keyboard.type('mM')
+    await expect(page.getByTestId('composer-input')).toHaveValue('mM')
+    await expect(page.getByTestId('mode-picker')).toHaveCount(0)
+    await expect(page.getByTestId('model-picker')).toHaveCount(0)
+    // the chips follow the field in the tab order
+    await page.keyboard.press('Tab')
+    await expect(page.getByTestId('mode-chip')).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(page.getByTestId('model-chip')).toBeFocused()
+  })
 })

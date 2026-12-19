@@ -13,7 +13,7 @@ import type { SseEvents } from '../shared/model.ts'
 export const RING = 256
 export type EventName = keyof SseEvents
 
-// `ask`, `ask-done` and `queue` ride the session's current seq without raising it (an ask is not an ingest), so a client
+// `ask`, `ask-done`, `queue` and `controls` ride the session's current seq without raising it (an ask is not an ingest), so a client
 // that reconnects with since == that seq would miss one emitted after it last looked. They are replayed at
 // seq >= since instead of > since; the page applies them by id, so seeing one twice changes nothing.
 interface Entry { seq: number; frame: string; sticky: boolean }
@@ -40,7 +40,7 @@ export class SseHub {
     // a session seen first through a push: what came before is not replayable
     const r = this.ring(session, seq - 1)
     const f = frame(name, data, seq)
-    r.entries.push({ seq, frame: f, sticky: name === 'ask' || name === 'ask-done' || name === 'queue' })
+    r.entries.push({ seq, frame: f, sticky: name === 'ask' || name === 'ask-done' || name === 'queue' || name === 'controls' })
     const max = this.opts.ring ?? RING
     while (r.entries.length > max) r.floor = Math.max(r.floor, r.entries.shift()!.seq)
     for (const c of r.clients) c.write(f)

@@ -13,6 +13,9 @@ export const BACKOFF_MS = [1000, 2000, 5000] as const
 /** the bridge ends a stream at 50 s (SPEC 7.3); one that ended well before that was cut */
 export const STREAM_FULL_MS = 45_000
 
+/** `/name args`: the name has no whitespace or slash; the arguments are everything after the first whitespace run, newlines included */
+const SLASH = /^\/([^\s/]+)(?:\s+([\s\S]*))?$/
+
 /** The agent key from the environment, in SPEC 5.2's order (the first match wins). */
 export function agentKeyFromEnv(env: Record<string, string | undefined>): string | undefined {
   if (env.AGENTS_BRIDGE_AGENT) return env.AGENTS_BRIDGE_AGENT
@@ -42,6 +45,15 @@ export interface BridgeDeps {
     read: () => Promise<{ text: string; cursor: number }>
     fill: (a: { text: string; mode: 'replace' }) => Promise<{ isFilled: boolean; refusal?: string }>
     submit: (a: { text: string; wait?: boolean }) => Promise<unknown>
+  }
+  /**
+   * The session's slash commands (composer-controls D6): a submit or steer of `/name args` runs the command as the person
+   * typing it would, through `$.command.run`, which waits for idle. Without it, text goes to `prompt.submit` as before.
+   */
+  command?: {
+    /** the names `$.command.list()` gives */
+    names: () => Promise<string[]>
+    run: (a: { command: string; args: string }) => Promise<unknown>
   }
   /** told about each detached submit (not steer: it enters the running turn), so the pages can show it waiting; never awaited */
   onSubmit?: (session: string, text: string, result: Promise<unknown>) => void
@@ -112,6 +124,7 @@ export function createBridgeClient(deps: BridgeDeps) {
       case 'submit':
       case 'steer': {
         const text = given ?? (await deps.prompt.read()).text
+        if (deps.command && text.startsWith('/')) return slash(text)
         // resolves only once the turn has run: accepted here, so reply now (SPEC 8.8)
         const result = deps.prompt.submit(op === 'steer' ? { text, wait: false } : { text })
         detach(result, op)
@@ -121,6 +134,20 @@ export function createBridgeClient(deps: BridgeDeps) {
       default:
         throw new Error(`unknown op ${op}`)
     }
+  }
+
+  /** D6: a leading `/` is a command (run it) or a refusal; `$.prompt.submit` would throw on it */
+  async function slash(text: string): Promise<PluginApplyResult> {
+    const m = SLASH.exec(text)
+    if (!m) return { applied: false, reason: 'starts with / but is not a command' }
+    const name = m[1]!
+    const known = await deps.command!.names()
+    if (!known.includes(name)) return { applied: false, reason: `unknown command /${name}` }
+    // a steer is a submit here: a command waits for idle. Resolves once it has run: accepted now, so reply now (SPEC 8.8)
+    const result = deps.command!.run({ command: name, args: m[2] ?? '' })
+    detach(result, 'command')
+    try { deps.onSubmit?.(deps.sessionId, text, Promise.resolve(result)) } catch (e) { log(`queue report failed: ${String(e)}`) }
+    return { applied: true }
   }
 
   async function reply(c: Conn, id: unknown, ok: boolean, payload: unknown): Promise<void> {

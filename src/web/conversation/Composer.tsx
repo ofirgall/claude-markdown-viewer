@@ -1,18 +1,31 @@
 import { For, Show, createEffect, createSignal, onCleanup, onMount } from 'solid-js'
 import type { Session } from './data/session'
 import { useTransport } from './data/transport'
-import { canSteer, conflict, elsewhere, focused, initComposer, installComposerSync, dismissUnsent, keepMine, problem, reachable, refresh, registerField, send, sending, setFocused, setText, takeTheirs, text, unsent, write } from './draft'
+import { canSteer, conflict, elsewhere, focused, initComposer, installComposerSync, dismissUnsent, keepMine, problem, reachable, refresh, registerField, send, sending, setFocused, setText, setTextAt, takeTheirs, text, unsent, write } from './draft'
 import { scrollToEnd } from './nav'
 import { follow } from './ui'
 import { useLayout } from './layout'
+import { isStopKey } from './keys'
+import { canControl, controlError, controlsOpen, confirming, dismissControlError, initControls, openSurface, setConfirming, setOpenSurface, setStopping, showStop, stop } from './controls/state'
+import { ModeBadge, ModeChip, ModelChip } from './controls/ControlChips'
+import { StopButton } from './controls/StopButton'
+import { Surface } from './controls/Surface'
+import { ConfirmMode, ModePicker } from './controls/ModePicker'
+import { ModelPicker } from './controls/ModelPicker'
+import { CompleteList, CompleteLive, LIST_ID, optionId } from './complete/CompleteList'
+import { choose, closeList, commandHint, highlight, initComplete, listOpen, move, update } from './complete/state'
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
 
 /** Pinned under the list, outside the virtual scroller. Its height is published as --composer-h, which the list's bottom padding adds. */
 export function Composer(p: { session: Session }) {
-  initComposer(p.session, useTransport())
+  const transport = useTransport()
   const layout = useLayout()
-  return <Show when={reachable()}><ComposerBox phone={layout() === 'phone'} session={p.session} /></Show>
+  initComposer(p.session, transport)
+  initControls(p.session, transport, layout() === 'phone' ? 'phone' : 'desktop')
+  initComplete(transport)
+  // the bar shows for a reachable agent (the field), and also for a session whose controls work without one (U14: Stop and the chips)
+  return <Show when={reachable() || canControl() || showStop()}><ComposerBox phone={layout() === 'phone'} session={p.session} /></Show>
 }
 
 /** a send that is only a moment in the queue (Claude was idle) never shows: no flicker, no jump of the bar */
@@ -92,6 +105,14 @@ function ComposerNotes() {
       <Show when={problem()}>
         <div class="composer-note err" role="alert" data-testid="composer-error">{problem()}</div>
       </Show>
+      <Show when={controlError()}>
+        {e => (
+          <div class="composer-note err control-note" role="alert" data-testid="control-error">
+            <span>{e().text}</span>
+            <button type="button" class="queue-x" aria-label="Dismiss" title="Dismiss" data-testid="control-error-dismiss" onMouseDown={ev => ev.preventDefault()} onClick={dismissControlError}>×</button>
+          </div>
+        )}
+      </Show>
     </>
   )
 }
@@ -119,20 +140,21 @@ function trackKeyboard(onChange: () => void): () => void {
 function ComposerBox(p: { phone: boolean; session: Session }) {
   const [waiting, setWaiting] = createSignal(0)
   let root!: HTMLDivElement
-  let ta!: HTMLTextAreaElement
-  onMount(() => {
-    registerField(ta)
-    onCleanup(installComposerSync())
-    onCleanup(() => registerField(undefined))
-  })
+  let ta: HTMLTextAreaElement | undefined
+  const field = () => reachable()
   const grow = () => {
+    if (!ta) return
     ta.style.height = 'auto'
     const room = p.phone ? (window.visualViewport?.height ?? window.innerHeight) * 0.4 : window.innerHeight / 3
     ta.style.maxHeight = `${room}px`
     ta.style.height = `${Math.min(ta.scrollHeight, room)}px`
   }
-  createEffect(() => { if (p.phone) onCleanup(trackKeyboard(() => queueMicrotask(() => ta && grow()))) })
-  createEffect(() => { text(); focused(); queueMicrotask(() => ta && grow()) })
+  createEffect(() => { if (p.phone) onCleanup(trackKeyboard(() => queueMicrotask(grow))) })
+  createEffect(() => { text(); focused(); queueMicrotask(grow) })
+  // "Stopping…" lasts until the turn ends (Stop hides) or the request fails
+  createEffect(() => { if (!showStop()) setStopping(false) })
+  // the controls going away (the mod ended) closes a picker or the confirmation
+  createEffect(() => { if (!canControl()) { setOpenSurface(null); setConfirming(null) } })
 
   // the list's bottom inset follows this element's height; in follow mode the newest line stays in view
   const ro = new ResizeObserver(() => {
@@ -143,48 +165,138 @@ function ComposerBox(p: { phone: boolean; session: Session }) {
   onMount(() => ro.observe(root))
   onCleanup(() => { ro.disconnect(); document.documentElement.style.removeProperty('--composer-h') })
 
+  /** the word around the caret decides the autocomplete (complete/state.ts); no caret (a selection, or no focus): none */
+  const sync = () => {
+    if (!ta) return
+    const at = document.activeElement === ta && ta.selectionStart === ta.selectionEnd ? ta.selectionStart : null
+    update(ta.value, at)
+  }
+  const pick = (i?: number) => {
+    if (!ta) return
+    const ed = choose(ta.value, i)
+    if (!ed) return
+    setTextAt(ed.text, ed.caret)
+    grow()
+    sync()
+  }
+  const NAV = new Set(['ArrowUp', 'ArrowDown', 'Enter', 'Tab', 'Escape'])
   const onKey = (e: KeyboardEvent) => {
     if (e.isComposing) return
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); void write(); ta.blur(); return }
+    // Cmd/Ctrl+. stops Claude's turn; the text and the focus stay (U3). Esc keeps its own job.
+    if (isStopKey(e)) { e.preventDefault(); e.stopPropagation(); void stop(); return }
+    // an open list takes ↑/↓, Enter and Tab (choose) and Esc (close the list only); Cmd/Ctrl+Enter still sends as typed (U12)
+    if (listOpen() && !e.altKey && !e.metaKey && !e.ctrlKey) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); move(e.key === 'ArrowDown' ? 1 : -1); return }
+      if ((e.key === 'Enter' && !e.shiftKey) || (e.key === 'Tab' && !e.shiftKey)) { e.preventDefault(); pick(); return }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeList(); return }
+    }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); void write(); ta?.blur(); return }
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send('submit') }
     else if (e.key === 'Enter' && e.altKey) { e.preventDefault(); if (canSteer()) void send('steer') }
   }
   // a sent prompt ends editing on the phone: the bar collapses and the conversation follows
   const submit = async (mode: 'submit' | 'steer') => {
     await send(mode)
-    if (p.phone && !problem() && !text()) { ta.blur(); scrollToEnd() }
+    if (p.phone && !problem() && !text()) { ta?.blur(); scrollToEnd() }
   }
   const mod = isMac ? '⌘' : 'Ctrl'
+  const title = () => p.session.state.index?.title || p.session.state.index?.meta?.title || ''
+  // a `/name …` text: the command's description as the hint and "Run" on Send, or a note when the session has no such command (U10)
+  const hint = () => (field() ? commandHint(text()) : null)
+  const known = () => !!hint()?.entry
   return (
-      <div ref={root} class="composer" classList={{ focused: focused(), sending: sending(), phone: p.phone }} data-testid="composer">
+      <div ref={root} class="composer" classList={{ focused: focused(), sending: sending(), phone: p.phone, 'no-field': !field(), 'pop-open': controlsOpen() || listOpen() }} data-testid="composer">
         <ComposerNotes />
+        <Show when={hint() && !hint()!.entry && !listOpen()}>
+          <div class="composer-note cmd-unknown" data-testid="command-unknown"><code>/{hint()!.name}</code> is not a command of this session</div>
+        </Show>
+        <Show when={p.phone && focused() && known() && !listOpen()}>
+          <div class="composer-note cmd-hint" data-testid="command-hint">{hint()!.entry!.description}</div>
+        </Show>
         <QueueNotes session={p.session} onWaiting={setWaiting} />
-        <textarea
-          ref={ta}
-          data-testid="composer-input"
-          rows="1"
-          spellcheck={false}
-          placeholder={p.phone ? 'Write the next prompt' : 'Write the next prompt (i)'}
-          aria-label="Next prompt"
-          value={text()}
-          onInput={e => { setText(e.currentTarget.value); grow() }}
-          onFocus={() => { setFocused(true); void refresh() }}
-          onBlur={() => { setFocused(false); void write() }}
-          onKeyDown={onKey}
-        />
-        <div class="composer-row">
-          <div class="composer-hint" data-testid="composer-hint">
-            <Show when={focused()}>{mod}+Enter send{canSteer() ? ` · Alt+Enter steer` : ''} · Esc leave</Show>
+        {/* the shared zones (design "The composer's layout"): [lead] field [trail]; prompt-attachments puts its attach button in the lead */}
+        <Show when={field()}>
+          <Field phone={p.phone} grow={grow} onKey={onKey} sync={sync} nav={NAV} setRef={el => { ta = el }} />
+          <Show when={listOpen()}><CompleteList composer={root} field={() => ta?.parentElement ?? undefined} phone={p.phone} onChoose={pick} /></Show>
+          <CompleteLive />
+        </Show>
+        <div class="composer-row" classList={{ 'has-tools': canControl() }}>
+          {/* attach (prompt-attachments), then the mode and model chips; hidden on the phone's collapsed bar (the badge stands in) */}
+          <div class="composer-tools">
+            <Show when={canControl()}><ModeChip short={p.phone} /><ModelChip /></Show>
           </div>
-          {/* mousedown is kept from taking the focus, so the box keeps its caret and the draft isn't written mid-click */}
-          <Show when={canSteer()}>
-            <button type="button" class="btn btn-text composer-btn" data-testid="composer-steer" title={`Steer the running turn (Alt+Enter)`} disabled={sending() || !text().trim()}
-              onMouseDown={e => e.preventDefault()} onClick={() => void submit('steer')}>Steer</button>
+          <div class="composer-hint" data-testid="composer-hint">
+            <Show when={field() && focused()}>
+              <Show when={known()} fallback={<>{mod}+Enter send{canSteer() ? ` · Alt+Enter steer` : ''} · Esc leave</>}>
+                <span class="cmd-hint-text" data-testid="command-hint"><b>/{hint()!.name}</b> {hint()!.entry!.description}</span>
+              </Show>
+            </Show>
+          </div>
+          <Show when={!p.phone || !field()}><StopButton isMac={isMac} phone={p.phone} /></Show>
+          <Show when={field()}>
+            {/* mousedown is kept from taking the focus, so the box keeps its caret and the draft isn't written mid-click */}
+            <Show when={canSteer()}>
+              <button type="button" class="btn btn-text composer-btn" data-testid="composer-steer" title={`Steer the running turn (Alt+Enter)`} disabled={sending() || !text().trim()}
+                onMouseDown={e => e.preventDefault()} onClick={() => void submit('steer')}>Steer</button>
+            </Show>
+            <button type="button" class="btn btn-text composer-btn primary" data-testid="composer-send"
+              title={known() ? `Run /${hint()!.name} (${mod}+Enter)` : waiting() ? `Claude is busy: this will wait for its turn (${mod}+Enter)` : `Send (${mod}+Enter)`}
+              aria-label={known() ? `Run /${hint()!.name}` : waiting() ? 'Send: waits for Claude' : undefined} data-waiting={waiting() ? '' : undefined} disabled={sending() || !text().trim()}
+              onMouseDown={e => e.preventDefault()} onClick={() => void submit('submit')}>{known() ? 'Run' : waiting() ? 'Queue' : 'Send'}</button>
           </Show>
-          <button type="button" class="btn btn-text composer-btn primary" data-testid="composer-send" title={waiting() ? `Claude is busy: this will wait for its turn (${mod}+Enter)` : `Send (${mod}+Enter)`}
-            aria-label={waiting() ? 'Send: waits for Claude' : undefined} data-waiting={waiting() ? '' : undefined} disabled={sending() || !text().trim()}
-            onMouseDown={e => e.preventDefault()} onClick={() => void submit('submit')}>{waiting() ? 'Queue' : 'Send'}</button>
         </div>
+        <Show when={canControl() && openSurface()} keyed>
+          {o => (
+            <Surface kind={o.kind} label={o.kind === 'mode' ? 'Permission mode' : 'Model settings'} composer={root}>
+              <Show when={o.kind === 'mode'} fallback={<ModelPicker />}><ModePicker /></Show>
+            </Surface>
+          )}
+        </Show>
+        <Show when={canControl() && confirming()} keyed>{_ => <ConfirmMode title={title()} />}</Show>
       </div>
+  )
+}
+
+/** The field's row: `.composer-lead`, the textarea, `.composer-trail` (phone: the mode badge while collapsed, then Stop). */
+function Field(p: { phone: boolean; grow: () => void; onKey: (e: KeyboardEvent) => void; sync: () => void; nav: Set<string>; setRef: (el: HTMLTextAreaElement | undefined) => void }) {
+  let ta!: HTMLTextAreaElement
+  onMount(() => {
+    p.setRef(ta)
+    registerField(ta)
+    onCleanup(installComposerSync())
+    onCleanup(() => { registerField(undefined); p.setRef(undefined) })
+  })
+  return (
+    <div class="composer-field">
+      <div class="composer-lead" />
+      <textarea
+        ref={ta}
+        data-testid="composer-input"
+        rows="1"
+        spellcheck={false}
+        placeholder={p.phone ? 'Write the next prompt' : 'Write the next prompt (i)'}
+        aria-label="Next prompt"
+        // the combobox of the autocomplete (U12): the list is its listbox, the highlighted row its active descendant
+        role={canControl() ? 'combobox' : undefined}
+        aria-multiline={canControl() ? 'true' : undefined}
+        aria-autocomplete={canControl() ? 'list' : undefined}
+        aria-expanded={canControl() ? (listOpen() ? 'true' : 'false') : undefined}
+        aria-controls={canControl() ? LIST_ID : undefined}
+        aria-activedescendant={listOpen() ? optionId(highlight()) : undefined}
+        value={text()}
+        onInput={e => { setText(e.currentTarget.value); p.grow(); p.sync() }}
+        onFocus={() => { setFocused(true); void refresh(); p.sync() }}
+        onBlur={() => { setFocused(false); p.sync(); void write() }}
+        onKeyDown={p.onKey}
+        onKeyUp={e => { if (!p.nav.has(e.key)) p.sync() }}
+        onClick={p.sync}
+      />
+      <div class="composer-trail">
+        <Show when={p.phone}>
+          <Show when={canControl() && !focused()}><ModeBadge /></Show>
+          <StopButton isMac={isMac} phone />
+        </Show>
+      </div>
+    </div>
   )
 }

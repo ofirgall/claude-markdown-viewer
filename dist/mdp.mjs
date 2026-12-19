@@ -281,7 +281,7 @@ async function acquire(server, sockPath) {
 // src/shared/ask-protocol.ts
 var PROTOCOL$1 = {
 	major: 1,
-	minor: 0
+	minor: 1
 };
 var ASK_KINDS = [
 	"question",
@@ -750,7 +750,7 @@ var publicTurn = ({ n, rev, sealed, prompt, failed, counts, items }) => ({
 	counts,
 	items
 });
-function buildIndex(s) {
+function buildIndex$1(s) {
 	return {
 		id: s.id,
 		seq: s.seq,
@@ -1018,7 +1018,7 @@ var SessionStore = class {
 	}
 	async index(id) {
 		const l = await this.get(id);
-		return l && buildIndex(l.state);
+		return l && buildIndex$1(l.state);
 	}
 	/** A turn: the live one from memory, a sealed one from the LRU or disk. With `rev`, that revision if it is on disk. */
 	async turn(id, n, rev) {
@@ -1118,7 +1118,7 @@ var SessionStore = class {
 		await writeAtomic(join(dir, "live.msgs.json"), JSON.stringify(state.tail));
 		const { tail: _t, live: _l, ...saved } = state;
 		await writeAtomic(join(dir, "state.json"), JSON.stringify(saved));
-		await writeAtomic(join(dir, "index.json"), JSON.stringify(buildIndex(state)));
+		await writeAtomic(join(dir, "index.json"), JSON.stringify(buildIndex$1(state)));
 	}
 	async sealedTurn(id, n, rev) {
 		const key = `${id}/${n}.${rev}`;
@@ -1620,7 +1620,7 @@ var SseHub = class {
 		r.entries.push({
 			seq,
 			frame: f,
-			sticky: name === "ask" || name === "ask-done" || name === "queue"
+			sticky: name === "ask" || name === "ask-done" || name === "queue" || name === "controls"
 		});
 		const max = this.opts.ring ?? 256;
 		while (r.entries.length > max) r.floor = Math.max(r.floor, r.entries.shift().seq);
@@ -2085,19 +2085,6 @@ function registerQueue(d, o) {
 	});
 	return { pending: list };
 }
-// src/daemon/bridge-error.ts
-var BridgeError = class BridgeError extends Error {
-	code;
-	data;
-	constructor(code, message, data) {
-		super(message);
-		this.code = code;
-		this.data = data;
-	}
-	static from(e) {
-		return new BridgeError(e.code, e.message, e.data);
-	}
-};
 // src/daemon/compress.ts
 var gzip = promisify(zlib.gzip);
 var brotli = promisify(zlib.brotliCompress);
@@ -2140,6 +2127,855 @@ async function reply(req, res, r) {
 	res.writeHead(r.status ?? 200, headers);
 	res.end(req.method === "HEAD" ? void 0 : body);
 }
+// src/shared/controls-protocol.ts
+/** Shift+Tab order, as measured on Claude Code 2.1.353. `bypassPermissions` and `auto` may be missing from a session's cycle. */
+var CYCLE = [
+	"default",
+	"acceptEdits",
+	"plan",
+	"bypassPermissions",
+	"auto"
+];
+/** Modes that a request must confirm explicitly (`confirm: true`). */
+var needsConfirm = (m) => m === "bypassPermissions" || m === "auto";
+var isMode = (v) => typeof v === "string" && CYCLE.includes(v);
+/** `/Users/x/work/p` → `~/work/p` (the form `meta.workspace` uses). */
+function tildePath(abs, home) {
+	if (home && (abs === home || abs.startsWith(home.endsWith("/") ? home : home + "/"))) return "~" + abs.slice(home.length);
+	return abs;
+}
+/** The state as pages may see it: the absolute `cwd` never leaves the daemon. */
+function publicControls(s, home, epoch) {
+	return {
+		...s,
+		cwd: tildePath(s.cwd, home),
+		...epoch !== void 0 ? { epoch } : {}
+	};
+}
+/** HTTP status per code (D2). The 409 ones carry the current `state`. */
+var CONTROL_ERROR_STATUS = {
+	unavailable: 503,
+	timeout: 504,
+	bad_value: 400,
+	busy: 409,
+	confirm_required: 409,
+	mode_unavailable: 409,
+	locked: 409,
+	unsupported: 409
+};
+var SURFACES = ["desktop", "phone"];
+/** Validate a `POST /controls` body. A bad shape is `bad_value`; the daemon checks `confirm_required` on the result. */
+function parseControlsBody(b) {
+	const from = b.from === void 0 ? void 0 : SURFACES.includes(b.from) ? b.from : null;
+	if (from === null) return {
+		ok: false,
+		message: "from must be desktop or phone"
+	};
+	const f = from ? { from } : {};
+	switch (b.key) {
+		case "mode":
+			if (!isMode(b.value)) return {
+				ok: false,
+				message: "value is not a mode"
+			};
+			if (b.confirm !== void 0 && b.confirm !== true) return {
+				ok: false,
+				message: "confirm must be true when present"
+			};
+			return {
+				ok: true,
+				body: {
+					key: "mode",
+					value: b.value,
+					...b.confirm ? { confirm: true } : {},
+					...f
+				}
+			};
+		case "model":
+		case "effort":
+			if (typeof b.value !== "string" || !b.value || b.value.length > 100) return {
+				ok: false,
+				message: "value must be a non-empty string"
+			};
+			return {
+				ok: true,
+				body: {
+					key: b.key,
+					value: b.value,
+					...f
+				}
+			};
+		case "thinking":
+			if (typeof b.value !== "boolean") return {
+				ok: false,
+				message: "value must be true or false"
+			};
+			return {
+				ok: true,
+				body: {
+					key: "thinking",
+					value: b.value,
+					...f
+				}
+			};
+		default: return {
+			ok: false,
+			message: "key must be mode, model, effort or thinking"
+		};
+	}
+}
+var DEDUP_MS = 6e4;
+var DEDUP_MAX = 200;
+var STATUSES = [
+	"busy",
+	"waiting",
+	"idle"
+];
+var SOURCES = [
+	"builtin",
+	"plugin",
+	"user",
+	"mcp"
+];
+var REQUEST_ID = /^[A-Za-z0-9._:@-]{1,200}$/;
+var hash = (s) => crypto.createHash("sha1").update(s).digest("hex").slice(0, 12);
+function registerControls(d, o) {
+	const SID = "([A-Za-z0-9][A-Za-z0-9._-]{0,127})";
+	const home = o.home ?? os.homedir();
+	const now = o.now ?? Date.now;
+	const recs = /* @__PURE__ */ new Map();
+	const pending = /* @__PURE__ */ new Map();
+	const rec = (s) => {
+		let r = recs.get(s);
+		if (!r) recs.set(s, r = { fresh: true });
+		return r;
+	};
+	const live = (r) => !!r?.stream && !r.stream.destroyed && !r.stream.writableEnded;
+	let lastEpoch = 0;
+	const nextEpoch = () => lastEpoch = Math.max(now(), lastEpoch + 1);
+	const view = (s) => {
+		const r = recs.get(s);
+		if (!live(r)) return { available: false };
+		return r.state ? {
+			available: true,
+			epoch: r.epoch,
+			state: publicControls(r.state, home, r.epoch)
+		} : {
+			available: true,
+			epoch: r.epoch
+		};
+	};
+	let chain = Promise.resolve();
+	const changed = (s) => {
+		const r = recs.get(s);
+		if (live(r) && r.state?.cwd?.startsWith("/")) o.paths.setRoot(s, r.state.cwd);
+		else o.paths.clearRoot(s);
+		const v = view(s);
+		const sig = JSON.stringify(v);
+		if ((r?.lastView ?? JSON.stringify({ available: false })) === sig) return;
+		if (r) r.lastView = sig;
+		chain = chain.then(async () => {
+			const seq = (await o.store.index(s))?.seq ?? 0;
+			o.hub.emit(s, seq, "controls", v);
+		}).catch(() => {});
+	};
+	const applyState = (s, st) => {
+		const r = rec(s);
+		if (!r.fresh && r.state && st.rev <= r.state.rev) return false;
+		r.state = st;
+		r.fresh = false;
+		changed(s);
+		return true;
+	};
+	const failPending = (s, kind) => {
+		for (const [id, p] of pending) if (p.session === s) {
+			clearTimeout(p.timer);
+			pending.delete(id);
+			p.resolve({ kind });
+		}
+	};
+	const relay = (s, op, args, timeoutMs = o.timeoutMs ?? 1e4) => new Promise((resolve) => {
+		const r = recs.get(s);
+		if (!live(r)) return resolve({ kind: "unavailable" });
+		const id = crypto.randomUUID();
+		const timer = setTimeout(() => {
+			pending.delete(id);
+			resolve({ kind: "timeout" });
+		}, timeoutMs);
+		pending.set(id, {
+			session: s,
+			resolve,
+			timer
+		});
+		const line = {
+			id,
+			op,
+			args
+		};
+		r.stream.write(JSON.stringify(line) + "\n", (err) => {
+			if (!err) return;
+			const p = pending.get(id);
+			if (p) {
+				clearTimeout(p.timer);
+				pending.delete(id);
+				p.resolve({ kind: "unavailable" });
+			}
+		});
+	});
+	d.sock.get("/control/wait", (ctx) => {
+		d.touch();
+		const s = ctx.url.searchParams.get("session");
+		if (!isSessionId(s)) return send(ctx.res, 400, {
+			error: "bad_request",
+			message: "session is required"
+		});
+		const r = rec(s);
+		const old = r.stream;
+		r.stream = ctx.res;
+		r.epoch = nextEpoch();
+		r.fresh = true;
+		if (old && old !== ctx.res && !old.writableEnded) old.end();
+		ctx.res.writeHead(200, {
+			"content-type": "application/x-ndjson",
+			"cache-control": "no-store"
+		});
+		ctx.res.flushHeaders();
+		o.log(`control stream opened session=${s}${old ? " (replaced the older)" : ""}`);
+		ctx.res.once("close", () => {
+			const cur = recs.get(s);
+			if (!cur || cur.stream !== ctx.res) return;
+			cur.stream = void 0;
+			cur.state = void 0;
+			cur.commands = void 0;
+			cur.fresh = true;
+			failPending(s, "unavailable");
+			o.log(`control stream closed session=${s}`);
+			changed(s);
+		});
+		changed(s);
+	});
+	d.sock.post(new RegExp(`^/control/([A-Za-z0-9._:@-]{1,200})/result$`), async (ctx) => {
+		d.touch();
+		const b = await o.jsonBody(ctx);
+		if (!b) return;
+		const id = ctx.match[1];
+		const bad = () => send(ctx.res, 400, {
+			error: "bad_request",
+			message: "session and ok are required; ok:false needs error.code"
+		});
+		if (typeof b.session !== "string" || typeof b.ok !== "boolean") return bad();
+		const err = b.error;
+		if (!b.ok && (!err || typeof err.code !== "string" || !(err.code in CONTROL_ERROR_STATUS))) return bad();
+		const p = pending.get(id);
+		if (!p || p.session !== b.session) return send(ctx.res, 200, {
+			ok: true,
+			accepted: false
+		});
+		clearTimeout(p.timer);
+		pending.delete(id);
+		p.resolve({
+			kind: "result",
+			result: b
+		});
+		send(ctx.res, 200, {
+			ok: true,
+			accepted: true
+		});
+	});
+	d.sock.post("/controls", async (ctx) => {
+		d.touch();
+		const b = await o.jsonBody(ctx);
+		if (!b) return;
+		const st = b.state;
+		const m = st?.mode;
+		if (typeof b.session !== "string" || !isSessionId(b.session) || !st || typeof st !== "object" || typeof st.rev !== "number" || !STATUSES.includes(st.status) || !m || !isMode(m.value) || typeof st.cwd !== "string" || !st.model || !st.effort) return send(ctx.res, 400, {
+			error: "bad_request",
+			message: "session and a controls state are required"
+		});
+		send(ctx.res, 200, {
+			ok: true,
+			changed: applyState(b.session, st)
+		});
+	});
+	d.sock.post("/commands", async (ctx) => {
+		d.touch();
+		const b = await o.jsonBody(ctx);
+		if (!b) return;
+		if (typeof b.session !== "string" || !isSessionId(b.session) || !Array.isArray(b.commands)) return send(ctx.res, 400, {
+			error: "bad_request",
+			message: "session and commands are required"
+		});
+		const list = [];
+		for (const c of b.commands) {
+			if (!c || typeof c.name !== "string" || !c.name || typeof c.source !== "string" || !SOURCES.includes(c.source)) continue;
+			list.push({
+				name: c.name,
+				description: typeof c.description === "string" ? c.description : "",
+				source: c.source,
+				...typeof c.plugin === "string" ? { plugin: c.plugin } : {}
+			});
+		}
+		const r = rec(b.session);
+		const rev = hash(JSON.stringify(list));
+		r.commands = {
+			list,
+			rev,
+			at: now()
+		};
+		send(ctx.res, 200, {
+			ok: true,
+			rev
+		});
+	});
+	const known = async (s) => !!await o.store.index(s) || recs.has(s);
+	const optBody = async (ctx) => {
+		const chunks = [];
+		for await (const c of ctx.req) chunks.push(c);
+		const t = Buffer.concat(chunks).toString("utf8");
+		if (!t.trim()) return {};
+		try {
+			const v = JSON.parse(t);
+			if (v && typeof v === "object" && !Array.isArray(v)) return v;
+		} catch {}
+		send(ctx.res, 400, {
+			error: "bad_request",
+			message: "bad json"
+		});
+	};
+	const pub = (s, session) => s ? publicControls(s, home, session ? recs.get(session)?.epoch : void 0) : void 0;
+	const errBody = (code, message, state, session) => ({
+		error: code,
+		message,
+		...state ? { state: pub(state, session) } : {}
+	});
+	/** Request ids de-duplicate a retried write: the same id on the same route answers what the first did (a 503/504 is not replayed). */
+	const seen = /* @__PURE__ */ new Map();
+	const dedup = (ctx, scope, run) => {
+		const rid = String(ctx.req.headers["x-request-id"] ?? "");
+		if (!REQUEST_ID.test(rid)) return run();
+		const key = `${scope}\0${rid}`;
+		const t = now();
+		for (const [k, v] of seen) if (t - v.at > DEDUP_MS) seen.delete(k);
+		const had = seen.get(key);
+		if (had) return had.out;
+		const out = run();
+		seen.set(key, {
+			at: t,
+			out
+		});
+		while (seen.size > DEDUP_MAX) seen.delete(seen.keys().next().value);
+		out.then((r) => {
+			if (r.status === 503 || r.status === 504) seen.delete(key);
+		}, () => seen.delete(key));
+		return out;
+	};
+	const fmt = (op, v = {}) => `control ${op}${(op === "mode" || op === "model") && typeof v.value === "string" ? ` value=${v.value}` : ""}${v.confirm ? " confirm=true" : ""}${v.from ? ` from=${v.from}` : ""}`;
+	/** Relay one request and map the mod's answer to the page's status and body (D2). */
+	async function run(session, op, args, meta) {
+		const t0 = Date.now();
+		const before = recs.get(session)?.state?.mode.value;
+		const out = await relay(session, op, args);
+		let status, body, outcome, after = before;
+		if (out.kind !== "result") {
+			const code = out.kind;
+			status = CONTROL_ERROR_STATUS[code];
+			body = errBody(code, code === "timeout" ? "the session did not answer in time" : "the session cannot be controlled right now");
+			outcome = `error:${code}`;
+		} else if (out.result.ok) {
+			if (out.result.state) applyState(session, out.result.state);
+			after = recs.get(session)?.state?.mode.value ?? after;
+			status = 200;
+			body = op === "stop" ? { result: out.result.result } : {
+				result: out.result.result,
+				state: pub(recs.get(session)?.state, session)
+			};
+			outcome = String(out.result.result);
+		} else {
+			const e = out.result.error;
+			if (out.result.state) applyState(session, out.result.state);
+			status = CONTROL_ERROR_STATUS[e.code];
+			body = errBody(e.code, e.message ?? e.code, recs.get(session)?.state, session);
+			outcome = `error:${e.code}`;
+		}
+		const modeNote = op === "mode" ? ` mode=${before ?? "?"}->${after ?? "?"}` : "";
+		o.log(`${fmt(op, meta)} session=${session}${modeNote} result=${outcome} in ${Date.now() - t0} ms`);
+		return {
+			status,
+			body
+		};
+	}
+	d.tcp.get(new RegExp(`^/api/s/${SID}/controls$`), async (ctx) => {
+		if (!o.guard(ctx, false)) return;
+		const id = ctx.match[1];
+		if (!await known(id)) return send(ctx.res, 404, "not found");
+		send(ctx.res, 200, view(id));
+	});
+	d.tcp.post(new RegExp(`^/api/s/${SID}/stop$`), async (ctx) => {
+		if (!o.guard(ctx, true)) return;
+		const id = ctx.match[1];
+		const b = await optBody(ctx);
+		if (!b) return;
+		if (b.from !== void 0 && b.from !== "desktop" && b.from !== "phone") return send(ctx.res, 400, errBody("bad_value", "from must be desktop or phone"));
+		if (!await known(id)) return send(ctx.res, 404, "not found");
+		const from = b.from;
+		const r = await dedup(ctx, `${id}\0stop`, () => run(id, "stop", from ? { from } : {}, { from }));
+		send(ctx.res, r.status, r.body);
+	});
+	d.tcp.post(new RegExp(`^/api/s/${SID}/controls$`), async (ctx) => {
+		if (!o.guard(ctx, true)) return;
+		const id = ctx.match[1];
+		const b = await o.jsonBody(ctx);
+		if (!b) return;
+		const p = parseControlsBody(b);
+		if (!p.ok) return send(ctx.res, 400, errBody("bad_value", p.message));
+		if (!await known(id)) return send(ctx.res, 404, "not found");
+		const { key, value, from } = p.body;
+		const confirm = p.body.key === "mode" && p.body.confirm === true;
+		if (!live(recs.get(id))) {
+			o.log(`${fmt(key, {
+				value,
+				confirm,
+				from
+			})} session=${id} result=refused:unavailable`);
+			return send(ctx.res, 503, errBody("unavailable", "the session cannot be controlled right now"));
+		}
+		if (p.body.key === "mode" && needsConfirm(p.body.value) && !confirm) {
+			o.log(`${fmt(key, {
+				value,
+				from
+			})} session=${id} result=refused:confirm_required`);
+			return send(ctx.res, 409, errBody("confirm_required", `${p.body.value} needs confirmation`, recs.get(id)?.state, id));
+		}
+		const args = {
+			value,
+			...confirm ? { confirm: true } : {},
+			...from ? { from } : {}
+		};
+		const r = await dedup(ctx, `${id}\0${key}`, () => run(id, key, args, {
+			value,
+			confirm,
+			from
+		}));
+		send(ctx.res, r.status, r.body);
+	});
+	d.tcp.get(new RegExp(`^/api/s/${SID}/commands$`), async (ctx) => {
+		if (!o.guard(ctx, false)) return;
+		const id = ctx.match[1];
+		if (!await known(id)) return send(ctx.res, 404, "not found");
+		const r = recs.get(id);
+		if (!live(r)) return send(ctx.res, 503, errBody("unavailable", "the session cannot be controlled right now"));
+		if (!r.commands || now() - r.commands.at > 3e4) {
+			r.refresh ??= relay(id, "commands", {}, o.commandsWaitMs ?? 1e3).finally(() => {
+				r.refresh = void 0;
+			});
+			await r.refresh;
+		}
+		const c = recs.get(id)?.commands;
+		if (!c) return send(ctx.res, 503, errBody("unavailable", "the command list is not available yet"));
+		const body = {
+			rev: c.rev,
+			commands: c.list
+		};
+		await reply(ctx.req, ctx.res, {
+			type: "application/json",
+			body: JSON.stringify(body),
+			cache: "no-cache",
+			etag: `"${c.rev}"`
+		});
+	});
+	d.closed.then(() => {
+		for (const p of pending.values()) clearTimeout(p.timer);
+		pending.clear();
+		for (const r of recs.values()) r.stream?.end();
+	});
+	return {
+		view,
+		state: (s) => recs.get(s)?.state,
+		available: (s) => live(recs.get(s)),
+		relay
+	};
+}
+// src/daemon/paths.ts
+var INDEX_CAP = 1e5;
+var GIT_TIMEOUT_MS = 5e3;
+var GIT_MAX_BUFFER = 67108864;
+var WALK_SKIP = /* @__PURE__ */ new Set([".git", "node_modules"]);
+var IndexBuilder = class {
+	idx = {
+		paths: [],
+		lower: [],
+		dir: [],
+		base: [],
+		truncated: false
+	};
+	dirs = /* @__PURE__ */ new Set();
+	get full() {
+		return this.idx.paths.length >= INDEX_CAP;
+	}
+	push(p, dir) {
+		this.idx.paths.push(p);
+		this.idx.lower.push(p.toLowerCase());
+		this.idx.dir.push(dir);
+		this.idx.base.push(p.lastIndexOf("/") + 1);
+	}
+	cut() {
+		this.idx.truncated = true;
+		return false;
+	}
+	/** Adds the directories above `p` (not yet seen), then `p`. False when the cap stopped it. */
+	add(p, dir) {
+		if (!p || p.startsWith("/") || p.split("/").some((s) => s === "..")) return true;
+		for (let i = p.indexOf("/"); i !== -1; i = p.indexOf("/", i + 1)) {
+			const d = p.slice(0, i);
+			if (!this.dirs.has(d)) {
+				if (this.full) return this.cut();
+				this.dirs.add(d);
+				this.push(d, true);
+			}
+		}
+		if (dir) {
+			if (this.dirs.has(p)) return true;
+			this.dirs.add(p);
+		}
+		if (this.full) return this.cut();
+		this.push(p, dir);
+		return true;
+	}
+};
+function gitList(cwd) {
+	return new Promise((resolve) => {
+		execFile("git", [
+			"-C",
+			cwd,
+			"ls-files",
+			"-z",
+			"--cached",
+			"--others",
+			"--exclude-standard"
+		], {
+			timeout: GIT_TIMEOUT_MS,
+			maxBuffer: GIT_MAX_BUFFER,
+			encoding: "utf8",
+			windowsHide: true
+		}, (err, stdout) => {
+			if (!err) return resolve({
+				out: stdout,
+				partial: false
+			});
+			if (err.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" && stdout) return resolve({
+				out: stdout,
+				partial: true
+			});
+			resolve(void 0);
+		});
+	});
+}
+/** A breadth-first walk that follows no symlink, skips `.git` and `node_modules`, and stops at depth 12 and at the cap. */
+async function walk(root) {
+	const b = new IndexBuilder();
+	let level = [""];
+	for (let depth = 0; level.length && depth < 12; depth++) {
+		const next = [];
+		for (const rel of level) {
+			let ents;
+			try {
+				ents = await readdir(path.join(root, rel), { withFileTypes: true });
+			} catch (e) {
+				if (depth === 0) throw e;
+				continue;
+			}
+			ents.sort((x, y) => x.name < y.name ? -1 : x.name > y.name ? 1 : 0);
+			for (const e of ents) {
+				if (WALK_SKIP.has(e.name)) continue;
+				const p = rel ? `${rel}/${e.name}` : e.name;
+				const r = path.relative(root, path.join(root, p));
+				if (r.startsWith("..") || path.isAbsolute(r)) continue;
+				const isDir = e.isDirectory();
+				if (!b.add(p, isDir)) return b.idx;
+				if (isDir) next.push(p);
+			}
+		}
+		level = next;
+	}
+	return b.idx;
+}
+/** Lists a workspace: git first (tracked plus untracked-not-ignored), the bounded walk otherwise. Throws when `root` can't be read at all. */
+async function buildIndex(root) {
+	const g = await gitList(root);
+	if (!g) return walk(root);
+	const b = new IndexBuilder();
+	if (g.partial) b.idx.truncated = true;
+	const out = g.out;
+	let start = 0;
+	while (start < out.length) {
+		let end = out.indexOf("\0", start);
+		if (end === -1) {
+			if (g.partial) break;
+			end = out.length;
+		}
+		if (!b.add(out.slice(start, end), false)) break;
+		start = end + 1;
+	}
+	return b.idx;
+}
+/**
+* One index per root, built once and shared by concurrent queries. An index older than `staleMs` is served while a rebuild
+* runs, so typing never waits on git. It is dropped when the session's edited files change (`editedKey`) and after `idleMs`
+* unused.
+*/
+var PathCache = class {
+	m = /* @__PURE__ */ new Map();
+	now;
+	staleMs;
+	idleMs;
+	build;
+	constructor(o = {}) {
+		this.now = o.now ?? Date.now;
+		this.staleMs = o.staleMs ?? 1e4;
+		this.idleMs = o.idleMs ?? 6e5;
+		this.build = o.build ?? buildIndex;
+	}
+	/** Throws when the root can't be listed and there is no older index. */
+	async get(root, editedKey = "") {
+		const t = this.now();
+		this.sweep(t);
+		let e = this.m.get(root);
+		if (e && e.editedKey !== editedKey) {
+			this.m.delete(root);
+			e = void 0;
+		}
+		if (!e) {
+			e = {
+				builtAt: 0,
+				lastUsed: t,
+				editedKey
+			};
+			this.m.set(root, e);
+		}
+		e.lastUsed = t;
+		if (!e.index) {
+			await this.start(root, e);
+			if (!e.index) {
+				this.m.delete(root);
+				return this.build(root);
+			}
+		} else if (t - e.builtAt > this.staleMs && !e.building) this.start(root, e);
+		return e.index;
+	}
+	start(root, e) {
+		e.building ??= this.build(root).then((i) => {
+			e.index = i;
+			e.builtAt = this.now();
+		}, () => {
+			e.builtAt = this.now();
+		}).finally(() => {
+			e.building = void 0;
+		});
+		return e.building;
+	}
+	drop(root) {
+		this.m.delete(root);
+	}
+	sweep(t = this.now()) {
+		for (const [k, e] of this.m) if (t - e.lastUsed > this.idleMs) this.m.delete(k);
+	}
+	has(root) {
+		return this.m.has(root);
+	}
+	/** every build in flight has finished */
+	async whenIdle() {
+		await Promise.all([...this.m.values()].map((e) => e.building));
+	}
+};
+var SEP = /* @__PURE__ */ new Set([
+	"/",
+	"_",
+	"-",
+	".",
+	" "
+]);
+function subsequence(s, from, q) {
+	const pos = [];
+	let at = from;
+	for (let i = 0; i < q.length; i++) {
+		at = s.indexOf(q[i], at);
+		if (at === -1) return void 0;
+		pos.push(at++);
+	}
+	return pos;
+}
+var run = (at, n) => Array.from({ length: n }, (_, i) => at + i);
+/** Score a path for a lowercase query; undefined when the query's characters don't occur in order. */
+function scorePath(p, lower, base, q) {
+	let inBase = true;
+	let pos;
+	const sub = lower.indexOf(q, base);
+	if (sub !== -1) pos = run(sub, q.length);
+	else if (!(pos = subsequence(lower, base, q))) {
+		inBase = false;
+		const whole = lower.indexOf(q);
+		pos = whole !== -1 ? run(whole, q.length) : subsequence(lower, 0, q);
+		if (!pos) return void 0;
+	}
+	let score = inBase ? 4e3 : 0;
+	if (pos.length > 1 && pos[pos.length - 1] - pos[0] === pos.length - 1) score += 1e3;
+	for (let i = 0; i < pos.length; i++) {
+		const at = pos[i];
+		if (i > 0 && at === pos[i - 1] + 1) score += 40;
+		const prev = at > 0 ? p[at - 1] : "/";
+		const c = p[at];
+		if (SEP.has(prev) || c !== c.toLowerCase() && prev === prev.toLowerCase()) score += 25;
+	}
+	if (pos[0] === base) score += 100;
+	return score;
+}
+function clampLimit(raw) {
+	const n = raw === null || raw === void 0 || raw === "" ? NaN : Number(raw);
+	if (!Number.isFinite(n)) return 50;
+	return Math.min(100, Math.max(1, Math.floor(n)));
+}
+/**
+* The session's edited files as paths relative to `root`, the newest-edited first; anything outside the root is dropped.
+* (`files` is in first-edit order, so the last entry leads.)
+*/
+function relativeEdited(root, files) {
+	const out = [];
+	for (const f of files) {
+		const rel = path.isAbsolute(f.path) ? path.relative(root, f.path) : path.normalize(f.path);
+		if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) continue;
+		out.push(rel.split(path.sep).join("/"));
+	}
+	return out.reverse();
+}
+/**
+* Rank the index for `q`. Order: score (base-name over directory matches, contiguous over scattered), then edited files, then
+* shorter paths, then alphabetical. An empty query gives the edited files (newest first), then the top-level entries,
+* directories first. `edited` is relative paths, newest first.
+*/
+function queryIndex(ix, qRaw, limit, edited = []) {
+	const editedSet = new Set(edited);
+	const item = (i) => ({
+		path: ix.paths[i],
+		dir: ix.dir[i],
+		...!ix.dir[i] && editedSet.has(ix.paths[i]) ? { edited: true } : {}
+	});
+	const q = qRaw.toLowerCase();
+	if (!q) {
+		const at = /* @__PURE__ */ new Map();
+		for (let i = 0; i < ix.paths.length; i++) if (!ix.dir[i] && editedSet.has(ix.paths[i])) at.set(ix.paths[i], i);
+		const items = [];
+		const shown = /* @__PURE__ */ new Set();
+		for (const p of edited) {
+			const i = at.get(p);
+			if (i !== void 0 && items.length < limit) {
+				items.push(item(i));
+				shown.add(i);
+			}
+		}
+		const top = [];
+		for (let i = 0; i < ix.paths.length; i++) if (ix.base[i] === 0 && !shown.has(i)) top.push(i);
+		top.sort((a, b) => ix.dir[a] === ix.dir[b] ? ix.paths[a] < ix.paths[b] ? -1 : 1 : ix.dir[a] ? -1 : 1);
+		for (const i of top) {
+			if (items.length >= limit) break;
+			items.push(item(i));
+		}
+		return {
+			items,
+			truncated: ix.truncated
+		};
+	}
+	const better = (a, b) => a.score !== b.score ? a.score > b.score : a.edited !== b.edited ? a.edited : a.len !== b.len ? a.len < b.len : ix.paths[a.i] < ix.paths[b.i];
+	const best = [];
+	const last = q[q.length - 1];
+	for (let i = 0; i < ix.paths.length; i++) {
+		const lower = ix.lower[i];
+		if (!lower.includes(last)) continue;
+		const score = scorePath(ix.paths[i], lower, ix.base[i], q);
+		if (score === void 0) continue;
+		const c = {
+			i,
+			score,
+			edited: !ix.dir[i] && editedSet.has(ix.paths[i]),
+			len: ix.paths[i].length
+		};
+		if (best.length === limit && !better(c, best[limit - 1])) continue;
+		let lo = 0, hi = best.length;
+		while (lo < hi) {
+			const mid = lo + hi >> 1;
+			if (better(best[mid], c)) lo = mid + 1;
+			else hi = mid;
+		}
+		best.splice(lo, 0, c);
+		if (best.length > limit) best.pop();
+	}
+	return {
+		items: best.map((b) => item(b.i)),
+		truncated: ix.truncated
+	};
+}
+// src/daemon/paths-routes.ts
+function registerPaths(d, o) {
+	const roots = /* @__PURE__ */ new Map();
+	const cache = o.cache ?? new PathCache();
+	const home = o.home ?? os.homedir();
+	d.tcp.get(new RegExp(`^/api/s/([A-Za-z0-9][A-Za-z0-9._-]{0,127})/paths$`), async (ctx) => {
+		if (!o.guard(ctx, false)) return;
+		const id = ctx.match[1];
+		if (!isSessionId(id)) return send(ctx.res, 404, "not found");
+		const q = ctx.url.searchParams.get("q") ?? "";
+		if (q.length > 256) return send(ctx.res, 400, {
+			error: "bad_request",
+			message: `q is at most 256 characters`
+		});
+		const idx = await o.store.index(id);
+		if (!idx) return send(ctx.res, 404, "not found");
+		const root = roots.get(id);
+		if (!root) return send(ctx.res, 503, {
+			error: "unavailable",
+			message: "workspace unavailable"
+		});
+		const edited = relativeEdited(root, idx.files);
+		let index;
+		try {
+			index = await cache.get(root, edited.join("\n"));
+		} catch {
+			return send(ctx.res, 503, {
+				error: "unavailable",
+				message: "workspace unavailable"
+			});
+		}
+		const r = queryIndex(index, q, clampLimit(ctx.url.searchParams.get("limit")), edited);
+		const body = {
+			root: tildePath(root, home),
+			items: r.items,
+			truncated: r.truncated
+		};
+		send(ctx.res, 200, body);
+	});
+	return {
+		cache,
+		setRoot: (s, cwd) => {
+			if (isSessionId(s) && cwd.startsWith("/")) roots.set(s, cwd);
+		},
+		clearRoot: (s) => {
+			roots.delete(s);
+		},
+		rootOf: (s) => roots.get(s)
+	};
+}
+// src/daemon/bridge-error.ts
+var BridgeError = class BridgeError extends Error {
+	code;
+	data;
+	constructor(code, message, data) {
+		super(message);
+		this.code = code;
+		this.data = data;
+	}
+	static from(e) {
+		return new BridgeError(e.code, e.message, e.data);
+	}
+};
 // src/shared/themes.ts
 var THEMES = {
 	"catppuccin-mocha": {
@@ -2877,7 +3713,8 @@ function registerRoutes(d, o) {
 		const last = idx.turns[idx.turns.length - 1];
 		return {
 			...idx,
-			working: !!last && !last.sealed && pushed.has(id)
+			working: !!last && !last.sealed && pushed.has(id),
+			controls: controls.view(id)
 		};
 	};
 	const lastWorking = /* @__PURE__ */ new Map();
@@ -3110,6 +3947,20 @@ function registerRoutes(d, o) {
 		jsonBody,
 		log: plog
 	});
+	const paths = registerPaths(d, {
+		store,
+		guard
+	});
+	const controls = registerControls(d, {
+		hub,
+		store,
+		guard,
+		jsonBody,
+		log: plog,
+		paths,
+		timeoutMs: o.controlsTimeoutMs,
+		home: o.controlsHome
+	});
 	if (bridge) {
 		d.tcp.get(new RegExp(`^/api/s/${SID}/draft$`), async (ctx) => {
 			if (!guard(ctx, false)) return;
@@ -3149,11 +4000,17 @@ function registerRoutes(d, o) {
 		const open = asks.open(match[1]);
 		const queued = queue.pending(match[1]);
 		const served = withLive(match[1], idx);
-		const extra = prompt || open.length || queued.length || served.working ? JSON.stringify([
+		const ctl = served.controls?.available ? [
+			true,
+			served.controls.state?.rev ?? 0,
+			served.controls.epoch ?? 0
+		] : void 0;
+		const extra = prompt || open.length || queued.length || served.working || ctl ? JSON.stringify([
 			prompt,
 			open.map((a) => [a.id, a.state]),
 			queued.map((q) => q.id),
-			served.working
+			served.working,
+			ctl
 		]) : "";
 		const tag = extra ? `${idx.seq}.${crypto.createHash("sha1").update(extra).digest("hex").slice(0, 8)}` : String(idx.seq);
 		await reply(req, res, {
@@ -3340,6 +4197,8 @@ function registerRoutes(d, o) {
 	}, o.fileMs ?? 400);
 	fileTimer.unref();
 	return {
+		paths,
+		controls,
 		hub,
 		docs,
 		emitFile(session, p, content) {

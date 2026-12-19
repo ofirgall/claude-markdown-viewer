@@ -64,7 +64,8 @@ test('upgrading the plugin mid-session: the open page reloads into the new versi
   expect(b.port).toBe(a.port) // the page's address keeps working
 
   // no key, no click: the page's stream reconnects, sees another build and reloads
-  await expect.poll(() => page.evaluate(() => (window as any).__marker ?? 'reloaded'), { timeout: 20_000 }).toBe('reloaded')
+  // a read that lands mid-navigation throws ("execution context was destroyed"): that is "not yet", not a failure
+  await expect.poll(() => page.evaluate(() => (window as any).__marker ?? 'reloaded').catch(() => 'navigating'), { timeout: 20_000 }).toBe('reloaded')
   await expect(page.getByTestId('turn')).toHaveCount(3)
   await expect(page.getByTestId('turn').nth(2)).toContainText('Live answer.')
   await expect(page.getByTestId('conn')).toHaveCount(0)

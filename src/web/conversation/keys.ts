@@ -6,8 +6,12 @@ import { formOpen, openForm, pending } from './asks/state'
 import { cycleWidth, toggleHeaderPinned } from './prefs'
 import { cancelStep, stepBlock } from './steps'
 import { closeSearch, openSearch } from './search/state'
-import { currentTurn, openFile, overlayOpen, searchOpen, setTurnsOpen, toggleAllTools, toggleFilesPinned, turnsOpen } from './ui'
+import { appRoot, currentTurn, openFile, overlayOpen, searchOpen, setTurnsOpen, toggleAllTools, toggleFilesPinned, turnsOpen } from './ui'
 import { barBottom, headerH, LINE, sectionEl, START_GAP } from './viewport'
+import { canControl, controlsOpen, openControl, showStop, stop } from './controls/state'
+
+/** Stop Claude's turn: Cmd+. (Mac) or Ctrl+. (composer-controls U3; one place to change it). */
+export const isStopKey = (e: KeyboardEvent): boolean => e.key === '.' && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey
 
 // ---- the scroller: one rAF loop for held j/k (velocity grows while held) and eased glides for d/u/Space
 const V0 = 520 // px/s at the first frame
@@ -122,6 +126,9 @@ export function installKeys(session: Session): () => void {
   const onDown = (e: KeyboardEvent) => {
     if (e.isComposing || overlayOpen()) return // the full-screen diagram owns ←/→/Esc
     if (formOpen()) return // an ask form is open: it owns the keys (asks/AskLayer.tsx)
+    if (controlsOpen()) return // a control picker or the mode confirmation is open: it owns the keys (controls/Surface.tsx)
+    // Cmd/Ctrl+. stops the turn from anywhere on the page (the composer handles its own, keeping its focus); nothing when no Stop shows
+    if (isStopKey(e)) { e.preventDefault(); if (showStop()) void stop(); return }
     if (openFile()) { // the file view (FileView.tsx) owns Esc and the scrolling keys; the conversation keymap and search are off
       if (e.ctrlKey || e.metaKey || e.altKey || isTextField(e.target)) return
       if (e.key === 'w' && !e.repeat) { e.preventDefault(); cycleWidth() } else if (e.key === 'F' && !e.repeat) { e.preventDefault(); toggleFilesPinned() }
@@ -163,6 +170,8 @@ export function installKeys(session: Session): () => void {
       case 'H': if (once) { eat(); toggleHeaderPinned() } break
       case 'a': if (once && pending().length) { eat(); openForm() } break
       case 'i': if (once) { eat(); focusComposer() } break
+      case 'm': if (once && canControl()) { eat(); openControl('mode', appRoot().querySelector<HTMLElement>('[data-testid=mode-chip]') ?? undefined) } break
+      case 'M': if (once && canControl()) { eat(); openControl('model', appRoot().querySelector<HTMLElement>('[data-testid=model-chip]') ?? undefined) } break
       case '/': if (once) { eat(); openSearch() } break
       case 'r': if (once) { eat(); location.reload() } break
       case ']': eat(); if (once) void stepBlock(session.state.index?.turns ?? [], 'code', 1); break

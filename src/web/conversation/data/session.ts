@@ -5,6 +5,8 @@ import { createStore, produce, reconcile } from 'solid-js/store'
 import type { Item, SessionIndex, SseEvents, Turn } from '../../../shared/model'
 import type { Ask, AskDone } from '../../../shared/ask-protocol'
 import type { QueueEnded, QueuedSend } from '../../../shared/queue-protocol'
+import type { ControlsView, PublicControlsState } from '../../../shared/controls-protocol'
+import { mergeAnswerState, mergeControls } from './controls'
 import { connectEvents, type SseClient, type SseStatus } from './sse'
 import { sameOrigin, type Transport } from './transport'
 
@@ -27,6 +29,8 @@ export interface SessionState {
   asks: Ask[]
   /** the sends Claude has not taken yet (the mod's detached submits), oldest first */
   queued: QueuedSend[]
+  /** the session's controls (composer-controls): from the index and `controls` events, the newer `rev` kept; null until known (an older daemon never sends them) */
+  controls: ControlsView | null
 }
 
 export interface Session {
@@ -49,6 +53,8 @@ export interface Session {
   /** Called on every live/turn update. `added` is the number of new messages and tool calls it brought
    * (a new turn counts its prompt too); 0 for in-place changes such as a call finishing. */
   onActivity(fn: (e: { n: number; live: boolean; added: number }) => void): void
+  /** A control answer's state (POST stop/controls): applied like an event when it is not older than what the page has. */
+  applyControlsState(st: PublicControlsState): void
   close(): void
 }
 
@@ -67,7 +73,7 @@ export interface SessionOptions {
 export function createSession(id: string, opts: SessionOptions = {}): Session {
   const transport = opts.transport ?? sameOrigin(id)
   const maxConcurrent = opts.maxConcurrent ?? 6
-  const [state, setState] = createStore<SessionState>({ index: null, status: 'connecting', turns: {}, prompt: null, asks: [], queued: [] })
+  const [state, setState] = createStore<SessionState>({ index: null, status: 'connecting', turns: {}, prompt: null, asks: [], queued: [], controls: null })
   const styleFns: (() => void)[] = []
   const fileFns = new Set<(e: { path: string; hash: string }) => void>()
   const draftFns: ((e: SseEvents['draft']) => void)[] = []
@@ -161,8 +167,13 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
     setState('queued', reconcile(e.pending, { key: 'id' }))
     if (e.ended && !endedSends.has(e.ended.id)) { endedSends.add(e.ended.id); for (const f of queueEndedFns) f(e.ended) }
   }
+  const applyControls = (v: ControlsView) => {
+    const next = mergeControls(state.controls, v)
+    if (next !== state.controls) setState('controls', reconcile(next))
+  }
   const applyIndex = (full: SessionIndex) => {
-    const { prompt, asks, queued, ...idx } = full
+    const { prompt, asks, queued, controls, ...idx } = full
+    if (controls) applyControls(controls)
     if (queued) setState('queued', reconcile(queued, { key: 'id' }))
     if (asks) for (const a of asks) applyAsk(a)
     if (prompt) setState('prompt', prompt)
@@ -247,6 +258,7 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
           ask: applyAsk,
           'ask-done': applyAskDone,
           queue: applyQueue,
+          controls: applyControls,
         },
       })
     } catch (e) {
@@ -278,6 +290,10 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
     onAskDone(fn) { askDoneFns.add(fn); return () => void askDoneFns.delete(fn) },
     onQueueEnded(fn) { queueEndedFns.add(fn); return () => void queueEndedFns.delete(fn) },
     onActivity: fn => void activityFns.push(fn),
+    applyControlsState(st) {
+      const next = mergeAnswerState(state.controls, st)
+      if (next && next !== state.controls) setState('controls', reconcile(next))
+    },
     close() {
       closed = true
       clearTimeout(retry)

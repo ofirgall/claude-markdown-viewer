@@ -3,6 +3,8 @@
 import { nextTurn, prevTurn } from '../keys'
 import { overlayOpen, openFile, turnsOpen } from '../ui'
 import { formOpen } from '../asks/state'
+import { controlsOpen } from '../controls/state'
+import { listOpen } from '../complete/state'
 
 const MIN_DX = 60
 const MAX_MS = 700
@@ -10,7 +12,7 @@ const MAX_MS = 700
 /** True when a horizontal gesture starting at `el` belongs to a diagram, a code block (and its copy button), a table, a field, or anything else that scrolls sideways. */
 export function startsInScroller(el: Element | null, stop: Element | null = null): boolean {
   for (let e = el; e && e !== stop && e !== document.body; e = e.parentElement) {
-    if (e.matches('.mermaid-block, .code-wrap, pre, table, input, textarea, select')) return true
+    if (e.matches('.mermaid-block, .code-wrap, pre, table, input, textarea, select, .ctl-pop, .cl-list, .composer')) return true
     if (e.scrollWidth > e.clientWidth + 1) {
       const ox = getComputedStyle(e).overflowX
       if (ox === 'auto' || ox === 'scroll') return true
@@ -34,7 +36,8 @@ export function installSwipe(): () => void {
     const s = start
     start = null
     if (!s || e.changedTouches.length !== 1 || e.touches.length) return
-    if (overlayOpen() || openFile() || formOpen() || turnsOpen()) return
+    // a sheet (picker, confirmation) or the autocomplete list owns its gestures (composer-controls U13)
+    if (overlayOpen() || openFile() || formOpen() || turnsOpen() || controlsOpen() || listOpen()) return
     const c = e.changedTouches[0]!
     const dx = c.clientX - s.x, dy = c.clientY - s.y
     if (e.timeStamp - s.t > MAX_MS || Math.abs(dx) < MIN_DX || Math.abs(dx) < 1.6 * Math.abs(dy)) return

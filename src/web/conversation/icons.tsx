@@ -28,3 +28,18 @@ export const PrIcon = () => chipIcon(<><circle cx="6" cy="5" r="2" /><circle cx=
 export const IdIcon = () => chipIcon(<path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18" />)
 export const PinIcon = (p: P) =>
   svg(p.size ?? 15, <><path d="M9 4h6l-1 6 3 3v2H7v-2l3-3-1-6z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /><path d="M12 15v5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></>)
+
+// ---- session controls (composer-controls): Stop, the five modes (after Claude Code's footer glyphs), chevron, clock, check, thinking
+const ctl = (size: number, children: JSX.Element, fill = false) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" fill={fill ? 'currentColor' : 'none'} stroke={fill ? 'none' : 'currentColor'} stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{children}</svg>
+)
+export const StopIcon = (p: P) => ctl(p.size ?? 12, <rect x="5" y="5" width="14" height="14" rx="2" />, true)
+export const PlanIcon = (p: P) => ctl(p.size ?? 12, <path d="M9 5v14M15 5v14" />)
+export const ShieldIcon = (p: P) => ctl(p.size ?? 12, <path d="M12 3 5 6v6c0 4.2 3 7.6 7 9 4-1.4 7-4.8 7-9V6z" />)
+export const EditsIcon = (p: P) => ctl(p.size ?? 12, <path d="m5 6 6 6-6 6M13 6l6 6-6 6" />)
+export const AutoIcon = (p: P) => ctl(p.size ?? 12, <><circle cx="12" cy="12" r="9.5" /><path d="m7.5 8.5 3.5 3.5-3.5 3.5M12.5 8.5 16 12l-3.5 3.5" /></>)
+export const BypassIcon = (p: P) => ctl(p.size ?? 12, <><path d="M12 3.5 2.5 20h19z" /><path d="M12 10v4.5M12 17.5v.01" /></>)
+export const ChevronIcon = (p: P) => ctl(p.size ?? 10, <path d="m6 9 6 6 6-6" />)
+export const ClockIcon = (p: P) => ctl(p.size ?? 11, <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>)
+export const CheckIcon = (p: P) => ctl(p.size ?? 12, <path d="m5 12 5 5 9-10" />)
+export const ThinkIcon = (p: P) => ctl(p.size ?? 11, <path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z" />)

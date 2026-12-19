@@ -23,11 +23,12 @@ describe('sameOrigin paths', () => {
     await t.fetch('file?path=' + encodeURIComponent('a b.md'))
     expect(calls.map(c => c[0])).toEqual(['/api/s/a%20b%2F1/t/3?rev=2', '/api/s/a%20b%2F1/index', '/api/s/a%20b%2F1/file?path=a%20b.md'])
   })
-  it('leaves reads alone and marks writes with X-MDP, keeping the caller headers', async () => {
+  it('marks reads and writes with X-MDP (guarded reads such as draft refuse without it), keeping the caller headers', async () => {
     calls.length = 0
-    await t.fetch('index')
+    await t.fetch('draft')
     await t.fetch('draft', { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' }, keepalive: true })
-    expect(calls[0]![1]).toEqual({})
+    expect(new Headers(calls[0]![1]!.headers).get('x-mdp')).toBe('1')
+    expect(calls[0]![1]!.credentials).toBe('same-origin')
     const init = calls[1]![1]!
     const h = new Headers(init.headers)
     expect(h.get('x-mdp')).toBe('1')
@@ -51,6 +52,14 @@ describe('sameOrigin events', () => {
     es.emit('version', '{"assets":"x"}')
     expect(got).toEqual([['turn', '{"n":1,"rev":2}', '8'], ['version', '{"assets":"x"}', undefined]])
     expect(states).toEqual(['live'])
+  })
+  it('listens for the controls event (composer-controls)', () => {
+    expect(SSE_NAMES).toContain('controls')
+    const t = sameOrigin('s1', { EventSource: ES })
+    const got: unknown[] = []
+    t.events('events', (...a) => got.push(a), () => {})
+    FakeES.last.emit('controls', '{"available":false}', '9')
+    expect(got).toEqual([['controls', '{"available":false}', '9']])
   })
   it('reports offline and closes on error; unsubscribe closes and silences', () => {
     const t = sameOrigin('s1', { EventSource: ES })

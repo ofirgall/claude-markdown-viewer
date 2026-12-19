@@ -11,6 +11,7 @@ import '../styles/markdown.css'
 import '../styles/hljs.css'
 import '../styles/diagrams.css'
 import '../conversation/conversation.css'
+import '../conversation/controls.css'
 import '../conversation/phone.css'
 import './embed.css'
 import { PROTOCOL, type Ask, type AskKind, type Protocol } from '../../shared/ask-protocol'
@@ -20,6 +21,7 @@ import { openAsk } from '../conversation/asks/state'
 import { createSessionRoot, type Session } from '../conversation/data/session'
 import { TransportProvider, type Transport, type TransportState } from '../conversation/data/transport'
 import { gone, resetDraft } from '../conversation/draft'
+import { resetControls } from '../conversation/controls/state'
 import { setHostActions, type HeaderAction } from '../conversation/host'
 import { LayoutProvider, type Layout } from '../conversation/layout'
 import { registerList } from '../conversation/nav'
@@ -147,6 +149,7 @@ export function mountConversation(el: HTMLElement, options: MountOptions): Unmou
     disposeWorker()
     registerList(undefined)
     resetDraft()
+    resetControls()
     resetUi()
     setHostActions([])
     const root = document.documentElement

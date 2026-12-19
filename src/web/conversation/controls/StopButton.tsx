@@ -1,0 +1,27 @@
+// Stop (composer-controls U1–U3): next to Steer and Send on the desktop, a round button at the end of the field's row on the phone.
+// It reads "Stopping…" from the press until the turn ends or the request fails.
+import { Show } from 'solid-js'
+import { StopIcon } from '../icons'
+import { showStop, stop, stopping } from './state'
+
+export const STOP_KEY = (isMac: boolean): string => (isMac ? '⌘.' : 'Ctrl+.')
+
+export function StopButton(p: { phone?: boolean; isMac: boolean }) {
+  // mousedown/pointerdown are kept from taking the focus: the field keeps its caret and text, the keyboard stays open
+  const keep = (e: Event) => e.preventDefault()
+  return (
+    <Show when={showStop()}>
+    <Show when={p.phone} fallback={
+      <button type="button" class="btn btn-text composer-btn composer-stop" data-testid="composer-stop" disabled={stopping()} aria-busy={stopping() ? 'true' : undefined}
+        title={`Stop Claude's turn (${STOP_KEY(p.isMac)})`} onMouseDown={keep} onClick={() => void stop()}>
+        <StopIcon /><span>{stopping() ? 'Stopping…' : 'Stop'}</span><Show when={!stopping()}><kbd>{STOP_KEY(p.isMac)}</kbd></Show>
+      </button>
+    }>
+      <button type="button" class="ctl-stop-round" data-testid="composer-stop" disabled={stopping()} aria-busy={stopping() ? 'true' : undefined}
+        aria-label={stopping() ? 'Stopping…' : "Stop Claude's turn"} onPointerDown={keep} onMouseDown={keep} onClick={() => void stop()}>
+        <span class="ctl-stop-dot"><StopIcon size={14} /></span>
+      </button>
+    </Show>
+    </Show>
+  )
+}

@@ -6,7 +6,7 @@ import { createContext, useContext } from 'solid-js'
 export type TransportState = 'connecting' | 'live' | 'offline'
 
 /** The events the daemon names on /events (daemon/sse.ts, shared/model.ts SseEvents). EventSource has no wildcard, so a transport that uses it needs the list. */
-export const SSE_NAMES = ['version', 'index', 'turn', 'live', 'file', 'style', 'draft', 'prompt', 'ask', 'ask-done', 'queue'] as const
+export const SSE_NAMES = ['version', 'index', 'turn', 'live', 'file', 'style', 'draft', 'prompt', 'ask', 'ask-done', 'queue', 'controls'] as const
 
 export interface Transport {
   fetch(path: string, init?: RequestInit): Promise<Response>
@@ -39,9 +39,8 @@ export function sameOrigin(sessionId: string, deps: SameOriginDeps = {}): Transp
   return {
     fetch(path, init = {}) {
       const f = deps.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a))
-      const method = (init.method ?? 'GET').toUpperCase()
-      if (method === 'GET' || method === 'HEAD') return f(url(path), init)
-      // writes carry the custom header the daemon requires (design: http.ts), next to the cookie
+      // every request carries the custom header the daemon requires (design: http.ts), next to the cookie:
+      // guarded reads (draft, commands, paths) refuse a request without it
       const headers = new Headers(init.headers)
       if (!headers.has('x-mdp')) headers.set('x-mdp', '1')
       return f(url(path), { ...init, credentials: 'same-origin', headers })

@@ -249,3 +249,111 @@ test('tapping the header\'s host actions and buttons never moves the scroll', as
   await page.getByTestId('search-btn').tap(); await page.waitForTimeout(400); await near()
   await page.getByTestId('more-btn').tap(); await page.getByTestId('more-btn').tap(); await page.waitForTimeout(300); await near()
 })
+
+// ---- composer-controls 17.1: the controls and the autocomplete in the embed
+
+const withControls = (page: Page, o: { noRoutes?: boolean } = {}) => page.evaluate(o => {
+  const f = (window as any).__host.fake
+  f.controls = { available: true, state: f.ctlState() }
+  f.noRoutes = !!o.noRoutes
+}, o)
+
+test('a picker, the confirmation and the autocomplete list render inside the mount element', async ({ page }) => {
+  await open(page)
+  await withControls(page)
+  const h = H(page)
+  await h.mount()
+  await page.waitForFunction(() => !!(window as any).__list?.ctrl.started())
+  const inside = (testid: string) => page.evaluate(t => { const e = document.querySelector(`[data-testid="${t}"]`); return !!e && document.getElementById('host')!.contains(e) }, testid)
+  await page.getByTestId('mode-badge').tap()
+  await expect(page.getByTestId('mode-picker')).toBeVisible()
+  expect(await inside('mode-picker')).toBe(true)
+  expect(await page.getByTestId('mode-picker').evaluate(e => getComputedStyle(e).position)).toBe('fixed') // the sheet's own styles applied
+  await page.evaluate(() => { const f = (window as any).__host.fake; f.controls = { available: true, state: f.ctlState({ rev: 2, mode: { value: 'default', offered: ['default', 'acceptEdits', 'plan', 'bypassPermissions'], switchable: 'keys' } }) }; f.emit('controls', f.controls, '11') })
+  await page.getByTestId('mode-opt-bypassPermissions').tap()
+  await expect(page.getByTestId('mode-confirm')).toBeVisible()
+  expect(await inside('mode-confirm')).toBe(true)
+  await page.getByTestId('mode-confirm-cancel').tap()
+  await page.getByTestId('composer-input').tap()
+  await page.keyboard.type('/')
+  await expect(page.getByTestId('complete-list')).toBeVisible()
+  expect(await inside('complete-list')).toBe(true)
+  await expect(page.getByTestId('complete-row')).toHaveCount(3)
+  await expect(page.getByTestId('complete-row').first()).toHaveCSS('min-height', '44px') // the phone's rows, from the scoped CSS
+  await page.keyboard.press('Escape')
+  await page.getByTestId('composer-input').fill('see @comp')
+  await expect(page.getByTestId('complete-row').first()).toHaveAttribute('data-value', 'src/composer.tsx')
+  expect(await inside('complete-list')).toBe(true)
+  await h.unmount()
+  expect(await h.get<string[]>('leftover')).toEqual([])
+  expect(await h.get<number>('observers')).toBe(0)
+})
+
+test('the controls\' CSS does not leak to the host page', async ({ page }) => {
+  await open(page)
+  await page.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<div id="outside"><button class="ctl-chip mode-chip">x</button><div class="cl-row">y</div><div class="sr-only">z</div><div class="ctl-pop">p</div></div>'))
+  const read = () => page.evaluate(() => {
+    const q = (s: string) => getComputedStyle(document.querySelector(`#outside ${s}`)!)
+    return { chip: [q('.ctl-chip').borderRadius, q('.ctl-chip').height], row: q('.cl-row').minHeight, sr: q('.sr-only').position, pop: q('.ctl-pop').position }
+  })
+  const before = await read()
+  await withControls(page)
+  await H(page).mount()
+  await expect(page.getByTestId('mode-badge')).toBeVisible()
+  expect(await read()).toEqual(before)
+  expect(before.sr).toBe('static')
+})
+
+test('a second mount starts with no open surface, list or pending request; unmount aborts the paths request', async ({ page }) => {
+  await open(page)
+  await withControls(page)
+  const h = H(page)
+  await h.mount()
+  await page.waitForFunction(() => !!(window as any).__list?.ctrl.started())
+  await page.evaluate(() => { (window as any).__host.fake.holdControls = true })
+  await page.getByTestId('composer-input').tap()
+  await page.getByTestId('model-chip').tap()
+  await page.getByTestId('model-opt-sonnet').tap()
+  await expect(page.getByTestId('model-chip')).toHaveAttribute('aria-busy', 'true') // a request is pending (held by the host)
+  await expect(page.getByTestId('model-picker')).toBeVisible() // unmounted with the sheet open and the request pending
+  await h.unmount()
+  // second cycle: unmounted with a paths request in flight
+  await page.evaluate(() => { const f = (window as any).__host.fake; f.holdControls = false; f.pathsDelay = 10_000 })
+  await h.mount()
+  await page.getByTestId('composer-input').tap()
+  await page.keyboard.type('@comp')
+  await expect.poll(() => page.evaluate(() => (window as any).__host.fake.pathReqs.filter((r: any) => !r.aborted()).length)).toBe(1)
+  await h.unmount()
+  expect(await page.evaluate(() => (window as any).__host.fake.pathReqs.every((r: any) => r.aborted()))).toBe(true)
+  await page.evaluate(() => { (window as any).__host.fake.pathsDelay = 0 })
+  await h.mount()
+  await expect(page.getByTestId('mode-badge')).toBeVisible()
+  await expect(page.getByTestId('mode-badge')).not.toHaveAttribute('aria-busy', 'true')
+  await expect(page.getByTestId('model-picker')).toHaveCount(0)
+  await expect(page.getByTestId('mode-picker')).toHaveCount(0)
+  await expect(page.getByTestId('complete-list')).toHaveCount(0)
+  // a pick works at once: nothing is left pending from the first mount
+  await page.getByTestId('composer-input').tap()
+  await expect(page.getByTestId('model-chip')).not.toHaveAttribute('aria-busy', 'true')
+  await page.getByTestId('model-chip').tap()
+  await page.getByTestId('model-opt-sonnet').tap()
+  await expect.poll(() => page.evaluate(() => (window as any).__host.fake.posts.filter((p: any) => p.path === 'controls').length)).toBe(2)
+})
+
+test('a host that answers 404 for commands and paths gets a working composer without lists', async ({ page }) => {
+  await open(page)
+  await withControls(page, { noRoutes: true })
+  await H(page).mount()
+  await page.waitForFunction(() => !!(window as any).__list?.ctrl.started())
+  await expect(page.getByTestId('mode-badge')).toBeVisible()
+  await page.getByTestId('composer-input').tap()
+  await page.keyboard.type('/comp')
+  await page.waitForTimeout(300)
+  await expect(page.getByTestId('complete-list')).toHaveCount(0)
+  await page.getByTestId('composer-input').fill('')
+  await page.keyboard.type('look at @app')
+  await page.waitForTimeout(400)
+  await expect(page.getByTestId('complete-list')).toHaveCount(0)
+  await page.getByTestId('composer-send').tap()
+  await expect.poll(() => page.evaluate(() => (window as any).__host.fake.posts.filter((p: any) => p.path === 'submit').map((p: any) => JSON.parse(p.body).text))).toEqual(['look at @app'])
+})

@@ -56,8 +56,32 @@ function turnMd(k: number): string {
   return [para(k, 0), '```ts\nconst answer = 42\n```', k === 4 ? mermaid : para(k, 1), para(k, 2), para(k, 3)].join('\n\n')
 }
 const N = 6
+// the session controls (composer-controls): off unless a test sets `fake.controls`; `fake.noRoutes` answers 404 for commands and paths
+const ctlState = (over: Record<string, unknown> = {}) => ({
+  rev: 1, status: 'idle', turn: false,
+  mode: { value: 'default', offered: ['default', 'acceptEdits', 'plan'], switchable: 'keys' },
+  model: { value: 'opus', id: 'claude-opus-5-5', options: ['default', 'sonnet', 'opus'], locked: false },
+  effort: { value: 'high', levels: ['low', 'medium', 'high'], source: 'settings' },
+  thinking: { value: true, locked: false },
+  cwd: '~/w/repo',
+  ...over,
+})
 const fake = {
   protocol: { major: 1, minor: 0 } as { major: number; minor: number } | undefined,
+  controls: undefined as undefined | { available: boolean; state?: unknown },
+  ctlState,
+  noRoutes: false,
+  /** POSTs to stop/controls are held (never answered) while true */
+  holdControls: false,
+  /** the paths requests, and whether each was aborted */
+  pathReqs: [] as { q: string; aborted: () => boolean }[],
+  commands: [
+    { name: 'compact', description: 'Clear the conversation but keep a summary', source: 'builtin' },
+    { name: 'config', description: 'Open the config panel', source: 'builtin' },
+    { name: 'opsx:propose', description: 'Propose a new change', source: 'plugin', plugin: 'opsx' },
+  ],
+  /** paths answers wait this long (ms) */
+  pathsDelay: 0,
   fetched: [] as string[],
   posts: [] as { path: string; body: string }[],
   streams: [] as { on: (t: string, d: string, id?: string) => void; onState: (s: string) => void; open: boolean }[],
@@ -71,6 +95,7 @@ const fake = {
       prompt: { reachable: true, ops: { read: 'plugin', fill: 'plugin', submit: 'plugin', steer: null } },
       asks: [] as unknown[],
       ...(fake.protocol ? { protocol: fake.protocol } : {}),
+      ...(fake.controls ? { controls: fake.controls } : {}),
     }
   },
 }
@@ -78,7 +103,25 @@ const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { sta
 const transport = {
   async fetch(path: string, init: RequestInit = {}) {
     fake.fetched.push(path)
-    if ((init.method ?? 'GET') !== 'GET') { fake.posts.push({ path, body: String(init.body ?? '') }); return json({ ok: true, rev: 1, text: '' }) }
+    if ((init.method ?? 'GET') !== 'GET') {
+      fake.posts.push({ path, body: String(init.body ?? '') })
+      if ((path === 'stop' || path === 'controls') && fake.holdControls) return new Promise<Response>(() => {})
+      if (path === 'controls') return json({ result: 'done', state: (fake.controls as any)?.state })
+      if (path === 'stop') return json({ result: 'idle' })
+      return json({ ok: true, rev: 1, text: '' })
+    }
+    if (path === 'commands') return fake.noRoutes ? new Response('', { status: 404 }) : json({ rev: 'c1', commands: fake.commands }, 200)
+    if (path.startsWith('paths?')) {
+      if (fake.noRoutes) return new Response('', { status: 404 })
+      const q = new URLSearchParams(path.slice(6)).get('q') ?? ''
+      const sig = init.signal
+      fake.pathReqs.push({ q, aborted: () => !!sig?.aborted })
+      const items = ['src/app.ts', 'src/composer.tsx', 'README.md'].filter(p => p.toLowerCase().includes(q.toLowerCase())).map(p => ({ path: p, dir: false }))
+      return new Promise<Response>((resolve, reject) => {
+        const t = setTimeout(() => resolve(json({ root: '~/w/repo', items, truncated: false })), fake.pathsDelay)
+        sig?.addEventListener('abort', () => { clearTimeout(t); reject(new DOMException('aborted', 'AbortError')) })
+      })
+    }
     if (path === 'index') return json(fake.index())
     const t = /^t\/(\d+)/.exec(path)
     if (t) { const n = Number(t[1]); return json({ n, rev: 1, sealed: true, prompt: `Prompt of turn ${n}`, failed: false, items: [{ kind: 'text', md: turnMd(n) }] }) }

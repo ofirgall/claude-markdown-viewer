@@ -9,6 +9,8 @@ import type { Daemon } from './lifecycle.ts'
 import { send, hasCookie, hasBearer, cookieTrouble, type Ctx } from './http.ts'
 import { registerAsks } from './asks.ts'
 import { registerQueue } from './queue.ts'
+import { registerControls, type Controls } from './controls.ts'
+import { registerPaths, type PathRoutes } from './paths-routes.ts'
 import { PROTOCOL } from '../shared/ask-protocol.ts'
 import { BridgeError } from './bridge-error.ts'
 import { IMMUTABLE, etagOf, reply } from './compress.ts'
@@ -85,6 +87,10 @@ export interface RouteOptions {
   docsFile?: string
   /** enables the draft and submit routes, the `draft` event and `prompt` on the index; none: no composer */
   prompt?: PromptBackend
+  /** the controls relay's timeout for a page's request; default 10 s (tests shorten it) */
+  controlsTimeoutMs?: number
+  /** the home directory the `~` form of the controls' cwd uses; default os.homedir() */
+  controlsHome?: string
 }
 export interface Routes {
   hub: SseHub
@@ -92,6 +98,10 @@ export interface Routes {
   docs: DocRegistry
   /** announce that an edited file changed on disk */
   emitFile(session: string, path: string, content: string): void
+  /** workspace path completion: the controls relay sets and clears a session's root (paths-routes.ts) */
+  paths: PathRoutes
+  /** the session controls registry (controls.ts) */
+  controls: Controls
   close(): void
 }
 
@@ -132,10 +142,11 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
   const optionsSeen = new Map<string, string>()
   const pushed = new Set<string>() // sessions whose mod pushed since this daemon started (status.live)
 
-  // `working` is derived, never stored: the newest turn is unsealed and the session's mod pushed since this daemon started
+  // `working` is derived, never stored: the newest turn is unsealed and the session's mod pushed since this daemon started.
+  // `controls` is the controls registry's view (composer-controls): the mod's last report, or `available: false`.
   const withLive = (id: string, idx: SessionIndex): SessionIndex => {
     const last = idx.turns[idx.turns.length - 1]
-    return { ...idx, working: !!last && !last.sealed && pushed.has(id) }
+    return { ...idx, working: !!last && !last.sealed && pushed.has(id), controls: controls.view(id) }
   }
   const lastWorking = new Map<string, boolean>() // what pages were last told, to catch a flip the index signature misses
 
@@ -271,6 +282,8 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
 
   const asks = registerAsks(d, { hub, store, guard, jsonBody, log: plog, heartbeatMs: o.heartbeatMs })
   const queue = registerQueue(d, { hub, store, jsonBody, log: plog })
+  const paths = registerPaths(d, { store, guard })
+  const controls = registerControls(d, { hub, store, guard, jsonBody, log: plog, paths, timeoutMs: o.controlsTimeoutMs, home: o.controlsHome })
 
   if (bridge) {
     d.tcp.get(new RegExp(`^/api/s/${SID}/draft$`), async ctx => {
@@ -309,7 +322,8 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
     const queued = queue.pending(match![1]!)
     // the bridge state, the asks and the queued sends change without a push, so they are part of the validator
     const served = withLive(match![1]!, idx)
-    const extra = prompt || open.length || queued.length || served.working ? JSON.stringify([prompt, open.map(a => [a.id, a.state]), queued.map(q => q.id), served.working]) : ''
+    const ctl = served.controls?.available ? [true, served.controls.state?.rev ?? 0, served.controls.epoch ?? 0] : undefined
+    const extra = prompt || open.length || queued.length || served.working || ctl ? JSON.stringify([prompt, open.map(a => [a.id, a.state]), queued.map(q => q.id), served.working, ctl]) : ''
     const tag = extra ? `${idx.seq}.${crypto.createHash('sha1').update(extra).digest('hex').slice(0, 8)}` : String(idx.seq)
     await reply(req, res, { type: 'application/json', body: JSON.stringify({ ...served, ...(prompt ? { prompt } : {}), asks: open, queued, protocol: PROTOCOL }), cache: 'no-cache', etag: `"${tag}"` })
   })
@@ -449,6 +463,8 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
   fileTimer.unref()
 
   return {
+    paths,
+    controls,
     hub,
     docs,
     emitFile(session, p, content) {

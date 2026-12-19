@@ -1,0 +1,117 @@
+/* Session controls in the composer (composer-controls design "The composer's layout", "Look", U1–U8). The phone's rules are in
+   phone.css under body.layout-phone. Mode colours are tokens in conversation.css (--mode-*). */
+
+/* the composer's zones: [lead] field [trail] and [tools] hint … buttons. Empty zones take no room, so a bar without controls looks as before. */
+.composer-field{display:flex;align-items:flex-end;gap:0;min-width:0}
+.composer-field textarea{flex:1 1 auto;min-width:0;width:auto}
+.composer-lead,.composer-trail{display:flex;align-items:center;flex:none}
+.composer-lead:empty,.composer-trail:empty,.composer-tools:empty{display:none}
+.composer-lead:not(:empty){margin-right:6px}
+.composer-trail:not(:empty){margin-left:6px}
+.composer-tools{display:flex;align-items:center;gap:.4rem;flex:0 1 auto;min-width:0}
+.composer.pop-open{z-index:21}
+.composer.no-field .composer-hint{flex:1}
+
+/* the mode chip and the model chip */
+.ctl-chip{display:inline-flex;align-items:center;gap:.3rem;height:26px;max-width:16rem;min-width:44px;padding:0 .6rem;box-sizing:border-box;
+  font:inherit;font-size:.78rem;line-height:1;border-radius:999px;background:var(--panel);color:var(--fg);border:1px solid var(--stroke);cursor:pointer;white-space:nowrap;flex:0 1 auto}
+.ctl-chip:hover:not(.fixed){border-color:var(--fg-muted)}
+.ctl-chip:focus-visible,.ctl-badge:focus-visible,.ctl-stop-round:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.ctl-chip svg{flex:none}
+.ctl-chip-text{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.ctl-chip.fixed{cursor:default}
+.mode-chip{color:var(--mode-c);border-color:var(--mode-c)}
+.mode-chip .ctl-chip-text{color:var(--fg)}
+.mode-plan{--mode-c:var(--mode-plan)}
+.mode-default{--mode-c:var(--mode-default)}
+.mode-edits{--mode-c:var(--mode-edits)}
+.mode-auto{--mode-c:var(--mode-auto)}
+.mode-bypass{--mode-c:var(--mode-bypass)}
+.model-chip .ctl-wait,.model-chip .ctl-think{display:inline-flex;color:var(--fg-muted)}
+.model-chip .ctl-wait{color:var(--mode-auto)}
+
+/* the busy mark: a turning ring; still under reduced motion */
+.ctl-spin{flex:none;box-sizing:border-box;width:.7rem;height:.7rem;border:2px solid var(--stroke);border-top-color:var(--accent);border-radius:50%;animation:ctl-spin .8s linear infinite}
+@keyframes ctl-spin{to{transform:rotate(360deg)}}
+
+/* Stop: neutral, with a filled square (red is kept for bypass and errors) */
+.composer-stop{display:inline-flex;align-items:center;gap:.35rem;color:var(--fg);border-color:var(--fg-muted)}
+.composer-stop kbd{font:inherit;font-size:.68rem;color:var(--fg-muted);padding:0 .25rem;border:1px solid var(--stroke);border-radius:4px}
+.composer-stop:disabled{opacity:.7;cursor:default}
+
+/* the phone's round Stop and mode badge (sized in phone.css) */
+.ctl-stop-round,.ctl-badge{display:inline-flex;align-items:center;justify-content:center;flex:none;padding:0;border:0;background:none;color:var(--fg);cursor:pointer}
+.ctl-stop-dot,.ctl-badge-dot{display:inline-flex;align-items:center;justify-content:center;border-radius:50%;box-sizing:border-box}
+.ctl-stop-dot{width:36px;height:36px;border:1px solid var(--fg-muted);background:var(--bg)}
+.ctl-stop-round:disabled .ctl-stop-dot{opacity:.5}
+.ctl-badge-dot{width:28px;height:28px;color:var(--mode-c);border:1.5px solid var(--mode-c);background:var(--bg)}
+.ctl-badge.busy .ctl-badge-dot{opacity:.6}
+
+/* the pickers: a popover that opens upward from its chip */
+.ctl-pop{position:absolute;z-index:22;box-sizing:border-box;width:280px;max-height:min(70vh,520px);overflow:auto;padding:.3rem;outline:none;
+  background:var(--panel);color:var(--fg);border:1px solid var(--stroke);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.35);animation:ctl-fade 90ms ease-out}
+.ctl-pop-model{width:320px}
+@keyframes ctl-fade{from{opacity:0}}
+.ctl-group-title{padding:.45rem .55rem .2rem;font-size:.66rem;text-transform:uppercase;letter-spacing:.06em;color:var(--fg-muted);font-weight:600}
+.ctl-group-note{text-transform:none;letter-spacing:0;font-weight:400;display:inline-flex;align-items:center;gap:.2rem}
+.ctl-group-note svg{color:var(--mode-auto)}
+.ctl-opt{display:flex;align-items:center;gap:.55rem;width:100%;min-height:32px;box-sizing:border-box;padding:.3rem .55rem;text-align:left;
+  font:inherit;font-size:.82rem;color:var(--fg);background:none;border:0;border-radius:7px;cursor:pointer}
+.ctl-opt:hover:not(.off),.ctl-opt:focus-visible{background:color-mix(in srgb,var(--accent) 12%,transparent);outline:none}
+.ctl-opt:focus-visible{box-shadow:inset 0 0 0 1px var(--accent)}
+.ctl-opt.off{cursor:default}
+.ctl-opt.off .ctl-opt-name,.ctl-opt.off .ctl-opt-icon{opacity:.55}
+.ctl-opt-icon{display:inline-flex;flex:none;color:var(--mode-c)}
+.ctl-opt-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:.05rem}
+.ctl-opt-name{font-weight:500}
+.ctl-opt.mode-bypass .ctl-opt-name{color:var(--mode-bypass)}
+.ctl-opt-desc{font-size:.72rem;color:var(--fg-muted)}
+.ctl-opt-reason{font-size:.72rem;color:var(--fg)}
+.ctl-opt-check{display:inline-flex;flex:none;color:var(--accent)}
+.ctl-sw{position:relative;display:inline-block;width:30px;height:17px;border-radius:9px;background:var(--stroke);flex:none}
+.ctl-sw .sw-thumb{position:absolute;top:2px;left:2px;width:13px;height:13px;border-radius:50%;background:var(--fg);transition:left .15s}
+.ctl-sw.on{background:var(--accent)}
+.ctl-sw.on .sw-thumb{left:15px}
+.ctl-foot{padding:.45rem .55rem .3rem;font-size:.7rem;color:var(--fg-muted);border-top:1px solid var(--stroke);margin-top:.3rem}
+
+/* the confirmation for bypass and auto (U7) */
+.ctl-confirm-backdrop{position:fixed;inset:0;z-index:45;display:flex;align-items:center;justify-content:center;padding:1rem;background:rgba(0,0,0,.45)}
+.ctl-confirm{box-sizing:border-box;width:min(26rem,100%);padding:1rem 1.1rem;background:var(--panel);color:var(--fg);border:1px solid var(--stroke);border-radius:10px;box-shadow:0 10px 40px rgba(0,0,0,.4)}
+.ctl-confirm.danger{border-color:var(--err-border)}
+.ctl-confirm h2{display:flex;align-items:center;gap:.45rem;margin:0 0 .5rem;font-size:1rem;color:var(--mode-c)}
+.ctl-confirm p{margin:0 0 .9rem;font-size:.85rem;line-height:1.45}
+.ctl-confirm-session{display:block;margin-bottom:.3rem;color:var(--fg-muted);font-size:.78rem}
+.ctl-confirm-actions{display:flex;justify-content:flex-end;gap:.5rem}
+.ctl-confirm-btn{width:auto;height:auto;min-height:32px;white-space:nowrap;color:var(--fg);padding:.35rem .9rem;font-size:.82rem}
+.ctl-confirm-btn.ok{color:var(--accent);border-color:var(--accent)}
+.ctl-confirm-btn.ok.danger{color:var(--err-fg);border-color:var(--err-border);background:var(--err-bg)}
+.control-note{display:flex;align-items:center;gap:.4rem}
+.control-note>span{flex:1;min-width:0}
+
+/* the autocomplete list (U9–U12): absolutely placed inside .composer, its bottom at the field's top (CompleteList.tsx sets
+   bottom, left, width and max-height), so it never changes --composer-h */
+.composer>.cl-list{position:absolute;z-index:22;box-sizing:border-box;max-width:none;margin:0;width:auto;overflow-y:auto;overscroll-behavior:contain;
+  padding:4px;background:var(--panel);color:var(--fg);border:1px solid var(--stroke);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.35);animation:ctl-fade 90ms ease-out}
+.cl-row{display:flex;align-items:center;gap:.6rem;min-height:32px;box-sizing:border-box;padding:0 .55rem;border-radius:7px;font-size:.82rem;cursor:pointer;white-space:nowrap;min-width:0}
+.cl-row.hi{background:color-mix(in srgb,var(--accent) 16%,transparent)}
+.cl-name{flex:none;max-width:60%;overflow:hidden;text-overflow:ellipsis;font-family:var(--mono,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:.8rem}
+.cl-desc{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--fg-muted);font-size:.76rem}
+/* the directory ellipsizes at its start, so the nearest folders stay */
+.cl-dir{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;direction:rtl;text-align:left;color:var(--fg-muted);font-size:.74rem}
+.cl-dir bdi{direction:ltr;unicode-bidi:isolate}
+.cl-files .cl-row .cl-name{flex:0 1 auto}
+.cl-mark{color:var(--accent);font-weight:700}
+.cl-tag{flex:none;margin-left:auto;padding:0 .4rem;border:1px solid var(--stroke);border-radius:999px;font-size:.66rem;line-height:1.5;color:var(--fg-muted)}
+.cl-edited{color:var(--mode-auto);border-color:currentColor}
+.cl-empty,.cl-foot{padding:.4rem .55rem;font-size:.76rem;color:var(--fg-muted)}
+.cl-foot{border-top:1px solid var(--stroke);margin-top:2px}
+.cmd-hint-text b{font-weight:600;color:var(--fg)}
+.cmd-unknown code{font-size:.72rem}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+.composer>.sr-only{position:absolute;width:1px;max-width:1px;margin:-1px}
+
+@media (prefers-reduced-motion:reduce){
+  .ctl-spin{animation:none;border-top-color:var(--stroke);border-color:var(--accent)}
+  .ctl-pop,.ctl-confirm,.composer>.cl-list{animation:none}
+  .ctl-sw .sw-thumb{transition:none}
+}

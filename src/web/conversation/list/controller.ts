@@ -268,7 +268,10 @@ export function createListController(session: Session): ListController {
     if (Math.abs(dy) < 0.5) return
     captureSoon()
     const sh = scroller().scrollHeight
-    const clamped = dy < 0 && follow() && !dragging && now() >= intentUntil && (sh < pageH - 0.5 || now() - shrankAt < 500)
+    // a clamp lands exactly on the new end; under load its scroll event can come after the shrink window, so landing on
+    // the end with no input behind the move counts too (a reader's scroll up leaves the end)
+    const atEnd = y >= sh - scroller().clientHeight - 1
+    const clamped = dy < 0 && follow() && !dragging && now() >= intentUntil && (sh < pageH - 0.5 || now() - shrankAt < 500 || atEnd)
     pageH = sh
     if (now() < progUntil) return
     // an unflagged move is the reader's (wheel, keys, scrollbar, touch, find)
@@ -278,6 +281,9 @@ export function createListController(session: Session): ListController {
       // Upward with no input behind it (wheel, keys, touch and the scrollbar set the intent) while the page got shorter is
       // the browser clamping scrollTop (a turn re-rendering under load); the content grows back and the pin follows it.
       if (clamped) return
+      // just asked to follow, and no input since: the tail of a smooth scroll the reader started before (a PageUp's
+      // animation outlives the pin) is not the reader scrolling away; land on the end again
+      if (follow() && now() < pinGuardUntil && now() >= intentUntil) { pin(); return }
       followOff()
       armed = false
     } else if (!follow() && (dragging || now() < intentUntil)) {
@@ -288,6 +294,7 @@ export function createListController(session: Session): ListController {
   }
   // the reader's own input outranks a programmatic move still in flight (re-pinning while content settles)
   let intentUntil = 0
+  let pinGuardUntil = 0 // after scrollToEnd: upward moves with no input behind them re-pin (see onScroll)
   let dragging = false
   const intent = () => { progUntil = 0; intentUntil = now() + 800 }
   const userMoves = intent
@@ -406,6 +413,7 @@ export function createListController(session: Session): ListController {
       // asking to follow outranks a key or wheel just before it: while its intent window ran, the page settling shorter
       // (a clamp) read as the reader scrolling up and turned follow straight back off
       intentUntil = 0
+      pinGuardUntil = now() + 600
       followOn()
       pin(o.behavior === 'smooth')
     },

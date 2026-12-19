@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { PROTOCOL } from '../shared/ask-protocol.ts'
 import fs from 'node:fs'
 import path from 'node:path'
 import http from 'node:http'
@@ -103,9 +104,9 @@ describe('2.2 ensure', () => {
     expect(new Set(rs.map(r => r.port)).size).toBe(1)
     expect(again.started).toBe(false)
     expect(again.token).toBe(readInfo(dir)!.token)
-    expect(again.protocol).toEqual({ major: 1, minor: 0 }) // the running daemon's data protocol (D9)
+    expect(again.protocol).toEqual(PROTOCOL) // the running daemon's data protocol (D9)
     const h = await sockRequest(sockPathOf(dir), 'GET', '/health')
-    expect(h.json).toMatchObject({ version: '1.0.0', port: again.port, protocol: { major: 1, minor: 0 } })
+    expect(h.json).toMatchObject({ version: '1.0.0', port: again.port, protocol: PROTOCOL })
     expect(h.json.pid).toBe(readInfo(dir)!.pid)
   })
 

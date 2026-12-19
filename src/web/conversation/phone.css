@@ -57,9 +57,9 @@ body.layout-phone .composer{bottom:var(--kb,0px);gap:.3rem;padding:.4rem .6rem m
 body.layout-phone .composer>*{max-width:none}
 body.layout-phone .composer textarea{font-size:16px;line-height:1.35;padding:.45rem .7rem;border-radius:18px;min-height:calc(1.35em + .9rem)}
 body.layout-phone .composer-hint{display:none}
-body.layout-phone .composer:not(.focused) .composer-row{display:none}
+body.layout-phone .composer:not(.focused):not(.no-field) .composer-row{display:none}
 body.layout-phone .composer-row{justify-content:flex-end;gap:.5rem}
-body.layout-phone .composer-btn{min-width:4.5rem;min-height:40px}
+body.layout-phone .composer-btn{min-width:72px;min-height:44px}
 body.layout-phone .composer-conflict{max-height:22vh;font-size:.75rem;padding:.35rem .5rem}
 body.layout-phone .composer-conflict pre{max-height:6em;overflow:auto;margin:0}
 body.layout-phone .composer-note{font-size:.72rem}
@@ -86,3 +86,37 @@ body.layout-phone .mmd-full .mmd-tools button{min-width:2.4rem;height:2.2rem}
 body.layout-phone .mmd-nav{display:none}
 body.layout-phone .queue-row{font-size:.72rem}
 body.layout-phone .queue-x{min-width:32px;min-height:24px}
+
+/* session controls (composer-controls U2, U13): Stop and the mode badge at the end of the field's row in 44 px targets, the chips in the
+   expanded row with short names, pickers as sheets from the bottom. Sizing and sheet behaviour are finished by tasks 16.x. */
+body.layout-phone .composer-trail:not(:empty){margin-left:6px;gap:0}
+body.layout-phone .ctl-stop-round,body.layout-phone .ctl-badge{width:44px;height:44px;margin:-4px 0}
+body.layout-phone .composer-field{align-items:center}
+body.layout-phone .composer-tools{margin-right:auto;gap:.35rem}
+/* chips: a 44 px tall target, the 32 px pill drawn inside it (the pill is ::before, under the text) */
+body.layout-phone .ctl-chip{position:relative;height:44px;min-height:44px;padding:0 .55rem;border-color:transparent;background:none}
+body.layout-phone .ctl-chip::before{content:'';position:absolute;inset:6px 0;z-index:-1;box-sizing:border-box;border:1px solid var(--stroke);border-radius:999px;background:var(--panel)}
+body.layout-phone .mode-chip::before{border-color:var(--mode-c)}
+body.layout-phone .ctl-chip>svg:last-child{display:none} /* the chevron: the room goes to the text */
+body.layout-phone .composer-row{min-width:0}
+body.layout-phone .composer-row>.composer-btn{flex:none}
+body.layout-phone .mode-chip{flex-shrink:0} /* the short mode names are short ("Bypass" at most): the model chip gives up the room */
+body.layout-phone .composer.no-field .composer-row{min-height:44px}
+body.layout-phone .ctl-backdrop{position:fixed;inset:0;z-index:21;background:rgba(0,0,0,.45);max-width:none;margin:0}
+body.layout-phone .ctl-pop{position:fixed;left:0!important;right:0;bottom:0!important;top:auto;width:auto;max-width:none;max-height:70dvh;margin:0;
+  border-radius:14px 14px 0 0;border-width:1px 0 0;padding:.4rem .5rem calc(.5rem + env(safe-area-inset-bottom));animation:ctl-sheet 160ms ease-out}
+body.layout-phone .ctl-opt{min-height:48px}
+@keyframes ctl-sheet{from{transform:translateY(30%);opacity:.6}}
+@media (prefers-reduced-motion:reduce){body.layout-phone .ctl-pop{animation:none}}
+body.layout-phone .ctl-confirm-backdrop{align-items:flex-end;padding:0}
+body.layout-phone .ctl-confirm{width:100%;border-radius:14px 14px 0 0;padding-bottom:calc(1rem + env(safe-area-inset-bottom))}
+body.layout-phone .ctl-confirm-actions{flex-direction:column}
+body.layout-phone .ctl-confirm-btn{min-height:48px;width:100%}
+
+/* the autocomplete list (U13): above the field, as wide as the bar, 44 px rows, at most 4.5 of them (CompleteList.tsx caps the
+   height so it never reaches under the header); it scrolls by itself and a drag in it never moves the conversation */
+body.layout-phone .composer>.cl-list{touch-action:pan-y;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;border-radius:12px}
+body.layout-phone .cl-row{min-height:44px;font-size:.86rem;padding:0 .6rem}
+body.layout-phone .cl-desc,body.layout-phone .cl-dir{font-size:.76rem}
+body.layout-phone .cmd-hint{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media (prefers-reduced-motion:reduce){body.layout-phone .composer>.cl-list{animation:none}}

@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { createDaemonLog } from './daemon-log.ts'
+import { answerer, baseState, startKit } from './controls-test-kit.ts'
 
 describe('daemon log', () => {
   const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'mdp-log-'))
@@ -29,5 +30,32 @@ describe('daemon log', () => {
     const f = path.join(dir(), 'file')
     fs.writeFileSync(f, '')
     expect(() => createDaemonLog(path.join(f, 'sub'), 't')('x')).not.toThrow()
+  })
+})
+
+describe('daemon log: control requests (composer-controls 6.3)', () => {
+  it('logs a confirmed bypass with the mode before and after and the surface; an effort or Stop line holds no prompt text', async () => {
+    const k = await startKit({ timeoutMs: 400 })
+    try {
+      const m = k.mod()
+      await m.opened
+      await k.sock('POST', '/controls', { session: 's1', state: baseState() })
+      answerer(k, m, l => ({
+        ok: true, result: l.op === 'stop' ? 'stopped' : 'done',
+        ...(l.op === 'mode' ? { state: baseState({ rev: 2, mode: { value: 'bypassPermissions', offered: ['default', 'acceptEdits', 'plan', 'bypassPermissions'], switchable: 'keys' } }) } : {}),
+      }))
+      const secret = 'PROMPT-TEXT-SECRET'
+      await k.call('POST', '/api/s/s1/controls', { body: { key: 'mode', value: 'bypassPermissions', confirm: true, from: 'phone' } })
+      await k.call('POST', '/api/s/s1/controls', { body: { key: 'effort', value: 'low', from: 'desktop', text: secret } })
+      await k.call('POST', '/api/s/s1/stop', { body: { from: 'desktop', text: secret } })
+      await k.call('POST', '/api/s/s1/controls', { body: { key: 'mode', value: 'auto' } }) // refused before relaying
+      const lines = k.logged.filter(l => l.startsWith('control '))
+      const bypass = lines.find(l => l.startsWith('control mode value=bypassPermissions'))!
+      expect(bypass).toMatch(/confirm=true from=phone session=s1 mode=default->bypassPermissions result=done in \d+ ms/)
+      expect(lines.find(l => l.startsWith('control effort'))).toMatch(/^control effort from=desktop session=s1 result=done in \d+ ms$/)
+      expect(lines.find(l => l.startsWith('control stop'))).toMatch(/^control stop from=desktop session=s1 result=stopped in \d+ ms$/)
+      expect(lines.find(l => l.startsWith('control mode value=auto'))).toContain('result=refused:confirm_required')
+      expect(k.logged.join('\n')).not.toContain(secret)
+    } finally { await k.close() }
   })
 })

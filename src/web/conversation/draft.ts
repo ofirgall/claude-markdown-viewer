@@ -133,6 +133,14 @@ export async function send(mode: 'submit' | 'steer'): Promise<void> {
 /** `i` on the page. */
 export function focusComposer(): void { el?.focus() }
 
+/** Set the text and put the caret at `caret` (an autocomplete insertion: composer-controls U10, U11); the field keeps its focus. */
+export function setTextAt(t: string, caret: number): void {
+  setText(t)
+  if (!el) return
+  if (el.value !== t) el.value = t
+  el.setSelectionRange(caret, caret)
+}
+
 /** Window-level triggers; returns the disposer. */
 export function installComposerSync(): () => void {
   const active = () => !!el && document.activeElement === el

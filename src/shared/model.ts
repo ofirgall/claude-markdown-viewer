@@ -1,6 +1,7 @@
 // Model types shared by the daemon and the pages (design D3, D4).
 import type { SessionMessage } from './messages.ts'
 import type { Ask, AskDone, Protocol } from './ask-protocol.ts'
+import type { ControlsView } from './controls-protocol.ts'
 import type { QueueEvent, QueuedSend } from './queue-protocol.ts'
 
 export type CallStatus = 'running' | 'done' | 'failed'
@@ -90,6 +91,8 @@ export interface SessionIndex {
    * Set only on served copies (GET index, `index` events, the fresh replay); never stored. Absent: not working.
    */
   working?: boolean
+  /** the session's controls (GET index only; the daemon's memory, not persisted): composer-controls D2 */
+  controls?: ControlsView
 }
 
 /** A piece of a turn's text; item is the index into Turn.items, -1 for the prompt. */
@@ -163,6 +166,8 @@ export interface SseEvents {
   'ask-done': AskDone
   /** the session's queued sends changed (queue-protocol.ts) */
   queue: QueueEvent
+  /** the session's controls changed, or became (un)available (controls-protocol.ts) */
+  controls: ControlsView
   /** theme options or the custom CSS changed: re-link theme.css/custom.css */
   style: Record<string, never>
 }

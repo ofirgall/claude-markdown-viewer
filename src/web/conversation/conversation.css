@@ -48,6 +48,9 @@ button.meta-chip{cursor:pointer;font-family:ui-monospace,SFMono-Regular,Menlo,mo
 
 /* content: one column of sections (list/controller.ts); a section's body is only in the document near the viewport */
 :root{--header-h:49px;--sticky-h:2.9rem}
+/* permission-mode colours (composer-controls "Look"): each at least 4.5:1 on --panel in its theme; bypass is the error colour */
+:root{--mode-plan:#39d2c0;--mode-edits:#b392f0;--mode-auto:#e3b341;--mode-default:var(--fg-muted);--mode-bypass:var(--err-fg)}
+[data-theme="light"]{--mode-plan:#0a7b70;--mode-edits:#7c3aed;--mode-auto:#8a5800}
 /* the list keeps the screen still itself (list/controller.ts) */
 html,body{overflow-anchor:none}
 #content{max-width:calc(100vw * var(--w));margin:0 auto;padding:2rem 2rem calc(6rem + var(--composer-h,0px) + var(--ask-h,0px))}

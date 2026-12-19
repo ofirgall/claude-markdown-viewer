@@ -6,7 +6,7 @@
  * `/health` and the output of `mdp daemon --ensure`.
  */
 export interface Protocol { major: number; minor: number }
-export const PROTOCOL: Protocol = { major: 1, minor: 0 }
+export const PROTOCOL: Protocol = { major: 1, minor: 1 }
 
 export type AskKind = 'question' | 'plan' | 'permission' | 'elicitation'
 /** open: waiting; delivering: an answer was handed to the mod (the mod will report done); closed: ended. */

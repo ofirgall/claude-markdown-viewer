@@ -372,3 +372,99 @@ describe('rpc and version (ask key delivery)', () => {
     expect(c.version()).toBeUndefined()
   })
 })
+
+describe('slash commands (composer-controls D6)', () => {
+  const NAMES = ['compact', 'effort', 'opsx:propose']
+  const cmdRig = (over: Partial<BridgeDeps> = {}) => {
+    const run = vi.fn(async (_a: { command: string; args: string }) => ({ text: '' }))
+    const onSubmit = vi.fn()
+    const r = rig({ command: { names: async () => NAMES, run }, onSubmit, ...over })
+    return { r, run, onSubmit }
+  }
+  async function startAndSend(r: Rig, op: string, text: string) {
+    const c = createBridgeClient(r.deps)
+    void c.start()
+    await tick()
+    r.streams[0]!.push(req('c1', op, { text }))
+    await tick()
+    return c
+  }
+  const answer = (r: Rig) => replies(r).find(m => m.id === 'c1')?.result
+
+  it('runs a known command with arguments through command.run, not prompt.submit, and replies applied', async () => {
+    const { r, run, onSubmit } = cmdRig()
+    await startAndSend(r, 'submit', '/compact keep the plan')
+    expect(run).toHaveBeenCalledWith({ command: 'compact', args: 'keep the plan' })
+    expect(r.prompt.submit).not.toHaveBeenCalled()
+    expect(answer(r)).toEqual({ applied: true })
+    expect(onSubmit).toHaveBeenCalledWith('sess-1', '/compact keep the plan', expect.anything())
+  })
+
+  it('runs a command without arguments with empty args, and keeps a multi-line argument whole', async () => {
+    const a = cmdRig()
+    await startAndSend(a.r, 'submit', '/compact')
+    expect(a.run).toHaveBeenCalledWith({ command: 'compact', args: '' })
+    const b = cmdRig()
+    await startAndSend(b.r, 'submit', '/compact keep\nthe plan\n\nand more')
+    expect(b.run).toHaveBeenCalledWith({ command: 'compact', args: 'keep\nthe plan\n\nand more' })
+    const c = cmdRig()
+    await startAndSend(c.r, 'submit', '/opsx:propose add a thing')
+    expect(c.run).toHaveBeenCalledWith({ command: 'opsx:propose', args: 'add a thing' })
+  })
+
+  it('refuses an unknown command: not applied, nothing sent', async () => {
+    const { r, run, onSubmit } = cmdRig()
+    await startAndSend(r, 'submit', '/nosuch thing')
+    expect(answer(r)).toEqual({ applied: false, reason: 'unknown command /nosuch' })
+    expect(run).not.toHaveBeenCalled()
+    expect(r.prompt.submit).not.toHaveBeenCalled()
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('refuses text that starts with / but is not a command (/usr/bin/foo)', async () => {
+    const { r, run } = cmdRig()
+    await startAndSend(r, 'submit', '/usr/bin/foo --x')
+    expect(answer(r)).toEqual({ applied: false, reason: 'starts with / but is not a command' })
+    expect(run).not.toHaveBeenCalled()
+    expect(r.prompt.submit).not.toHaveBeenCalled()
+  })
+
+  it('treats a steer as a submit', async () => {
+    const { r, run, onSubmit } = cmdRig()
+    await startAndSend(r, 'steer', '/effort high')
+    expect(run).toHaveBeenCalledWith({ command: 'effort', args: 'high' })
+    expect(r.prompt.submit).not.toHaveBeenCalled()
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports the run to the queue client: waiting while it runs, entered when command.run resolves', async () => {
+    let done!: () => void
+    const run = vi.fn(() => new Promise<unknown>(res => { done = () => res({}) }))
+    const seen: Promise<unknown>[] = []
+    const r = rig({ command: { names: async () => NAMES, run }, onSubmit: (_s, _t, p) => { seen.push(p) } })
+    await startAndSend(r, 'submit', '/effort high')
+    let settled = false
+    void seen[0]!.then(() => { settled = true })
+    await tick()
+    expect(settled).toBe(false)
+    done()
+    await tick()
+    expect(settled).toBe(true)
+  })
+
+  it('a failing run is only logged, and plain text still goes to prompt.submit', async () => {
+    const run = vi.fn(async () => { throw new Error('rejected') })
+    const r = rig({ command: { names: async () => NAMES, run } })
+    await startAndSend(r, 'submit', '/compact')
+    expect(answer(r)).toEqual({ applied: true })
+    const r2 = cmdRig()
+    await startAndSend(r2.r, 'submit', 'plain text')
+    expect(r2.r.prompt.submit).toHaveBeenCalledWith({ text: 'plain text' })
+  })
+
+  it('without the command dep a leading slash goes to prompt.submit as before', async () => {
+    const r = rig()
+    await startAndSend(r, 'submit', '/compact')
+    expect(r.prompt.submit).toHaveBeenCalled()
+  })
+})
