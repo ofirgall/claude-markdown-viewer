@@ -3,10 +3,10 @@ import type { Session } from './data/session'
 import { useTransport } from './data/transport'
 import { blocked, canSteer, conflict, elsewhere, focused, initComposer, installComposerSync, dismissUnsent, keepMine, problem, reachable, refresh, registerField, send, sendable, sending, setFocused, setText, setTextAt, setWaitingSend, takeTheirs, text, unsent, waitingSend, write } from './draft'
 import { scrollToEnd } from './nav'
-import { follow } from './ui'
+import { follow, registerModelPicker } from './ui'
 import { useLayout } from './layout'
 import { isStopKey } from './keys'
-import { canControl, controlError, controlsOpen, confirming, dismissControlError, initControls, openSurface, setConfirming, setOpenSurface, setStopping, showStop, stop } from './controls/state'
+import { canControl, closeControl, controlError, controlsOpen, confirming, dismissControlError, initControls, openControl, openSurface, setConfirming, setOpenSurface, setStopping, showStop, stop } from './controls/state'
 import { ModeBadge, ModeChip, ModelChip } from './controls/ControlChips'
 import { StopButton } from './controls/StopButton'
 import { Surface } from './controls/Surface'
@@ -30,6 +30,8 @@ export function Composer(p: { session: Session }) {
   initControls(p.session, transport, layout() === 'phone' ? 'phone' : 'desktop')
   initComplete(transport)
   initAttachments(p.session.id, transport)
+  // the status line's model label opens this picker (session-status "Coexistence"); without controls it opens the status details
+  onCleanup(registerModelPicker({ open: a => openControl('model', a), available: canControl, isOpen: () => openSurface()?.kind === 'model', close: closeControl }))
   // attaching needs the daemon's protocol 1.2 (U2): the first index names it
   createEffect(() => noteProtocol(p.session.state.index?.protocol))
   // the bar shows for a reachable agent (the field), and also for a session whose controls work without one (U14: Stop and the chips)

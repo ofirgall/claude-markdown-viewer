@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from 'vitest'
-import { CHANGES_MINOR, PROTOCOL } from '../shared/ask-protocol.ts'
+import { CHANGES_MINOR, PROTOCOL, STATUS_MINOR } from '../shared/ask-protocol.ts'
 
 // The daemon stamps itself with .claude-plugin/plugin.json's version (main.ts), and --ensure replaces an older daemon by
 // comparing it. The other places that name a version must say the same.
@@ -15,9 +15,10 @@ test('plugin.json, marketplace.json and package.json carry one version', () => {
   expect(json('.claude-plugin/marketplace.json').plugins[0].version).toBe(v)
 })
 
-// The data protocol is additions-only within a major version. Minor 1: composer-controls (controls, Stop, commands, paths). Minor 2: prompt-attachments (uploads, Turn.attachments). Minor 3: change-review (change routes, Call.change, `worktree`).
-test('the data protocol is 1.3', () => {
-  expect(PROTOCOL).toEqual({ major: 1, minor: 3 })
+// The data protocol is additions-only within a major version. Minor 1: composer-controls (controls, Stop, commands, paths). Minor 2: prompt-attachments (uploads, Turn.attachments). Minor 3: change-review (change routes, Call.change, `worktree`). Minor 4: session-status (`status` on the index, the `status` event).
+test('the data protocol is 1.4', () => {
+  expect(PROTOCOL).toEqual({ major: 1, minor: 4 })
   expect(CHANGES_MINOR).toBe(3)
+  expect(STATUS_MINOR).toBe(4)
   expect(PROTOCOL.minor).toBeGreaterThanOrEqual(CHANGES_MINOR)
 })

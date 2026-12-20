@@ -6,7 +6,7 @@ import { formOpen, openForm, pending } from './asks/state'
 import { cycleWidth, toggleHeaderPinned } from './prefs'
 import { cancelStep, stepBlock } from './steps'
 import { closeSearch, openSearch } from './search/state'
-import { appRoot, currentTurn, openFile, overlayOpen, searchOpen, setTurnsOpen, toggleAllTools, toggleFilesPinned, turnsOpen } from './ui'
+import { appRoot, currentTurn, openFile, overlayOpen, searchOpen, setStatusOpen, setTurnsOpen, statusOpen, toggleAllTools, toggleFilesPinned, turnsOpen } from './ui'
 import { barBottom, headerH, LINE, sectionEl, START_GAP } from './viewport'
 import { canControl, controlsOpen, openControl, showStop, stop } from './controls/state'
 import { canReview, openReview, reviewOpen } from './review/state'
@@ -185,7 +185,9 @@ export function installKeys(session: Session): () => void {
       case '[': eat(); if (once) void stepBlock(session.state.index?.turns ?? [], 'code', -1); break
       case '}': eat(); if (once) void stepBlock(session.state.index?.turns ?? [], 'diagram', 1); break
       case '{': eat(); if (once) void stepBlock(session.state.index?.turns ?? [], 'diagram', -1); break
-      case 'Escape': if (searchOpen()) { eat(); closeSearch() } break
+      case 's': if (once && session.state.sessionStatus) { eat(); setStatusOpen(!statusOpen()) } break
+      // the status details close before the search does (the panel handles its own Escape while it has the focus)
+      case 'Escape': if (statusOpen()) { eat(); setStatusOpen(false) } else if (searchOpen()) { eat(); closeSearch() } break
     }
   }
   const onUp = (e: KeyboardEvent) => { if (e.key === 'j' || e.key === 'k') releaseHold(e.key) }

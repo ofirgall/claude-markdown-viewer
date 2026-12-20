@@ -79,7 +79,23 @@ const ctlState = (over: Record<string, unknown> = {}) => ({
   cwd: '~/w/repo',
   ...over,
 })
+// the session status (session-status 8.4): served in the index while `fake.status` is set (before mount); `fake.statusOf()` builds one
+const statusOf = (over: Record<string, unknown> = {}) => {
+  const now = Date.now()
+  return {
+    at: now, model: { id: 'claude-opus-5-5', name: 'Opus 5.5' }, thinking: true, effort: 'high',
+    context: { tokens: 133_500, window: 1_000_000, fill: 50 }, compact: { window: 300_000, threshold: 267_000, enabled: true },
+    limits: [
+      { kind: 'five_hour', percentUsed: 62, resetsAt: new Date(now + 134 * 60_000).toISOString(), readAt: now, share: 4.2 },
+      { kind: 'seven_day', percentUsed: 41, resetsAt: new Date(now + 3 * 86_400_000).toISOString(), readAt: now, share: null },
+    ],
+    cost: { usd: 1.234 }, email: 'me@example.com', worktree: { name: 'fix-x', path: '/w/repo/.claude/worktrees/fix-x', branch: 'fix-x' },
+    ...over,
+  }
+}
 const fake = {
+  status: undefined as undefined | Record<string, unknown>,
+  statusOf,
   protocol: { major: 1, minor: 0 } as { major: number; minor: number } | undefined,
   /** serve the change routes (sets the protocol's minor to 3 at mount) */
   review: false,
@@ -124,6 +140,7 @@ const fake = {
       asks: [] as unknown[],
       ...(fake.review ? { protocol: { major: 1, minor: 3 } } : fake.protocol ? { protocol: fake.protocol } : {}),
       ...(fake.controls ? { controls: fake.controls } : {}),
+      ...(fake.status ? { status: fake.status } : {}),
     }
   },
 }

@@ -487,3 +487,63 @@ test('the review opens in the embed through the host\'s transport, leaves the ho
   await expect(page.locator('#host')).not.toHaveClass(/review-open/)
   await h.unmount()
 })
+
+// ---- the session status (session-status 8.4)
+const withStatus = (page: Page) => page.evaluate(() => { const f = (window as any).__host.fake; f.status = f.statusOf() })
+
+test('the status strip shows inside the mount element, a host element named status-strip keeps its own style, a status event updates it, and unmount removes --status-h', async ({ page }) => {
+  await open(page)
+  await page.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<div id="outside"><div class="status-strip"><span class="meter">m</span><span class="st-pct">p</span></div><div class="status-sheet">s</div></div>'))
+  const read = () => page.evaluate(() => {
+    const q = (s: string) => getComputedStyle(document.querySelector(`#outside ${s}`)!)
+    return { pos: q('.status-strip').position, h: q('.status-strip').height, bg: q('.status-strip').backgroundColor, border: q('.status-strip').borderTopWidth, meter: [q('.meter').width, q('.meter').display], sheet: q('.status-sheet').position, pct: q('.st-pct').fontWeight }
+  })
+  const before = await read()
+  await withStatus(page)
+  const h = H(page)
+  await h.mount()
+  await page.waitForFunction(() => !!(window as any).__list?.ctrl.started())
+  const strip = page.locator('#host [data-testid=status-strip]')
+  await expect(strip).toBeVisible()
+  expect(await strip.evaluate(e => getComputedStyle(e).position)).toBe('fixed') // the scoped CSS applies inside
+  expect(await page.evaluate(() => document.querySelectorAll('[data-testid=status-strip]').length)).toBe(1)
+  await expect(page.getByTestId('status-context-pct')).toHaveText('50%')
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--status-h').trim())).toBe('32px')
+  expect(await read()).toEqual(before)
+  expect(before.pos).toBe('static')
+  // a live status event, and the sheet inside the mount element
+  await page.evaluate(() => { const f = (window as any).__host.fake; f.emit('status', f.statusOf({ context: { tokens: 125_500, window: 1_000_000, fill: 47 } }), '20') })
+  await expect(page.getByTestId('status-context-pct')).toHaveText('47%')
+  await page.getByTestId('status-open').tap()
+  await expect(page.locator('#host [data-testid=status-details]')).toBeVisible()
+  await expect(page.getByTestId('status-d-wt-path')).toHaveText('/w/repo/.claude/worktrees/fix-x')
+  expect(await read()).toEqual(before)
+  await h.unmount()
+  expect(await page.evaluate(() => document.documentElement.style.getPropertyValue('--status-h'))).toBe('')
+  expect(await page.evaluate(() => document.querySelectorAll('#host *, .st-backdrop, [data-testid=status-details]').length)).toBe(0)
+  expect(await h.get<string[]>('leftover')).toEqual([])
+  expect(await h.get<number>('intervals')).toBe(0) // the status clock's tick is gone with it
+  expect(await h.get<number>('observers')).toBe(0)
+})
+
+test('the status meters (desktop layout): a 50% context bar, a 62% limit bar whose 4.2-point own segment is at least 2 px wide', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await open(page)
+  await withStatus(page)
+  await H(page).mount({ layout: 'desktop' })
+  await expect(page.getByTestId('status-strip')).toBeVisible()
+  await page.waitForTimeout(400) // the bars' 300 ms ease
+  const r = await page.evaluate(() => {
+    const w = (s: string) => document.querySelector(`[data-testid=${s}]`)!.getBoundingClientRect().width
+    return { track: w('status-context-meter'), fill: w('status-context-meter-fill'), lim: w('status-five_hour-meter'), limFill: w('status-five_hour-meter-fill'), own: w('status-five_hour-meter-own') }
+  })
+  expect(r.track).toBe(64)
+  expect(r.fill).toBeCloseTo(32, 0)
+  expect(r.limFill).toBeCloseTo(r.lim * 0.62, 0)
+  expect(r.own).toBeGreaterThanOrEqual(2)
+  // the context fill ends in the orange part of the one gradient laid across the track
+  expect(await page.getByTestId('status-context-meter-fill').evaluate(e => getComputedStyle(e).backgroundSize)).toBe('200% 100%') // twice the fill: the whole track's width
+  await expect(page.getByTestId('status-context-pct')).toHaveClass(/tone-hot/)
+  await expect(page.getByTestId('status-five_hour-share')).toHaveText('· 4.2% here')
+  await expect(page.locator('[data-testid=status-seven_day-meter-own]')).toHaveCount(0) // unknown share: no segment
+})

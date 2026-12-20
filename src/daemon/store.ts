@@ -9,6 +9,8 @@
 //   snap/<sha1>.gz        a file's content before/after an edit (change-review D4), gzipped, written if absent, never served
 //   live.json             the unsealed last turn (rewritten; removed once sealed)
 //   live.msgs.json        raw messages of the last turn (rewritten)
+//   status.json           the session's last status report (session-status D5), rewritten, mode 0600 (it holds the account's email);
+//                         independent of the files above: a session can have one before its first push
 //
 // A turn's rev is the session seq at which it last changed, so a sealed turn
 // that is later rewritten (resync, compaction) lands in a NEW file; the index
@@ -89,6 +91,23 @@ export class SessionStore {
   async has(id: string): Promise<boolean> {
     if (!isSessionId(id)) return false
     return this.sessions.has(id) || exists(join(this.dir(id), 'state.json'))
+  }
+
+  /** The session's last status report as stored (the raw JSON: the caller validates it); undefined when there is none. */
+  async readStatus(id: string): Promise<unknown | undefined> {
+    if (!isSessionId(id)) return undefined
+    return readJson<unknown>(join(this.dir(id), 'status.json'))
+  }
+
+  /** Store the session's status report, replacing the previous one (atomic, mode 0600). */
+  async writeStatus(id: string, report: unknown): Promise<void> {
+    if (!isSessionId(id)) return
+    const dir = this.dir(id)
+    await mkdir(dir, { recursive: true })
+    const path = join(dir, 'status.json')
+    const tmp = `${path}.${process.pid}.${tmpCounter++}.tmp`
+    await writeFile(tmp, JSON.stringify(report), { mode: 0o600 })
+    await rename(tmp, path)
   }
 
   /** Apply a push (serialized per session) and persist it. */

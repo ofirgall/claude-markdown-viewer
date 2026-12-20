@@ -8,6 +8,7 @@ import { createQueueClient } from './queue-client'
 import { ControlHttpError, createControlClient } from './control-client'
 import { createControls } from './controls'
 import { createModeKeys } from './mode-keys'
+import { createStatusCollector, createStatusReporter } from './status'
 import { createPusher, createThrottle, mirror, withDraft, type Draft, type PostResult, type PusherDeps } from './push'
 
 // Pushes the conversation to the preview daemon (dist/mdp.mjs) over its Unix
@@ -423,6 +424,62 @@ function controlsOf($: EngineInterface): NonNullable<typeof controlsCtx> | undef
   return (controlsCtx = { client, controls })
 }
 
+// ---- the session's status (status.ts): model, context, limits, cost, account and worktree, read from the engine as values and
+// reported to the daemon (POST /status) when a figure changed, at most once a second. Built like the controls: from a context that
+// lives as long as the session, since its trailing report outlives the hook that asked for it.
+let statusCtx: { collector: ReturnType<typeof createStatusCollector>; reporter: ReturnType<typeof createStatusReporter> } | undefined
+
+function statusOf($: EngineInterface): NonNullable<typeof statusCtx> | undefined {
+  if (!runDir) return undefined // session.start has not run: the daemon's socket is unknown
+  if (statusCtx) return statusCtx
+  const log = (line: string) => void $.ui.log(`markdown-preview: ${line}`, { to: 'debug' })
+  const collector = createStatusCollector({
+    engine: {
+      model: () => $.session.model(),
+      usage: async () => {
+        const u = await $.session.usage()
+        return { context: { ...(u.context.tokens !== undefined ? { tokens: u.context.tokens } : {}), window: u.context.window }, rateLimits: u.rateLimits, ...(u.cost ? { cost: u.cost } : {}) }
+      },
+      configList: () => $.config.list(),
+      settings: async source => (await $.settings.read({ source })) as Record<string, unknown>,
+      mergedSettings: async () => (await $.settings.read()) as Record<string, unknown>,
+      env: async () => ({
+        CLAUDE_CODE_AUTO_COMPACT_WINDOW: await $.env.get('CLAUDE_CODE_AUTO_COMPACT_WINDOW'),
+        CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: await $.env.get('CLAUDE_AUTOCOMPACT_PCT_OVERRIDE'),
+        CLAUDE_CONFIG_DIR: await $.env.get('CLAUDE_CONFIG_DIR'),
+      }),
+      readFile: p => $.fs.read(p),
+      cwd: () => $.session.cwd(),
+      gitTop: async dir => {
+        const r = await $.process.run(['git', '-C', dir, 'rev-parse', '--show-toplevel']).catch(() => undefined)
+        return r && r.exitCode === 0 ? r.stdout.trim() || undefined : undefined
+      },
+      branch: async () => {
+        const r = await $.process.run(['git', '-C', await $.session.cwd(), 'symbolic-ref', '--short', '-q', 'HEAD']).catch(() => ({ stdout: '' }))
+        return r.stdout.trim() || null
+      },
+      now: () => $.clock.now(),
+    },
+    session: () => sessionId,
+    home: () => home,
+    log,
+  })
+  const reporter = createStatusReporter({
+    collect: () => collector.collect(),
+    post: async report => {
+      const r = await $.http.fetch('http://mdp/status', {
+        method: 'POST', socketPath: sockPath(), headers: { 'content-type': 'application/json' }, body: JSON.stringify(report), timeoutMs: 5_000,
+      })
+      return { status: r.status }
+    },
+    reensure: async () => { await ensureDaemon($) },
+    now: () => Date.now(),
+    after: afterOf($),
+    log,
+  })
+  return (statusCtx = { collector, reporter })
+}
+
 export const register: Register = (on, options) => {
   settings = options ?? {}
   on('session.start', async ($, e, next) => {
@@ -455,6 +512,8 @@ export const register: Register = (on, options) => {
     await startBridge($).catch(err => $.ui.log(`markdown-preview: prompt bridge: ${String(err)}`, { to: 'debug' }))
     const c = controlsOf($)
     if (c) { c.controls.reset(); c.client.bind(sessionId); void c.controls.sendCommands() }
+    const st = statusOf($)
+    if (st) { st.reporter.reset(); void st.collector.start().then(() => st.reporter.request()) }
     return started
   })
 
@@ -483,6 +542,8 @@ export const register: Register = (on, options) => {
       sessionId = loaded.id
       pusher.reset()
       void pusher.request(depsOf($))
+      const st = statusOf($)
+      if (st) { st.reporter.reset(); void st.collector.start().then(() => st.reporter.request()) } // a new conversation: the model, layers and directory again
     }
     await startBridge($).catch(err => $.ui.log(`markdown-preview: prompt bridge: ${String(err)}`, { to: 'debug' }))
     const c = controlsOf($)
@@ -499,11 +560,15 @@ export const register: Register = (on, options) => {
   on('config.set', async ($, e, next) => {
     const r = await next(e)
     controlsOf($)?.controls.configChanged()
+    const st = statusOf($)
+    if (st) { st.collector.invalidate(); st.reporter.request() } // thinking, fast mode, model or auto-compact may have changed
     return r
   })
   on('classic.PostModelSwitch', async ($, e, next) => {
     const r = await next(e)
     controlsOf($)?.controls.configChanged()
+    const st = statusOf($)
+    if (st) { st.collector.invalidate(); st.reporter.request() }
     return r
   })
   // after any command: the command list may have changed (/reload-plugins), and some commands change the controls
@@ -599,6 +664,7 @@ export const register: Register = (on, options) => {
   on('turn.step', async function* ($, e, next) {
     if (e.agentId !== undefined) return yield* next(e)
     controlsOf($)?.controls.turnStep(e) // the effort in force
+    statusOf($)?.collector.noteStep(e) // the model and effort of this request, before it is made (status.ts)
     // the previous step's tool results are recorded by now (not yet when tool.call's hook returns): show them done
     if (e.index > 0) void pusher.request(depsOf($))
     const push = createThrottle(() => void pusher.request(depsOf($)), DRAFT_PUSH_MS, {
@@ -631,7 +697,9 @@ export const register: Register = (on, options) => {
         }
         yield c
       }
-      return await stream.result
+      const result = await stream.result
+      statusOf($)?.reporter.request() // this request's tokens, cost and limits are in the engine's figures now
+      return result
     } finally {
       push.cancel()
       if (draft === mine) draft = undefined
@@ -639,9 +707,23 @@ export const register: Register = (on, options) => {
     }
   })
 
+  // a rate-limit window moved, or a main-loop turn ended: the engine's figures changed (observe only)
+  on('session.measure', async ($, e, next) => {
+    statusOf($)?.reporter.request()
+    return next(e)
+  })
+
+  // the context is empty until the next response: the new window and the threshold show at once
+  on('session.compact', async ($, e, next) => {
+    const r = await next(e)
+    statusOf($)?.reporter.request()
+    return r
+  })
+
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
     controlsOf($)?.controls.turnComplete(e)
+    if (e.agentId === undefined) statusOf($)?.reporter.request()
     if (e.agentId === undefined) {
       void asksOf($)?.hooks.turnEnded(sessionId, 'turn-ended')
       void pusher.request(depsOf($), { ended: true })

@@ -13,6 +13,7 @@ import { FileView } from './FileView'
 import { ReviewView } from './review/ReviewView'
 import { ReviewPhone } from './review/phone/ReviewPhone'
 import { AskLayer } from './asks/AskLayer'
+import { StatusStrip } from './status/StatusStrip'
 import { AttachmentViewer } from './attachments/Viewer'
 import { DropTarget } from './attachments/DropTarget'
 import { resetMedia } from './attachments/media'
@@ -47,6 +48,7 @@ export function App(p: { session: Session }) {
       <FileView session={p.session} />
       <Show when={phone()} fallback={<ReviewView session={p.session} />}><ReviewPhone session={p.session} /></Show>
       <ConversationList session={p.session} />
+      <StatusStrip session={p.session} />
       <Composer session={p.session} />
       <AskLayer session={p.session} />
       <AttachmentViewer />

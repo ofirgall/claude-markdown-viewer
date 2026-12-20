@@ -12,6 +12,9 @@
   --user-bg:rgba(163,113,247,.07);--assistant-mark:#c4b5fd;--w:.7;
   --diff-add-bg:rgba(46,160,67,.15);--diff-del-bg:rgba(248,81,73,.15);--diff-add-word:rgba(46,160,67,.4);--diff-del-word:rgba(248,81,73,.4);
   --diff-add-fg:#3fb950;--diff-del-fg:#f85149;--diff-gutter:#6e7681;
+  /* the status line (session-status "Look"): tones of the context fill, and each limit's quiet (account) and strong (this session) tone */
+  --st-ok:#3fb950;--st-warn:#d29922;--st-hot:#f0883e;--st-crit:#f85149;
+  --st-5h:#006e87;--st-5h-own:#00ebff;--st-wk:#2346a0;--st-wk-own:#5faaff;
 }
 [data-theme="light"] {
   --bg:#fff;--panel:#f6f8fa;--stroke:#d0d7de;--fg:#1f2328;--fg-muted:#656d76;
@@ -26,6 +29,8 @@
   --user-bg:rgba(130,80,223,.06);--assistant-mark:#8250df;
   --diff-add-bg:#e6ffec;--diff-del-bg:#ffebe9;--diff-add-word:#abf2bc;--diff-del-word:#ffcecb;
   --diff-add-fg:#1a7f37;--diff-del-fg:#cf222e;--diff-gutter:#6e7781;
+  --st-ok:#1a7f37;--st-warn:#9a6700;--st-hot:#bc4c00;--st-crit:#d1242f;
+  --st-5h:#9bd8e3;--st-5h-own:#0e7490;--st-wk:#b3c8f2;--st-wk-own:#1d4ed8;
 }
 *,*::before,*::after{box-sizing:border-box}
 [hidden]{display:none!important}

@@ -154,7 +154,7 @@ export function mountConversation(el: HTMLElement, options: MountOptions): Unmou
     resetUi()
     setHostActions([])
     const root = document.documentElement
-    for (const v of ['--composer-h', '--ask-h', '--header-h', '--kb']) root.style.removeProperty(v)
+    for (const v of ['--composer-h', '--ask-h', '--status-h', '--header-h', '--kb']) root.style.removeProperty(v)
     ;(window as any).__list = undefined
     el.replaceChildren()
     el.classList.remove('mdp-embed', 'cv', 'layout-phone', 'turns-open', 'files-pinned', 'files-visible', 'file-open', 'review-open', 'mmd-locked')

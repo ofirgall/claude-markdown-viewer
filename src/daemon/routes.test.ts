@@ -103,11 +103,11 @@ describe('4.1 pages, assets and headers', () => {
     }
   })
 
-  it('index carries the data protocol with the change routes\' minor (change-review D10)', async () => {
+  it('index carries the data protocol (session-status D6: minor 4)', async () => {
     await push({ session: 's1', messages: convo })
     const r = await get('/api/s/s1/index')
     expect(r.status).toBe(200)
-    expect(JSON.parse(r.body).protocol).toEqual({ major: 1, minor: 3 })
+    expect(JSON.parse(r.body).protocol).toEqual({ major: 1, minor: 4 })
   })
 
   it('index: ETag = seq, 304 on If-None-Match, no-cache', async () => {

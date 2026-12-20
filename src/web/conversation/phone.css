@@ -17,7 +17,7 @@ body.layout-phone header .header-bar{flex-direction:column;align-items:stretch;g
 .ph-more .btn{justify-content:flex-start;gap:.5rem;padding:.4rem .7rem;white-space:nowrap}
 
 /* the column fills the screen */
-body.layout-phone #content{max-width:none;margin:0;padding:.9rem .8rem calc(5rem + var(--composer-h,0px) + var(--ask-h,0px))}
+body.layout-phone #content{max-width:none;margin:0;padding:.9rem .8rem calc(5rem + var(--composer-h,0px) + var(--status-h,0px) + var(--ask-h,0px))}
 body.layout-phone.turns-open #content{max-width:none;margin:0}
 body.layout-phone .md{overflow-wrap:anywhere}
 body.layout-phone .md pre,body.layout-phone .md .code-wrap,body.layout-phone .md table{max-width:100%}
@@ -29,7 +29,7 @@ body.layout-phone .sticky-prompt{font-size:.74rem}
 /* turns: a drawer over the column, closed by its backdrop or by choosing a turn */
 body.layout-phone .turns-panel{width:min(86vw,340px);z-index:30;box-shadow:12px 0 28px -16px rgba(0,0,0,.6)}
 .sheet-backdrop{position:fixed;left:0;right:0;bottom:0;top:var(--header-h);z-index:28;background:rgba(0,0,0,.45)}
-body.layout-phone.turns-open .composer,body.layout-phone.turns-open .ask-banner{left:0}
+body.layout-phone.turns-open .composer,body.layout-phone.turns-open .ask-banner,body.layout-phone.turns-open .status-strip{left:0}
 body.layout-phone .turns-panel li button{padding:.6rem .6rem;font-size:.88rem}
 
 /* edited files: a sheet from the bottom */
@@ -50,7 +50,7 @@ body.layout-phone .fv-content,body.layout-phone .fv-msg{max-width:none;padding:1
 body.layout-phone.file-open .composer,body.layout-phone.file-open .ask-banner,body.layout-phone.file-open .new-pill{display:none}
 
 /* "follow" pill: sits above the bottom bars */
-body.layout-phone .new-pill{padding:.6rem 1.1rem;bottom:calc(1.3rem + var(--composer-h,0px) + var(--ask-h,0px) + var(--kb,0px))}
+body.layout-phone .new-pill{padding:.6rem 1.1rem;bottom:calc(1.3rem + var(--composer-h,0px) + var(--status-h,0px) + var(--ask-h,0px) + var(--kb,0px))}
 
 /* composer: a bar above the keyboard that grows in place (Composer.tsx). --kb is the keyboard's height as the visual viewport shows it. */
 body.layout-phone .composer{bottom:var(--kb,0px);gap:.3rem;padding:.4rem .6rem max(.4rem,calc(env(safe-area-inset-bottom) - var(--kb,0px)));max-height:none}
@@ -68,7 +68,7 @@ body.layout-phone .composer-note{font-size:.72rem}
   padding:.6rem .8rem calc(.6rem + env(safe-area-inset-bottom));background:var(--bg);color:var(--fg)}
 
 /* asks: the form is a full-screen sheet */
-body.layout-phone .ask-banner{bottom:calc(var(--composer-h,0px) + var(--kb,0px));padding:.55rem .8rem;min-height:48px}
+body.layout-phone .ask-banner{bottom:calc(var(--composer-h,0px) + var(--status-h,0px) + var(--kb,0px));padding:.55rem .8rem;min-height:48px}
 body.layout-phone .ask-banner kbd{display:none}
 body.layout-phone .ask-overlay{z-index:50;padding:0;background:var(--bg);align-items:stretch}
 body.layout-phone .ask-dialog{width:100%;height:100dvh;max-height:none;border:0;border-radius:0;box-shadow:none;padding:.7rem .9rem calc(.8rem + env(safe-area-inset-bottom))}
@@ -120,3 +120,42 @@ body.layout-phone .cl-row{min-height:44px;font-size:.86rem;padding:0 .6rem}
 body.layout-phone .cl-desc,body.layout-phone .cl-dir{font-size:.76rem}
 body.layout-phone .cmd-hint{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media (prefers-reduced-motion:reduce){body.layout-phone .composer>.cl-list{animation:none}}
+
+/* the status strip (session-status 8.1, U6, U7): 32 px, a fixed set of parts set by the layout alone (no container query): the name and
+   the effort, the context's 44 px bar, each limit's 24 px bar (its countdown in its place from 80%); no email, worktree or share text.
+   The model label is the only part that gives up room: its effort tag wraps out of sight first, then the name is cut. */
+body.layout-phone .status-strip{height:32px;padding:0 .5rem 0 .6rem;bottom:calc(var(--composer-h,0px) + var(--kb,0px));font-size:.72rem;container-type:normal}
+body.layout-phone .st-inner{max-width:none}
+body.layout-phone .st-row{gap:.4rem}
+body.layout-phone .st-model{flex:1 1 0;min-width:3.4em;display:flex;flex-wrap:wrap;align-content:flex-start;align-items:center;height:32px;overflow:hidden;column-gap:.3rem;row-gap:0}
+body.layout-phone .st-model>*{height:32px;line-height:32px}
+body.layout-phone .st-name{flex:0 1 auto;min-width:min(3.2em,100%)}
+body.layout-phone .st-tag::before{content:none}
+body.layout-phone .st-effort{color:var(--fg-muted)}
+body.layout-phone .st-main{flex:none;gap:.5rem;padding-right:0}
+body.layout-phone .st-part{gap:.25rem}
+/* a tight row (AC off or a countdown): narrower gaps, and the chevron goes */
+body.layout-phone .status-strip.st-tight .st-main{gap:.35rem;font-size:.68rem;padding-left:.2rem}
+body.layout-phone .status-strip.st-tight .st-part{gap:.18rem}
+body.layout-phone .status-strip.st-tight .st-chev{display:none}
+body.layout-phone .st-tf,body.layout-phone .st-win,body.layout-phone .st-share,body.layout-phone .st-wt,body.layout-phone .st-email,body.layout-phone .st-asof{display:none}
+body.layout-phone .meter-context{width:44px}
+body.layout-phone .meter-five_hour,body.layout-phone .meter-seven_day{width:24px}
+body.layout-phone .st-has-cd .meter{display:none}
+body.layout-phone .st-details .meter-wide{width:100%}
+body.layout-phone .st-chev{display:inline;font-size:1.05rem;line-height:1;color:var(--fg-muted)}
+/* it gives way to the keyboard, an edited file, a full-screen diagram, the review and an ask's sheet (--status-h goes to 0 with it) */
+body.layout-phone .status-strip.st-yield,body.layout-phone.file-open .status-strip,body.layout-phone.mmd-locked .status-strip,body.layout-phone.review-open .status-strip{display:none}
+/* the details: the files sheet's form, over the shared backdrop */
+.status-sheet{position:fixed;left:0;right:0;bottom:0;z-index:30;box-sizing:border-box;max-height:72vh;overflow-y:auto;overscroll-behavior:contain;
+  padding:0 .9rem calc(.8rem + env(safe-area-inset-bottom));background:var(--panel);color:var(--fg);border-top:1px solid var(--stroke);border-radius:14px 14px 0 0;
+  box-shadow:0 -12px 28px -16px rgba(0,0,0,.6);font-size:.86rem;line-height:1.35;font-variant-numeric:tabular-nums;outline:none;animation:st-sheet .2s ease-out}
+@keyframes st-sheet{from{transform:translateY(30%)}}
+.st-handle{position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:center;height:24px;margin:0 -.9rem;background:var(--panel);touch-action:none}
+.st-handle span{width:38px;height:4px;border-radius:2px;background:var(--stroke)}
+.status-sheet .st-head{position:sticky;top:24px;z-index:1;background:var(--panel)}
+.status-sheet .st-close{width:44px;height:44px;font-size:1.35rem}
+.status-sheet .st-details dt,.status-sheet .st-details dd{display:flex;align-items:center;min-height:44px}
+.status-sheet .st-details dl{row-gap:0}
+.status-sheet .st-details dd{flex-wrap:wrap;column-gap:.3rem}
+@media (prefers-reduced-motion:reduce){.status-sheet{animation:none}}

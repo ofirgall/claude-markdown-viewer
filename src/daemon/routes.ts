@@ -9,6 +9,7 @@ import type { Daemon } from './lifecycle.ts'
 import { send, hasCookie, hasBearer, cookieTrouble, type Ctx } from './http.ts'
 import { registerAsks } from './asks.ts'
 import { registerQueue } from './queue.ts'
+import { registerStatus } from './status.ts'
 import { registerControls, type Controls } from './controls.ts'
 import { registerPaths, type PathRoutes } from './paths-routes.ts'
 import { Attachments, AttachmentError, ATTACHMENT_ID, SWEEP_MS, type AttachmentsOptions } from './attachments.ts'
@@ -96,6 +97,8 @@ export interface RouteOptions {
   docsFile?: string
   /** enables the draft and submit routes, the `draft` event and `prompt` on the index; none: no composer */
   prompt?: PromptBackend
+  /** the usage ledger's file for a Claude config directory; default `<dir>/statusline-usage.json`, or `MDP_STATUS_LEDGER` (tests point it at a temp dir) */
+  statusLedgerPath?: (configDir: string) => string
   /** the controls relay's timeout for a page's request; default 10 s (tests shorten it) */
   controlsTimeoutMs?: number
   /** the home directory the `~` form of the controls' cwd uses; default os.homedir() */
@@ -311,6 +314,7 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
 
   const asks = registerAsks(d, { hub, store, guard, jsonBody, log: plog, heartbeatMs: o.heartbeatMs })
   const queue = registerQueue(d, { hub, store, jsonBody, log: plog })
+  const status = registerStatus(d, { hub, store, jsonBody, log: plog, ledgerPath: o.statusLedgerPath })
   const paths = registerPaths(d, { store, guard })
   const controls = registerControls(d, { hub, store, guard, jsonBody, log: plog, paths, timeoutMs: o.controlsTimeoutMs, home: o.controlsHome })
 
@@ -430,9 +434,10 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
     // the bridge state, the asks and the queued sends change without a push, so they are part of the validator
     const served = withLive(match![1]!, idx)
     const ctl = served.controls?.available ? [true, served.controls.state?.rev ?? 0, served.controls.epoch ?? 0] : undefined
-    const extra = prompt || open.length || queued.length || served.working || ctl ? JSON.stringify([prompt, open.map(a => [a.id, a.state]), queued.map(q => q.id), served.working, ctl]) : ''
+    const st = await status.view(match![1]!) // the status changes without a push too (session-status D5)
+    const extra = prompt || open.length || queued.length || served.working || ctl || st ? JSON.stringify([prompt, open.map(a => [a.id, a.state]), queued.map(q => q.id), served.working, ctl, st?.hash]) : ''
     const tag = extra ? `${idx.seq}.${crypto.createHash('sha1').update(extra).digest('hex').slice(0, 8)}` : String(idx.seq)
-    await reply(req, res, { type: 'application/json', body: JSON.stringify({ ...served, ...(prompt ? { prompt } : {}), asks: open, queued, protocol: PROTOCOL }), cache: 'no-cache', etag: `"${tag}"` })
+    await reply(req, res, { type: 'application/json', body: JSON.stringify({ ...served, ...(prompt ? { prompt } : {}), asks: open, queued, ...(st ? { status: st.status } : {}), protocol: PROTOCOL }), cache: 'no-cache', etag: `"${tag}"` })
   })
 
   // Is the session known to the daemon, and live? There is no session-end signal, so "live" is: its mod pushed since this
@@ -510,6 +515,8 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
     await hub.subscribe(id, since, idx.seq, req, res, async s => {
       const cur = (await store.index(id)) as SessionIndex
       const out = [frame('index', withLive(id, cur), cur.seq)]
+      const st = await status.view(id)
+      if (st) out.push(frame('status', st.status, cur.seq))
       for (const t of cur.turns) {
         if (t.sealed && t.rev > s) out.push(frame('turn', { n: t.n, rev: t.rev }, cur.seq))
         else if (!t.sealed) {

@@ -3,6 +3,7 @@ import type { SessionMessage } from './messages.ts'
 import type { Ask, AskDone, Protocol } from './ask-protocol.ts'
 import type { ControlsView } from './controls-protocol.ts'
 import type { QueueEvent, QueuedSend } from './queue-protocol.ts'
+import type { SessionStatus } from './status-protocol.ts'
 
 export type CallStatus = 'running' | 'done' | 'failed'
 
@@ -117,6 +118,8 @@ export interface SessionIndex {
   working?: boolean
   /** the session's controls (GET index only; the daemon's memory, not persisted): composer-controls D2 */
   controls?: ControlsView
+  /** the session's status (GET index only; the daemon's last report with the derived figures): session-status D5. Absent when the session never reported one */
+  status?: SessionStatus
 }
 
 /** A piece of a turn's text; item is the index into Turn.items, -1 for the prompt. */
@@ -194,6 +197,8 @@ export interface SseEvents {
   queue: QueueEvent
   /** the session's controls changed, or became (un)available (controls-protocol.ts) */
   controls: ControlsView
+  /** the session's status changed (status-protocol.ts); sticky, so a reconnect gets the current one */
+  status: SessionStatus
   /** the session's workspace may have changed (an edit or Bash call completed); at most one per second per session (change-review D9) */
   worktree: Record<string, never>
   /** theme options or the custom CSS changed: re-link theme.css/custom.css */

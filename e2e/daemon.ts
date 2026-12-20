@@ -17,6 +17,8 @@ export interface DaemonHandle {
   url(session: string, hash?: string): string
   /** POST /ingest over the unix socket */
   push(body: object): Promise<{ status: number; body: any }>
+  /** POST /status over the unix socket (session-status): `report` is a StatusReport, its `session` set from the argument */
+  status(session: string, report: object): Promise<{ status: number; body: any }>
   /** SIGKILL: no clean shutdown, as a crash or a plugin upgrade would look to the page */
   kill(): Promise<void>
   /** SIGTERM and wait */
@@ -90,6 +92,7 @@ export async function startDaemon(dirs: Dirs, opts: { version?: string; webRoot?
     pid: child.pid!,
     url: (session, hash = '') => `http://127.0.0.1:${port}/s/${session}?k=${token}${hash}`,
     push: body => socketPost(sock, '/ingest', body),
+    status: (session, report) => socketPost(sock, '/status', { ...report, session }),
     kill: () => finish('SIGKILL'),
     stop: () => finish('SIGTERM'),
   }

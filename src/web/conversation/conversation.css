@@ -53,7 +53,7 @@ button.meta-chip{cursor:pointer;font-family:ui-monospace,SFMono-Regular,Menlo,mo
 [data-theme="light"]{--mode-plan:#0a7b70;--mode-edits:#7c3aed;--mode-auto:#8a5800}
 /* the list keeps the screen still itself (list/controller.ts) */
 html,body{overflow-anchor:none}
-#content{max-width:calc(100vw * var(--w));margin:0 auto;padding:2rem 2rem calc(6rem + var(--composer-h,0px) + var(--ask-h,0px))}
+#content{max-width:calc(100vw * var(--w));margin:0 auto;padding:2rem 2rem calc(6rem + var(--composer-h,0px) + var(--status-h,0px) + var(--ask-h,0px))}
 .status-msg{color:var(--fg-muted);padding:2rem 0;text-align:center}
 /* padding-bottom (not margin) holds the sticky prompt bar, so the next turn's prompt arrives right behind it */
 .turn{position:relative;margin:0;padding-bottom:3rem;scroll-margin-top:calc(var(--header-h) + 6px)}
@@ -106,13 +106,13 @@ html.cv .turn-items>.assistant-msg,html.cv .turn-items>details.tool-group{conten
 @media(prefers-reduced-motion:reduce){.turn-skeleton i{animation:none}}
 
 /* "↓ N new" pill and the turn counter */
-.new-pill{position:fixed;left:50%;bottom:calc(1.3rem + var(--composer-h,0px) + var(--ask-h,0px));z-index:20;transform:translate(-50%,10px);opacity:0;visibility:hidden;
+.new-pill{position:fixed;left:50%;bottom:calc(1.3rem + var(--composer-h,0px) + var(--status-h,0px) + var(--ask-h,0px));z-index:20;transform:translate(-50%,10px);opacity:0;visibility:hidden;
   display:inline-flex;align-items:center;padding:.5rem 1rem;border-radius:999px;cursor:pointer;
   background:var(--accent);color:var(--bg);border:0;font:inherit;font-size:.82rem;font-weight:600;font-variant-numeric:tabular-nums;
   box-shadow:0 10px 26px -8px rgba(0,0,0,.55);transition:opacity .18s,transform .18s,visibility 0s linear .18s}
 .new-pill.shown{opacity:1;visibility:visible;transform:translate(-50%,0);transition-delay:0s}
 .new-pill:hover{filter:brightness(1.1)}
-.turn-counter{position:fixed;right:1rem;bottom:calc(.9rem + var(--composer-h,0px) + var(--ask-h,0px));z-index:15;padding:.2rem .65rem;border-radius:999px;
+.turn-counter{position:fixed;right:1rem;bottom:calc(.9rem + var(--composer-h,0px) + var(--status-h,0px) + var(--ask-h,0px));z-index:15;padding:.2rem .65rem;border-radius:999px;
   font-size:.72rem;color:var(--fg-muted);font-variant-numeric:tabular-nums;pointer-events:none;
   background:color-mix(in srgb,var(--panel) 80%,transparent);border:1px solid var(--stroke);
   -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);opacity:0;visibility:hidden;transition:opacity .2s}
@@ -289,7 +289,7 @@ body.turns-open .composer{left:280px}
 .composer-btn:disabled{opacity:.45;cursor:default}
 
 /* asks: the banner above the composer (AskLayer.tsx) and the form over the page; the forms (asks/forms.tsx) don't depend on either */
-.ask-banner{position:fixed;left:0;right:0;bottom:var(--composer-h,0px);z-index:15;display:flex;align-items:center;gap:.6rem;padding:.5rem 1.2rem;cursor:pointer;
+.ask-banner{position:fixed;left:0;right:0;bottom:calc(var(--composer-h,0px) + var(--status-h,0px));z-index:15;display:flex;align-items:center;gap:.6rem;padding:.5rem 1.2rem;cursor:pointer;
   background:var(--panel);border-top:1px solid var(--accent);font-size:.85rem;box-sizing:border-box}
 body.turns-open .ask-banner{left:280px}
 .ask-banner-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -344,3 +344,75 @@ body.turns-open .ask-banner{left:280px}
 .queue-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .queue-more{flex:none;font-variant-numeric:tabular-nums}
 .queue-x{flex:none;border:0;background:none;color:inherit;font:inherit;font-size:1rem;line-height:1;padding:0 .3rem;cursor:pointer}
+
+/* status line (session-status U1–U11): one row docked on the composer (StatusStrip.tsx); its height is --status-h, which the list's
+   inset, the asking banner, the pill and the turn counter add. Its parts drop by the strip's own width (U7), never wrap. */
+.status-strip{position:fixed;left:0;right:0;bottom:var(--composer-h,0px);z-index:14;height:26px;box-sizing:border-box;padding:0 1.2rem;
+  background:var(--panel);border-top:1px solid var(--stroke);container-type:inline-size;font-size:.72rem;line-height:1;color:var(--fg-muted);
+  font-variant-numeric:tabular-nums}
+body.turns-open .status-strip{left:280px}
+/* the strip takes over the composer's top border: the two read as one surface */
+.status-strip:not(.st-yield)+.composer{border-top-color:transparent}
+.st-inner{position:relative;height:100%;max-width:max(calc(100vw * var(--w)),min(100%,760px));margin:0 auto}
+.st-row{display:flex;align-items:center;gap:.6rem;height:100%;overflow:hidden;white-space:nowrap}
+.st-model,.st-main{display:flex;align-items:center;height:100%;margin:0;padding:0 .3rem;border:0;border-radius:5px;background:none;color:inherit;font:inherit;line-height:1;
+  cursor:pointer;white-space:nowrap;-webkit-tap-highlight-color:transparent}
+.st-model:hover,.st-main:hover{background:rgba(127,127,127,.1)}
+.st-model:focus-visible,.st-main:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.st-model{flex:0 1 auto;min-width:0;gap:.3rem;margin-left:-.3rem}
+.st-name{color:var(--fg);font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.st-tag::before{content:'·';margin-right:.3rem}
+.st-main{flex:1 1 auto;min-width:0;gap:.9rem;overflow:hidden}
+.st-part{display:inline-flex;align-items:center;gap:.35rem;flex:none}
+.st-pct{color:var(--fg);font-weight:500}
+.st-pct.tone-ok{color:var(--st-ok)}.st-pct.tone-warn{color:var(--st-warn)}.st-pct.tone-hot{color:var(--st-hot)}.st-pct.tone-crit{color:var(--st-crit)}
+.st-acoff,.st-share,.st-cd{color:var(--fg-muted)}
+.st-cd{color:var(--fg)}
+.st-cost{color:var(--fg)}
+.st-email{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.st-chev{display:none}
+/* old figures (U8): values in the muted text colour, bars desaturated; never opacity, so contrast holds */
+.status-strip.muted .st-name,.status-strip.muted .st-pct,.status-strip.muted .st-cost,.status-strip.muted .st-cd,.st-lim.muted .st-pct{color:var(--fg-muted)}
+.status-strip.muted .meter,.meter.muted{filter:saturate(.25)}
+.st-asof{color:var(--fg-muted);font-style:italic}
+@container (max-width:899px){.st-email{display:none}}
+@container (max-width:779px){.st-wt{display:none}}
+@container (max-width:659px){.st-share{display:none}}
+@container (max-width:559px){.st-win{display:none}}
+@container (max-width:479px){.st-tf{display:none}}
+/* the meters (Meter.tsx): a track with a 1 px inset outline, a fill and this session's leading segment */
+.meter{position:relative;display:inline-block;flex:none;width:36px;height:6px;border-radius:999px;overflow:hidden;vertical-align:middle;
+  background:var(--badge-bg);box-shadow:inset 0 0 0 1px var(--stroke)}
+.meter-context{width:64px}
+.meter-fill{position:absolute;left:0;top:0;bottom:0;border-radius:999px;overflow:hidden;transition:width .3s ease}
+/* the context fill shows the part of one green-to-red gradient laid across the whole track (U4) */
+.meter-context .meter-fill{background-image:linear-gradient(90deg,#2ecc71,#74c359,#baba40,#f1c40f,#efa118,#ec7e22,#e9652c,#e74c3c,#d34232,#c0392b);
+  background-size:calc(100% * 100 / var(--v)) 100%;background-repeat:no-repeat}
+.meter-five_hour .meter-fill{background:var(--st-5h)}.meter-five_hour .meter-own{background:var(--st-5h-own)}
+.meter-seven_day .meter-fill{background:var(--st-wk)}.meter-seven_day .meter-own{background:var(--st-wk-own)}
+.meter-own{position:absolute;left:0;top:0;bottom:0;min-width:2px;transition:width .3s ease}
+.meter-wide{display:block;width:100%;height:8px;margin:.35rem 0 .3rem}
+/* the details: a popover above the strip, at its left edge (StatusPanel.tsx) */
+.status-pop{position:fixed;left:8px;bottom:calc(var(--composer-h,0px) + var(--status-h,0px) + 6px);z-index:26;box-sizing:border-box;width:340px;max-width:calc(100vw - 16px);
+  max-height:calc(100vh - var(--composer-h,0px) - var(--status-h,0px) - var(--header-h) - 24px);overflow-y:auto;overscroll-behavior:contain;
+  padding:.55rem .85rem .7rem;background:var(--panel);color:var(--fg);border:1px solid var(--stroke);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.35);
+  font-size:.8rem;line-height:1.4;font-variant-numeric:tabular-nums;outline:none;animation:st-fade .12s ease-out}
+@keyframes st-fade{from{opacity:0}}
+.st-head{display:flex;align-items:center;justify-content:space-between;gap:.5rem;padding-bottom:.3rem}
+.st-head h2{margin:0;font-size:.82rem;font-weight:600}
+.st-close{width:26px;height:26px;font-size:1.05rem;line-height:1}
+.st-sec{padding:.5rem 0 .45rem;border-top:1px solid var(--stroke)}
+.st-sec h3{margin:0 0 .3rem;font-size:.66rem;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:var(--fg-muted)}
+.st-sub{margin-left:.35rem;font-weight:400;text-transform:none;letter-spacing:0}
+.st-details dl{display:grid;grid-template-columns:auto 1fr;gap:.15rem .9rem;margin:0}
+.st-details dt{color:var(--fg-muted)}
+.st-details dd{margin:0;min-width:0}
+.st-details dd.muted{color:var(--fg-muted)}
+.st-details code{font-size:.74rem}
+.st-sel{user-select:text;-webkit-user-select:text}
+.st-path{overflow-wrap:anywhere}
+.st-quiet{color:var(--fg-muted)}
+.st-note{margin:.3rem 0 0;color:var(--fg-muted);font-size:.74rem}
+.st-limit+.st-limit{margin-top:.55rem}
+.st-asof-line{margin:.35rem 0 0;padding-top:.4rem;border-top:1px solid var(--stroke);color:var(--fg-muted);font-size:.72rem}
+@media (prefers-reduced-motion:reduce){.meter-fill,.meter-own{transition:none}.status-pop,.status-sheet{animation:none;transition:none}}

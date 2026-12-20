@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import fs, { existsSync } from "node:fs";
-import path, { join } from "node:path";
+import path, { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import http from "node:http";
@@ -281,7 +281,7 @@ async function acquire(server, sockPath) {
 // src/shared/ask-protocol.ts
 var PROTOCOL$1 = {
 	major: 1,
-	minor: 3
+	minor: 4
 };
 var ASK_KINDS = [
 	"question",
@@ -1844,13 +1844,13 @@ var LIMITS$1 = {
 	lru: 64
 };
 var EMPTY = sha1$1("");
-var isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+var isObj$2 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 var isInt = (v) => typeof v === "number" && Number.isInteger(v) && v >= 0;
 /** Claude Code's `structuredPatch`, checked: undefined for anything that is not an array of well-formed hunks. */
 function validHunks(v) {
 	if (!Array.isArray(v)) return void 0;
 	for (const h of v) {
-		if (!isObj(h) || !isInt(h.oldStart) || !isInt(h.oldLines) || !isInt(h.newStart) || !isInt(h.newLines)) return void 0;
+		if (!isObj$2(h) || !isInt(h.oldStart) || !isInt(h.oldLines) || !isInt(h.newStart) || !isInt(h.newLines)) return void 0;
 		if (!Array.isArray(h.lines) || h.lines.some((l) => typeof l !== "string")) return void 0;
 	}
 	return v;
@@ -1921,7 +1921,7 @@ function extractChange(tool, input, result, call) {
 	extractStats.calls++;
 	const path = editPath(tool, input);
 	if (!path || tool !== "Edit" && tool !== "Write" && tool !== "MultiEdit" && tool !== "NotebookEdit") return void 0;
-	const res = isObj(result) ? result : void 0;
+	const res = isObj$2(result) ? result : void 0;
 	const kind = tool;
 	if (res?.staged === true) return void 0;
 	if (kind === "NotebookEdit") return notebook(call, path, input, res);
@@ -1969,7 +1969,7 @@ function reconstruct(tool, path, input, call, created, flags) {
 		});
 	}
 	if (tool === "MultiEdit") {
-		const hunks = (Array.isArray(input.edits) ? input.edits : []).flatMap((e) => isObj(e) && typeof e.old_string === "string" && typeof e.new_string === "string" ? [unlocated(e.old_string, e.new_string)] : []);
+		const hunks = (Array.isArray(input.edits) ? input.edits : []).flatMap((e) => isObj$2(e) && typeof e.old_string === "string" && typeof e.new_string === "string" ? [unlocated(e.old_string, e.new_string)] : []);
 		return hunks.length ? finish({
 			call,
 			tool,
@@ -2603,6 +2603,21 @@ var SessionStore = class {
 	async has(id) {
 		if (!isSessionId(id)) return false;
 		return this.sessions.has(id) || exists(join(this.dir(id), "state.json"));
+	}
+	/** The session's last status report as stored (the raw JSON: the caller validates it); undefined when there is none. */
+	async readStatus(id) {
+		if (!isSessionId(id)) return void 0;
+		return readJson(join(this.dir(id), "status.json"));
+	}
+	/** Store the session's status report, replacing the previous one (atomic, mode 0600). */
+	async writeStatus(id, report) {
+		if (!isSessionId(id)) return;
+		const dir = this.dir(id);
+		await mkdir(dir, { recursive: true });
+		const path = join(dir, "status.json");
+		const tmp = `${path}.${process.pid}.${tmpCounter++}.tmp`;
+		await writeFile(tmp, JSON.stringify(report), { mode: 384 });
+		await rename(tmp, path);
 	}
 	/** Apply a push (serialized per session) and persist it. */
 	async ingest(body) {
@@ -3239,10 +3254,12 @@ var SseHub = class {
 	emit(session, seq, name, data) {
 		const r = this.ring(session, seq - 1);
 		const f = frame(name, data, seq);
+		if (name === "status") r.entries = r.entries.filter((e) => e.name !== "status");
 		r.entries.push({
 			seq,
 			frame: f,
-			sticky: name === "ask" || name === "ask-done" || name === "queue" || name === "controls"
+			sticky: name === "ask" || name === "ask-done" || name === "queue" || name === "controls" || name === "status",
+			name
 		});
 		const max = this.opts.ring ?? 256;
 		while (r.entries.length > max) r.floor = Math.max(r.floor, r.entries.shift().seq);
@@ -3310,16 +3327,16 @@ var SseHub = class {
 // src/daemon/ask-registry.ts
 var ASK_ID = /^[A-Za-z0-9._:@-]{1,200}$/;
 var KEEP_CLOSED = 50;
-var str = (v) => typeof v === "string" ? v : "";
+var str$1 = (v) => typeof v === "string" ? v : "";
 /** One line for alerts, from whatever the mod put in the payload; never the whole of it. */
 function summarize(kind, payload) {
 	const p = payload && typeof payload === "object" ? payload : {};
 	const first = Array.isArray(p.questions) ? p.questions[0] : void 0;
 	let s = "";
-	if (kind === "question") s = str(first?.question) || str(p.question);
+	if (kind === "question") s = str$1(first?.question) || str$1(p.question);
 	else if (kind === "plan") s = "Plan approval";
-	else if (kind === "permission") s = [str(p.tool), str(p.summary) || str(p.input)].filter(Boolean).join(": ");
-	else s = str(p.message);
+	else if (kind === "permission") s = [str$1(p.tool), str$1(p.summary) || str$1(p.input)].filter(Boolean).join(": ");
+	else s = str$1(p.message);
 	s = s.replace(/\s+/g, " ").trim();
 	return s.length > 200 ? s.slice(0, 199) + "…" : s || kind;
 }
@@ -3716,6 +3733,492 @@ function registerQueue(d, o) {
 		});
 	});
 	return { pending: list };
+}
+// src/daemon/ledger.ts
+var isObj$1 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var n = (v) => typeof v === "number" && Number.isFinite(v) ? v : 0;
+var sum = (a) => a.reduce((x, y) => x + y, 0);
+/** `epoch`: epoch seconds, or an ISO time (`2026-12-20T10:50:00.000Z`; only the `Z` form, as jq's fromdateiso8601), else 0 */
+function epoch(raw) {
+	if (typeof raw === "number") return Number.isFinite(raw) ? raw : 0;
+	const t = raw.trim();
+	if (t !== "" && Number.isFinite(Number(t))) return Number(t);
+	const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?Z$/.exec(raw);
+	if (!m) return 0;
+	return Math.floor(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) / 1e3);
+}
+var spent = (l, c) => sum(Object.values(l.sessions ?? {}).map((s) => n(s?.[c])));
+function histRate(win) {
+	const d = sum((win.hist ?? []).map((h) => n(h.d)));
+	const c = sum((win.hist ?? []).map((h) => n(h.c)));
+	return c >= 5 && d > 0 ? d / c : null;
+}
+/** Move limit `k` (spend field `c`) to the reading `p` / `r`. Sessions report the numbers of their own latest response, so an idle one repeats stale ones: readings only move a window forward. */
+function step(l, k, c, p, r, keep) {
+	const win = l[k];
+	if (win === void 0 || win === null) l[k] = {
+		reset: r,
+		start: p,
+		last: p,
+		out: 0,
+		hist: []
+	};
+	else if (r > 0 && r > n(win.reset) + 60) {
+		const sp = spent(l, c);
+		const hist = [...win.hist ?? [], ...sp > 0 ? [{
+			d: n(win.last) - n(win.start) - n(win.out),
+			c: sp
+		}] : []];
+		l[k] = {
+			...win,
+			hist: hist.slice(-keep),
+			reset: r,
+			start: 0,
+			last: p,
+			out: 0
+		};
+		for (const s of Object.values(l.sessions ?? {})) s[c] = 0;
+	} else if (r > 0 && r < n(win.reset) - 60) {} else win.last = Math.max(n(win.last), p);
+}
+/** outside use: what this window rose beyond what our spend explains, less a slack for whole-percent rounding and rate drift; recomputed each reading */
+function outside(l, k, c) {
+	const win = l[k];
+	const hr = histRate(win);
+	if (hr === null) win.out = 0;
+	else {
+		const exp = hr * spent(l, c);
+		win.out = Math.max(0, n(win.last) - n(win.start) - exp - 1.5 - .25 * exp);
+	}
+}
+function rateOf(l, k, c) {
+	const win = l[k];
+	const d = sum((win.hist ?? []).map((h) => n(h.d))) + (n(win.last) - n(win.start) - n(win.out));
+	const sp = sum((win.hist ?? []).map((h) => n(h.c))) + spent(l, c);
+	return sp >= .5 && d > 0 ? {
+		r: d / sp,
+		d
+	} : null;
+}
+/** Apply one reading. Pure: the input is not changed. A ledger of the wrong shape starts over, as the script's does. */
+function stepLedger(input, reading) {
+	const l = isObj$1(input) && isObj$1(input.s) ? structuredClone(input) : {};
+	if (!isObj$1(l.sessions)) l.sessions = {};
+	const sessions = l.sessions;
+	const sid = reading.session;
+	const me = sessions[sid] ? { ...sessions[sid] } : {
+		cost: reading.cost,
+		cs: 0,
+		cw: 0,
+		seen: 0
+	};
+	const dc = reading.cost < n(me.cost) ? reading.cost : reading.cost - n(me.cost);
+	step(l, "s", "cs", reading.fiveHour, epoch(reading.fiveHourReset), 30);
+	step(l, "w", "cw", reading.weekly, epoch(reading.weeklyReset), 8);
+	const cur = sessions[sid] ?? {};
+	const next = {
+		...me,
+		...cur,
+		cost: reading.cost,
+		seen: reading.now
+	};
+	next.cs = n(next.cs) + dc;
+	next.cw = n(next.cw) + dc;
+	sessions[sid] = next;
+	for (const [id, s] of Object.entries(sessions)) if (!(n(s?.seen) > reading.now - 691200)) delete sessions[id];
+	outside(l, "s", "cs");
+	outside(l, "w", "cw");
+	l.rate = {
+		s: rateOf(l, "s", "cs"),
+		w: rateOf(l, "w", "cw")
+	};
+	return l;
+}
+/** the session's share of each window in points, `null` until the ledger has a rate (or knows the session) */
+function shareOf(ledger, sessionId) {
+	const me = ledger?.sessions?.[sessionId];
+	if (!me) return {
+		s: null,
+		w: null
+	};
+	const one = (k, c) => {
+		const r = ledger?.rate?.[k];
+		return r ? n(me[c]) * r.r : null;
+	};
+	return {
+		s: one("s", "cs"),
+		w: one("w", "cw")
+	};
+}
+var ledgerPath = (configDir, env = process.env) => env["MDP_STATUS_LEDGER"] || join(configDir, "statusline-usage.json");
+var wait = (ms) => new Promise((r) => setTimeout(r, ms));
+/** run `f` while holding the ledger's lock directory; `undefined` when the lock was not won */
+async function withLock(path, o, f) {
+	const lock = `${path}.lock`;
+	const tries = o.tries ?? 10, delay = o.delayMs ?? 50, stale = o.staleMs ?? 1e4;
+	const sleep = o.sleep ?? wait, now = o.now ?? Date.now;
+	let got = false;
+	for (let i = 0; i < tries; i++) {
+		try {
+			await mkdir(lock);
+			got = true;
+			break;
+		} catch (e) {
+			if (e.code !== "EEXIST") return void 0;
+		}
+		const t = await stat(lock).then((s) => s.mtimeMs, () => void 0);
+		if (t !== void 0 && now() - t > stale) await rm(lock, {
+			recursive: true,
+			force: true
+		}).catch(() => {});
+		await sleep(delay);
+	}
+	if (!got) return void 0;
+	try {
+		return { value: await f() };
+	} finally {
+		await rm(lock, {
+			recursive: true,
+			force: true
+		}).catch(() => {});
+	}
+}
+/** the ledger as it is on disk; undefined when the file is absent or not JSON */
+async function readLedger(path) {
+	try {
+		const v = JSON.parse(await readFile(path, "utf8"));
+		return v && typeof v === "object" && !Array.isArray(v) ? v : void 0;
+	} catch {
+		return;
+	}
+}
+var chains = /* @__PURE__ */ new Map();
+/**
+* Apply a reading to the ledger file under its lock. Keys the port does not know are kept. A file of the wrong shape, an empty
+* one or one that is not JSON starts over (the script leaves a non-JSON file alone and then never reads a share again; a
+* ledger that cannot recover is worse than one that restarts).
+*/
+function updateLedger(path, reading, o = {}) {
+	const run = (chains.get(path) ?? Promise.resolve()).then(async () => {
+		const locked = await withLock(path, o, async () => {
+			const next = stepLedger(await readLedger(path), reading);
+			const tmp = `${path}.${process.pid}`;
+			try {
+				await writeFile(tmp, JSON.stringify(next, null, 2));
+				await rename(tmp, path);
+				return next;
+			} catch {
+				await rm(tmp, { force: true }).catch(() => {});
+				return;
+			}
+		});
+		if (locked?.value) return {
+			updated: true,
+			ledger: locked.value
+		};
+		return {
+			updated: false,
+			ledger: await readLedger(path)
+		};
+	});
+	chains.set(path, run.catch(() => {}));
+	return run;
+}
+// src/shared/status-protocol.ts
+/** the limit kinds the ledger tracks a share for, and its keys */
+var LEDGER_KINDS = {
+	five_hour: "s",
+	seven_day: "w"
+};
+// src/daemon/status.ts
+var MAX_PATH$2 = 4096;
+/** a window's readings of two sessions are the same window when their reset times are this close (seconds), as the ledger's rule */
+var SAME_WINDOW_S = 60;
+var isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var num$1 = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0;
+var str = (v, max = 200) => typeof v === "string" && v.length > 0 && v.length <= max;
+/** Check a report's shape and bounds; returns the report rebuilt from the known fields only, or the first problem (never a value: it may be the email) */
+function parseReport(b) {
+	const bad = (field) => ({ error: `bad ${field}` });
+	if (!isObj(b)) return bad("body");
+	if (!isSessionId(b.session)) return bad("session");
+	if (typeof b.configDir !== "string" || b.configDir.length > MAX_PATH$2 || !isAbsolute(b.configDir)) return bad("configDir");
+	if (!num$1(b.at)) return bad("at");
+	if (!isObj(b.model) || !str(b.model.id) || !str(b.model.name)) return bad("model");
+	if (b.thinking !== void 0 && typeof b.thinking !== "boolean") return bad("thinking");
+	if (b.fast !== void 0 && typeof b.fast !== "boolean") return bad("fast");
+	if (b.effort !== void 0 && !str(b.effort) && !num$1(b.effort)) return bad("effort");
+	if (!isObj(b.context) || !num$1(b.context.window) || b.context.tokens !== void 0 && !num$1(b.context.tokens)) return bad("context");
+	const c = b.compact;
+	if (!isObj(c) || !num$1(c.window) || c.threshold !== null && !num$1(c.threshold) || typeof c.enabled !== "boolean") return bad("compact");
+	if (!Array.isArray(b.rateLimits) || b.rateLimits.length > 8) return bad("rateLimits");
+	const rateLimits = [];
+	for (const l of b.rateLimits) {
+		if (!isObj(l) || !str(l.kind) || !num$1(l.percentUsed) || l.resetsAt !== void 0 && !str(l.resetsAt)) return bad("rateLimits");
+		rateLimits.push({
+			kind: l.kind,
+			percentUsed: l.percentUsed,
+			...l.resetsAt !== void 0 ? { resetsAt: l.resetsAt } : {}
+		});
+	}
+	if (b.cost !== void 0 && (!isObj(b.cost) || !num$1(b.cost.usd) || b.cost.hasUnknownPrice !== void 0 && b.cost.hasUnknownPrice !== true)) return bad("cost");
+	if (b.email !== void 0 && !str(b.email, 320)) return bad("email");
+	let worktree;
+	if (b.worktree !== void 0) {
+		const w = b.worktree;
+		if (!isObj(w) || !str(w.name) || !str(w.path, MAX_PATH$2) || w.branch !== null && !str(w.branch)) return bad("worktree");
+		worktree = {
+			name: w.name,
+			path: w.path,
+			branch: w.branch
+		};
+	}
+	const cost = b.cost;
+	return { report: {
+		session: b.session,
+		configDir: b.configDir,
+		at: b.at,
+		model: {
+			id: b.model.id,
+			name: b.model.name
+		},
+		...b.thinking !== void 0 ? { thinking: b.thinking } : {},
+		...b.fast !== void 0 ? { fast: b.fast } : {},
+		...b.effort !== void 0 ? { effort: b.effort } : {},
+		context: {
+			...b.context.tokens !== void 0 ? { tokens: b.context.tokens } : {},
+			window: b.context.window
+		},
+		compact: {
+			window: c.window,
+			threshold: c.threshold,
+			enabled: c.enabled
+		},
+		rateLimits,
+		...cost ? { cost: {
+			usd: cost.usd,
+			...cost.hasUnknownPrice ? { hasUnknownPrice: true } : {}
+		} } : {},
+		...b.email !== void 0 ? { email: b.email } : {},
+		...worktree ? { worktree } : {}
+	} };
+}
+/** tokens as a percentage of the auto-compact threshold, or of the model window when auto-compact is off; capped at 100 */
+function fillOf(r) {
+	const { tokens, window } = r.context;
+	if (tokens === void 0) return void 0;
+	const limit = r.compact.enabled && r.compact.threshold ? r.compact.threshold : window;
+	return limit > 0 ? Math.min(100, tokens * 100 / limit) : void 0;
+}
+/** whether `next` replaces the held reading: a later window, or the same window read later */
+function fresher(held, next) {
+	if (!held) return true;
+	const a = held.resetsAt ? epoch(held.resetsAt) : 0, b = next.resetsAt ? epoch(next.resetsAt) : 0;
+	if (a > 0 && b > 0 && Math.abs(a - b) > SAME_WINDOW_S) return b > a;
+	return next.readAt >= held.readAt;
+}
+var hashOf = (s) => crypto.createHash("sha1").update(s).digest("hex").slice(0, 8);
+function registerStatus(d, o) {
+	const reports = /* @__PURE__ */ new Map();
+	const absent = /* @__PURE__ */ new Set();
+	const loading = /* @__PURE__ */ new Map();
+	const byConfig = /* @__PURE__ */ new Map();
+	const readings = /* @__PURE__ */ new Map();
+	const ledgers = /* @__PURE__ */ new Map();
+	const lastLedgerIn = /* @__PURE__ */ new Map();
+	const lastSent = /* @__PURE__ */ new Map();
+	const chains = /* @__PURE__ */ new Map();
+	const pathOf = o.ledgerPath ?? ((dir) => ledgerPath(dir));
+	const hold = (r) => {
+		const prev = reports.get(r.session);
+		if (prev && prev.configDir !== r.configDir) byConfig.get(prev.configDir)?.delete(r.session);
+		reports.set(r.session, r);
+		absent.delete(r.session);
+		let set = byConfig.get(r.configDir);
+		if (!set) byConfig.set(r.configDir, set = /* @__PURE__ */ new Set());
+		set.add(r.session);
+		let acc = readings.get(r.configDir);
+		if (!acc) readings.set(r.configDir, acc = /* @__PURE__ */ new Map());
+		for (const l of r.rateLimits) {
+			const next = {
+				percentUsed: l.percentUsed,
+				...l.resetsAt !== void 0 ? { resetsAt: l.resetsAt } : {},
+				readAt: r.at
+			};
+			if (fresher(acc.get(l.kind), next)) acc.set(l.kind, next);
+		}
+	};
+	/** the session's report: in memory, else from disk (validated; one that no longer fits is ignored) */
+	async function load(session) {
+		const held = reports.get(session);
+		if (held) return held;
+		if (absent.has(session)) return void 0;
+		let p = loading.get(session);
+		if (!p) {
+			p = (async () => {
+				const raw = await o.store.readStatus(session);
+				const parsed = raw === void 0 ? void 0 : parseReport(raw);
+				if (!parsed || "error" in parsed || parsed.report.session !== session) {
+					absent.add(session);
+					return;
+				}
+				if (!reports.has(session)) hold(parsed.report);
+				return reports.get(session);
+			})().finally(() => loading.delete(session));
+			loading.set(session, p);
+		}
+		return p;
+	}
+	async function ledgerOf(configDir) {
+		if (!ledgers.has(configDir)) ledgers.set(configDir, await readLedger(pathOf(configDir)));
+		return ledgers.get(configDir);
+	}
+	function derive(r, ledger) {
+		const share = shareOf(ledger, r.session);
+		const acc = readings.get(r.configDir);
+		const limits = [...acc?.keys() ?? []].sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : 1)).map((kind) => {
+			const x = acc.get(kind);
+			const key = LEDGER_KINDS[kind];
+			return {
+				kind,
+				percentUsed: x.percentUsed,
+				...x.resetsAt !== void 0 ? { resetsAt: x.resetsAt } : {},
+				readAt: x.readAt,
+				...key ? { share: share[key] } : {}
+			};
+		});
+		const fill = fillOf(r);
+		return {
+			at: r.at,
+			model: r.model,
+			...r.thinking !== void 0 ? { thinking: r.thinking } : {},
+			...r.fast !== void 0 ? { fast: r.fast } : {},
+			...r.effort !== void 0 ? { effort: r.effort } : {},
+			context: {
+				...r.context.tokens !== void 0 ? { tokens: r.context.tokens } : {},
+				window: r.context.window,
+				...fill !== void 0 ? { fill } : {}
+			},
+			compact: r.compact,
+			limits,
+			...r.cost ? { cost: r.cost } : {},
+			...r.email !== void 0 ? { email: r.email } : {},
+			...r.worktree ? { worktree: r.worktree } : {}
+		};
+	}
+	const rank = (k) => k === "five_hour" ? 0 : k === "seven_day" ? 1 : 2;
+	async function view(session) {
+		const r = await load(session);
+		if (!r) return void 0;
+		const status = derive(r, await ledgerOf(r.configDir));
+		const json = JSON.stringify(status);
+		lastSent.set(session, json);
+		return {
+			status,
+			hash: hashOf(json)
+		};
+	}
+	let emitChain = Promise.resolve();
+	/** send the session's status to its pages, riding the session's current seq like asks and queued sends (sticky replay) */
+	function emit(session, status, json) {
+		lastSent.set(session, json);
+		emitChain = emitChain.then(async () => {
+			const seq = (await o.store.index(session))?.seq ?? 0;
+			o.hub.emit(session, seq, "status", status);
+		}).catch(() => {});
+	}
+	/** re-derive the sessions of a config directory that have a page open, and send those whose status changed */
+	async function fanOut(configDir, except) {
+		const ledger = await ledgerOf(configDir);
+		for (const s of byConfig.get(configDir) ?? []) {
+			if (s === except || !o.hub.clients(s)) continue;
+			const r = reports.get(s);
+			if (!r) continue;
+			const status = derive(r, ledger);
+			const json = JSON.stringify(status);
+			if (lastSent.get(s) !== json) emit(s, status, json);
+		}
+	}
+	const readingOf = (r) => {
+		const five = r.rateLimits.find((l) => l.kind === "five_hour"), week = r.rateLimits.find((l) => l.kind === "seven_day");
+		if (!five || !week) return void 0;
+		return {
+			session: r.session,
+			now: Math.floor(r.at / 1e3),
+			cost: r.cost?.usd ?? 0,
+			fiveHour: five.percentUsed,
+			weekly: week.percentUsed,
+			fiveHourReset: five.resetsAt ?? "",
+			weeklyReset: week.resetsAt ?? ""
+		};
+	};
+	async function handle(r) {
+		hold(r);
+		const status = derive(r, await ledgerOf(r.configDir));
+		emit(r.session, status, JSON.stringify(status));
+		fanOut(r.configDir, r.session).catch(() => {});
+		const reading = readingOf(r);
+		if (reading) {
+			const key = JSON.stringify([
+				reading.cost,
+				reading.fiveHour,
+				reading.weekly,
+				reading.fiveHourReset,
+				reading.weeklyReset
+			]);
+			const prev = lastLedgerIn.get(r.session);
+			if (!prev || prev.key !== key || reading.now - prev.now > 600) {
+				lastLedgerIn.set(r.session, {
+					key,
+					now: reading.now
+				});
+				const done = await updateLedger(pathOf(r.configDir), reading);
+				if (!done.updated) o.log(`status ledger busy session=${r.session}: update skipped`);
+				ledgers.set(r.configDir, done.ledger);
+				const after = derive(reports.get(r.session) ?? r, done.ledger);
+				const json = JSON.stringify(after);
+				if (lastSent.get(r.session) !== json) emit(r.session, after, json);
+				fanOut(r.configDir, r.session).catch(() => {});
+			}
+		}
+	}
+	d.sock.post("/status", async (ctx) => {
+		d.touch();
+		const b = await o.jsonBody(ctx);
+		if (!b) return;
+		const parsed = parseReport(b);
+		if ("error" in parsed) {
+			o.log(`status rejected session=${typeof b.session === "string" && isSessionId(b.session) ? b.session : "?"}: ${parsed.error}`);
+			return send(ctx.res, 400, {
+				error: "bad_request",
+				message: parsed.error
+			});
+		}
+		const r = parsed.report;
+		if (!await stat(r.configDir).then((s) => s.isDirectory(), () => false)) {
+			o.log(`status rejected session=${r.session}: bad configDir`);
+			return send(ctx.res, 400, {
+				error: "bad_request",
+				message: "bad configDir"
+			});
+		}
+		const run = (chains.get(r.session) ?? Promise.resolve()).then(async () => {
+			await o.store.writeStatus(r.session, r);
+			await handle(r);
+		});
+		chains.set(r.session, run.catch(() => {}));
+		try {
+			await run;
+		} catch (e) {
+			o.log(`status failed session=${r.session}: ${e instanceof Error ? e.message : String(e)}`);
+			return send(ctx.res, 500, {
+				error: "internal",
+				message: "could not store the status"
+			});
+		}
+		o.log(`status session=${r.session}`);
+		send(ctx.res, 200, { ok: true });
+	});
+	return { view };
 }
 // src/daemon/compress.ts
 var gzip = promisify(zlib.gzip);
@@ -7123,6 +7626,13 @@ function registerRoutes(d, o) {
 		jsonBody,
 		log: plog
 	});
+	const status = registerStatus(d, {
+		hub,
+		store,
+		jsonBody,
+		log: plog,
+		ledgerPath: o.statusLedgerPath
+	});
 	const paths = registerPaths(d, {
 		store,
 		guard
@@ -7272,12 +7782,14 @@ function registerRoutes(d, o) {
 			served.controls.state?.rev ?? 0,
 			served.controls.epoch ?? 0
 		] : void 0;
-		const extra = prompt || open.length || queued.length || served.working || ctl ? JSON.stringify([
+		const st = await status.view(match[1]);
+		const extra = prompt || open.length || queued.length || served.working || ctl || st ? JSON.stringify([
 			prompt,
 			open.map((a) => [a.id, a.state]),
 			queued.map((q) => q.id),
 			served.working,
-			ctl
+			ctl,
+			st?.hash
 		]) : "";
 		const tag = extra ? `${idx.seq}.${crypto.createHash("sha1").update(extra).digest("hex").slice(0, 8)}` : String(idx.seq);
 		await reply(req, res, {
@@ -7287,6 +7799,7 @@ function registerRoutes(d, o) {
 				...prompt ? { prompt } : {},
 				asks: open,
 				queued,
+				...st ? { status: st.status } : {},
 				protocol: PROTOCOL$1
 			}),
 			cache: "no-cache",
@@ -7399,6 +7912,8 @@ function registerRoutes(d, o) {
 		await hub.subscribe(id, since, idx.seq, req, res, async (s) => {
 			const cur = await store.index(id);
 			const out = [frame("index", withLive(id, cur), cur.seq)];
+			const st = await status.view(id);
+			if (st) out.push(frame("status", st.status, cur.seq));
 			for (const t of cur.turns) if (t.sealed && t.rev > s) out.push(frame("turn", {
 				n: t.n,
 				rev: t.rev
