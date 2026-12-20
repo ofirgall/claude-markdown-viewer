@@ -4,12 +4,12 @@
 import { batch, createSignal, untrack, type Accessor } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
 import type {
-  DiffStatus, EditEntry, FileChanges, FileDiff, GitFileDiff, Hunk, NetWhy, TurnFileChanges, WorktreeSummary,
+  AgentChanges, DiffStatus, EditEntry, FileChanges, FileDiff, GitFileDiff, Hunk, NetWhy, TurnFileChanges, WorktreeSummary,
 } from '../../../shared/model'
 import type { ChangeResult, ChangesClient } from '../data/changes'
 import type { Session } from '../data/session'
 import { signature } from './model'
-import { fileKey, gitBase, keepAnswer, lastAnswer, setViewedMark, turnOf, viewedSig, type ScopeKey } from './state'
+import { agentOfKey, fileKey, gitBase, keepAnswer, lastAnswer, setViewedMark, turnOf, viewedSig, type ScopeKey } from './state'
 
 /** A file as the list shows it, before its hunks are known. */
 export interface ListFile {
@@ -82,8 +82,6 @@ export interface ListState {
   truncated?: true
   /** when the git summary was fetched (Date.now()) */
   fetchedAt?: number
-  /** a turn that ran a subagent: its edits are not in the turn's changes */
-  subagent?: boolean
 }
 
 export interface ScopeModel {
@@ -167,6 +165,21 @@ export function fromGitFile(g: GitFileDiff, entry?: ListFile): FileData {
   return { ...d, beyondCap: !!g.truncated, sig: sigOf(d) }
 }
 
+/**
+ * An agent's changes as one list of files (subagent-view U16): a file its runs changed once keeps that run's answer; a file changed in
+ * several runs lists every run's edits, with no net change (each run's net is against a different start).
+ */
+export function mergeAgentRuns(a: AgentChanges): TurnFileChanges[] {
+  const out = new Map<string, TurnFileChanges>()
+  for (const r of a.runs) for (const f of r.files) {
+    const cur = out.get(f.path)
+    if (!cur) { out.set(f.path, f); continue }
+    const { net: _n, netWhy: _w, ...rest } = cur
+    out.set(f.path, { ...rest, net: null, add: cur.add + f.add, del: cur.del + f.del, edits: [...cur.edits, ...f.edits] })
+  }
+  return [...out.values()]
+}
+
 interface Deps {
   session: Session
   client: ChangesClient
@@ -179,6 +192,9 @@ export function createScope(key: ScopeKey, deps: Deps): ScopeModel {
   const { session, client } = deps
   const n = turnOf(key)
   const base = gitBase(key)
+  /** an agent's part of a turn's review: its changes come whole from `changes/a/<id>`, as a turn's from `changes/t/<n>` */
+  const agent = agentOfKey(key)
+  const whole = n !== null || agent !== null
   const [list, setList] = createSignal<ListState>(lastAnswer<ListState>(`list|${key}`) ?? { state: 'loading', files: [] })
   const [files, setFiles] = createStore<Record<string, FileState>>(lastAnswer<Record<string, FileState>>(`files|${key}`) ?? {})
   const wanted = new Map<string, AbortController>()
@@ -216,10 +232,38 @@ export function createScope(key: ScopeKey, deps: Deps): ScopeModel {
     const t = session.state.index?.turns[k - 1]
     return t?.sealed ? t.rev : undefined
   }
-  const subagentIn = (k: number): boolean => {
-    const rec = session.state.turns[k]
-    if (rec?.state !== 'data') return false
-    return rec.turn.items.some(it => it.kind === 'tools' && it.calls.some(c => c.name === 'Task' || c.name === 'Agent'))
+  /** a sealed agent is asked at its rev (immutable); a running one fresh */
+  const agentRev = (): number | undefined => { const s = agent ? session.agents.state.agents[agent] : undefined; return s?.sealed ? s.rev : undefined }
+  /** the main turn of the agent's call: what "show in conversation" and the parts' `n` name */
+  const agentTurn = (): number | undefined => (agent ? session.agents.state.agents[agent]?.turn : undefined)
+  const agentFile = async (path: string, o: { full?: boolean; ctx?: 'all' } = {}): Promise<TurnFileChanges | undefined> => {
+    const r = await client.agentChanges(agent!, agentRev(), { path, ...o })
+    return r.ok ? mergeAgentRuns(r.data).find(f => f.path === path) : undefined
+  }
+
+  // ---- an agent's part: the same as a turn, from the agent's answer
+  async function loadAgent(): Promise<void> {
+    const my = ++gen
+    const rev = agentRev()
+    const r = await client.agentChanges(agent!, rev)
+    if (disposed || my !== gen) return
+    if (!r.ok) {
+      if (r.kind === 'cancelled') return
+      setList(l => ({ ...l, state: notServed(r) ? 'unavailable' : 'error', message: failMessage(r), notServed: notServed(r) }))
+      return
+    }
+    const merged = mergeAgentRuns(r.data)
+    const fulls = await Promise.all(merged.filter(f => full.has(f.path)).map(f => agentFile(f.path, { full: true })))
+    if (disposed || my !== gen) return
+    const byPath = new Map<string, TurnFileChanges>()
+    for (const x of fulls) if (x) byPath.set(x.path, x)
+    const k = agentTurn()
+    batch(() => {
+      for (const f of merged) put(f.path, fromTurnFile(byPath.get(f.path) ?? f, k))
+      for (const p of Object.keys(files)) if (!merged.some(f => f.path === p)) setFiles(p, undefined!)
+      setList({ state: 'ready', files: merged.map(f => ({ path: f.path, status: f.status, add: f.add, del: f.del })) })
+    })
+    keep()
   }
 
   // ---- turn scope: one answer holds the list and the hunks
@@ -244,7 +288,7 @@ export function createScope(key: ScopeKey, deps: Deps): ScopeModel {
       for (const f of r.data.files) put(f.path, fromTurnFile(byPath.get(f.path) ?? f, k))
       for (const p of Object.keys(files)) if (!r.data.files.some(f => f.path === p)) setFiles(p, undefined!)
       setList({
-        state: 'ready', subagent: subagentIn(k),
+        state: 'ready',
         files: r.data.files.map(f => ({ path: f.path, status: f.status, add: f.add, del: f.del })),
       })
     })
@@ -320,14 +364,14 @@ export function createScope(key: ScopeKey, deps: Deps): ScopeModel {
   }
 
   const fetchFile = (path: string, signal?: AbortSignal): Promise<void> =>
-    key === 's' ? loadSessionFile(path, signal) : base ? loadGitFile(path, signal) : loadTurn()
+    key === 's' ? loadSessionFile(path, signal) : base ? loadGitFile(path, signal) : agent ? loadAgent() : loadTurn()
 
   return {
     key,
     list,
     file: path => files[path],
     want(path) {
-      if (n !== null || wanted.has(path)) return
+      if (whole || wanted.has(path)) return
       const ctl = new AbortController()
       wanted.set(path, ctl)
       if (files[path]?.state === 'ready') return // the last answer shows; a refresh updates it
@@ -343,6 +387,11 @@ export function createScope(key: ScopeKey, deps: Deps): ScopeModel {
     },
     async showFull(path) {
       full.add(path)
+      if (agent) {
+        const f = await agentFile(path, { full: true })
+        if (f) put(path, fromTurnFile(f, agentTurn()))
+        return
+      }
       if (n !== null) {
         const r = await client.turnChanges(n, turnRev(n), { path, full: true })
         if (r.ok && r.data.files[0]) put(path, fromTurnFile(r.data.files[0], n))
@@ -351,6 +400,11 @@ export function createScope(key: ScopeKey, deps: Deps): ScopeModel {
       await fetchFile(path)
     },
     async loadOmitted(path) {
+      if (agent) {
+        const f = await agentFile(path)
+        if (f) put(path, fromTurnFile(f, agentTurn()))
+        return
+      }
       if (n === null) return void (await fetchFile(path))
       const r = await client.turnChanges(n, turnRev(n), { path })
       if (r.ok && r.data.files[0]) put(path, fromTurnFile(r.data.files[0], n))
@@ -370,6 +424,7 @@ export function createScope(key: ScopeKey, deps: Deps): ScopeModel {
           const e = f.edits.find(x => `e:${x.call}` === which)
           return e?.hunks && !e.truncated ? e.hunks : null
         }
+        if (agent) return pick(await agentFile(path, { ctx: 'all' }), part)
         if (key === 's') {
           if (part === 'net') {
             const r = await client.fileChanges(path, { ctx: 'all' })
@@ -389,6 +444,7 @@ export function createScope(key: ScopeKey, deps: Deps): ScopeModel {
       return p
     },
     async refresh() {
+      if (agent) return loadAgent()
       if (n !== null) return loadTurn()
       if (base) return loadGit()
       sessionList()

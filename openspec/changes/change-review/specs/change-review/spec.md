@@ -268,8 +268,8 @@ The review SHALL offer four scopes and let the reader switch between them: one t
 - **THEN** "previous" shows turn 2's changes and "next" shows turn 9's
 
 #### Scenario: Turn with subagent work
-- **WHEN** the reviewed turn ran a subagent
-- **THEN** the turn scope says that subagent edits are not listed there and points to the working tree scope
+- **WHEN** the reviewed turn ran subagents that edited files
+- **THEN** the turn scope lists each subagent's changes under that agent, after Claude's own (see `subagents`: "Per-agent changes")
 
 #### Scenario: No repository
 - **WHEN** the reader opens the working tree scope for a session whose workspace is not a git repository

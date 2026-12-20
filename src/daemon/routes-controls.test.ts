@@ -227,3 +227,121 @@ describe('no absolute path leaves the daemon', () => {
     for (const s of seen) { expect(s).not.toContain('/Users/someone'); expect(s).toContain('~/work/proj') }
   })
 })
+
+// ---- Stop one agent (subagent-view 5.3)
+
+const AGENT_INFO = { call: 'toolu_A', type: 'Explore', description: 'find usages', background: false, kind: 'subagent', status: 'running', startedAt: 1000 }
+const addAgent = (agent = 'a1', session = 's1', info: Record<string, unknown> = {}) =>
+  k.sock('POST', '/ingest/agent', { session, agent, base: 0, from: 0, messages: [], info: { ...AGENT_INFO, ...info } })
+const stopAgent = (agent = 'a1', o: Record<string, unknown> = {}) => k.call('POST', `/api/s/s1/agents/${agent}/stop`, { body: {}, ...o })
+
+describe('POST agents/<id>/stop', () => {
+  it('relays stop-agent with the engine id: stopped, then not-running; the answer is {result} only', async () => {
+    await addAgent()
+    const m = await connect()
+    let n = 0
+    answerer(k, m, () => ok(n++ === 0 ? 'stopped' : 'not-running'))
+    const a = await stopAgent('a1', { body: { from: 'phone' } })
+    expect(a.status).toBe(200)
+    expect(a.json).toEqual({ result: 'stopped' })
+    expect((await stopAgent()).json).toEqual({ result: 'not-running' })
+    expect(m.lines.map(l => [l.op, l.args])).toEqual([['stop-agent', { agent: 'a1', from: 'phone' }], ['stop-agent', { agent: 'a1' }]])
+    expect(k.logged.some(l => l.includes('control stop-agent') && l.includes('result=stopped'))).toBe(true)
+  })
+
+  it('a teammate address with an @ is accepted in both spellings; the engine id is relayed decoded', async () => {
+    await addAgent('helper@session-1a2b3c4d', 's1', { kind: 'teammate', type: 'teammate' })
+    const m = await connect()
+    answerer(k, m, () => ok('stopped'))
+    expect((await stopAgent('helper@session-1a2b3c4d')).json).toEqual({ result: 'stopped' })
+    expect((await stopAgent('helper%40session-1a2b3c4d')).json).toEqual({ result: 'stopped' })
+    expect(m.lines.map(l => l.args.agent)).toEqual(['helper@session-1a2b3c4d', 'helper@session-1a2b3c4d'])
+  })
+
+  it("an agent id of another session, or none: 404 and nothing is relayed", async () => {
+    await k.sock('POST', '/ingest', { session: 's2', base: 0, from: 0, messages: [{ role: 'user', text: 'x', toolUses: [] }] })
+    await addAgent('b1', 's2')
+    await addAgent('a1')
+    const m = await connect()
+    answerer(k, m, () => ok('stopped'))
+    const other = await stopAgent('b1')
+    expect(other.status).toBe(404)
+    expect(other.json.error).toBe('not_found')
+    expect((await stopAgent('nobody')).status).toBe(404)
+    expect((await k.call('POST', '/api/s/nope/agents/a1/stop', { body: {} })).status).toBe(404)
+    expect(m.lines).toHaveLength(0)
+    expect((await stopAgent('a1')).status).toBe(200) // its own is relayed
+    expect(m.lines).toHaveLength(1)
+  })
+
+  it('a retried request id is answered once', async () => {
+    await addAgent()
+    const m = await connect()
+    answerer(k, m, () => ok('stopped'))
+    const h = { 'x-request-id': 'stop-a1-1' }
+    const a = await stopAgent('a1', { headers: h })
+    const b = await stopAgent('a1', { headers: h })
+    expect(a.json).toEqual({ result: 'stopped' })
+    expect(b.json).toEqual(a.json)
+    expect(m.lines).toHaveLength(1)
+    await addAgent('a2')
+    await stopAgent('a2', { headers: h }) // the same id for another agent is another request
+    expect(m.lines).toHaveLength(2)
+  })
+
+  it('no control stream: 503 unavailable, nothing to relay; the 503 is not replayed for a retry', async () => {
+    await addAgent()
+    const r = await stopAgent('a1', { headers: { 'x-request-id': 'r-1' } })
+    expect(r.status).toBe(503)
+    expect(r.json.error).toBe('unavailable')
+    const m = await connect()
+    answerer(k, m, () => ok('stopped'))
+    expect((await stopAgent('a1', { headers: { 'x-request-id': 'r-1' } })).json).toEqual({ result: 'stopped' })
+  })
+
+  it('a request without the guard header is refused, and nothing is relayed; the Bearer token works without them', async () => {
+    await addAgent()
+    const m = await connect()
+    answerer(k, m, () => ok('stopped'))
+    for (const o of [{ mdp: false }, { cookie: false }, { origin: null }, { origin: 'https://evil.example' }, { host: 'evil.example' }]) {
+      expect([401, 403], JSON.stringify(o)).toContain((await stopAgent('a1', o)).status)
+    }
+    expect(m.lines).toHaveLength(0)
+    const bearer = { cookie: false, mdp: false, origin: null, bearer: k.d.token }
+    expect((await stopAgent('a1', bearer)).json).toEqual({ result: 'stopped' })
+    expect((await stopAgent('a1', { ...bearer, origin: 'http://x' })).status).toBe(403)
+    expect(m.lines).toHaveLength(1)
+  })
+
+  it('maps the mod\'s errors: not_found 404, unsupported 409, unavailable 503; a silent mod 504', async () => {
+    await addAgent()
+    const m = await connect()
+    const codes: ControlErrorCode[] = ['not_found', 'unsupported', 'unavailable']
+    let i = 0
+    const stop = answerer(k, m, () => (i < 3 ? fail(codes[i++]!) : undefined))
+    for (const c of codes) {
+      const r = await stopAgent()
+      expect(r.status).toBe(CONTROL_ERROR_STATUS[c])
+      expect(r.json.error).toBe(c)
+    }
+    expect((await stopAgent()).status).toBe(504)
+    stop()
+  })
+
+  it('a status-only agent is unsupported (409) without a relay; a bad agent id or from is 400', async () => {
+    await addAgent('wf1', 's1', { kind: 'workflow', statusOnly: true })
+    await addAgent('p@session-1', 's1', { kind: 'teammate', statusOnly: true })
+    const m = await connect()
+    answerer(k, m, () => ok('stopped'))
+    for (const id of ['wf1', 'p@session-1']) {
+      const r = await stopAgent(id)
+      expect(r.status).toBe(409)
+      expect(r.json.error).toBe('unsupported')
+    }
+    expect(m.lines).toHaveLength(0)
+    await addAgent()
+    expect((await stopAgent('a%20b')).status).toBe(400)
+    expect((await stopAgent('a1', { body: { from: 'tv' } })).status).toBe(400)
+    expect(m.lines).toHaveLength(0)
+  })
+})

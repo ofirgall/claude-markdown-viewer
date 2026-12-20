@@ -60,9 +60,9 @@ export class SseHub {
 
   /**
    * Open a stream. `seq` is the session's current seq (0 if unknown); `fresh` builds the
-   * events for a client that cannot be caught up from the buffer.
+   * events for a client that cannot be caught up from the buffer. `head` builds the one frame every connect gets first.
    */
-  async subscribe(session: string, since: number | undefined, seq: number, req: http.IncomingMessage, res: http.ServerResponse, fresh: (since: number) => Promise<string[]>): Promise<void> {
+  async subscribe(session: string, since: number | undefined, seq: number, req: http.IncomingMessage, res: http.ServerResponse, fresh: (since: number) => Promise<string[]>, head?: () => Promise<string>): Promise<void> {
     res.writeHead(200, {
       'content-type': 'text/event-stream; charset=utf-8',
       'cache-control': 'no-cache, no-transform',
@@ -75,6 +75,8 @@ export class SseHub {
     let held: string[] | null = []
     const client: Client = { write: s => (held ? held.push(s) : void res.write(s)), end: () => void res.end() }
     r.clients.add(client)
+    // `head`: one frame sent after `version` and before anything replayed (the session's agents); events during its build are held
+    if (head) res.write(await head())
     if (since !== undefined) {
       if (since <= seq && since >= r.floor) for (const e of r.entries) { if (e.seq > since || (e.sticky && e.seq === since)) res.write(e.frame) }
       else for (const f of await fresh(since)) res.write(f)

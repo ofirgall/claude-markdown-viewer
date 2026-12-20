@@ -5,8 +5,9 @@ import { batch } from 'solid-js'
 import type { IndexTurn } from '../../../shared/model'
 import type { Session } from '../data/session'
 import { registerList, type ListNav, type ScrollOpts, type TurnScrollOpts } from '../nav'
-import { currentTurn, embedded, fileNav, follow, openFile, setCurrentTurn, setFollowSignal, setNewCount, setTurnCount } from '../ui'
+import { agentViewOpen, currentTurn, embedded, fileNav, follow, openFile, setCurrentTurn, setFollowSignal, setNewCount, setTurnCount } from '../ui'
 import { createHeights, type Heights } from './heights'
+import { reviewOpen } from '../review/state'
 
 /** px between the header and a section's top when the list scrolls a turn to its start: the prompt is in the flow, not stuck. */
 export const START_GAP = 6
@@ -299,13 +300,13 @@ export function createListController(session: Session): ListController {
   const intent = () => { progUntil = 0; intentUntil = now() + 800 }
   const userMoves = intent
   const onWheel = (e: WheelEvent) => {
-    if (openFile()) return // over the file view: not the conversation's scroll
+    if (openFile() || agentViewOpen()) return // over the file view or the agent view: not the conversation's scroll
     intent()
     navTarget = null
     if (e.deltaY < 0 && window.scrollY > 0 && !e.ctrlKey) { followOff(); armed = false; pending = null }
   }
   const onKey = (e: KeyboardEvent) => {
-    if (openFile()) return
+    if (openFile() || agentViewOpen()) return
     if (e.metaKey || e.ctrlKey || e.altKey) return
     const t = e.target as HTMLElement | null
     if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return
@@ -458,7 +459,7 @@ export function createListController(session: Session): ListController {
     if (embedded() || !hashEnabled || hashTimer) return
     hashTimer = setTimeout(() => {
       hashTimer = undefined
-      if (disposed || openFile()) return
+      if (disposed || openFile() || agentViewOpen() || reviewOpen()) return // an overlay covers the list: its current turn is not the reader's
       const want = follow() || !currentTurn() ? '' : `#turn-${currentTurn()}`
       if (location.hash !== want) history.replaceState(history.state, '', location.pathname + location.search + want)
     }, 200)

@@ -27,6 +27,8 @@ import { isSessionId, type SessionStore } from './store.ts'
 import { themeCss } from '../shared/themes.ts'
 import type { DraftChanged, DraftGetResult, DraftState, OpsInfo } from '../shared/prompt-protocol.ts'
 import type { ChangeSummary, IngestBody, SessionIndex } from '../shared/model.ts'
+import type { AgentPushBody } from '../shared/messages.ts'
+import { registerAgents } from './agents-routes.ts'
 
 export const BLOB_LIMIT = 1_000_000
 
@@ -162,11 +164,13 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
 
   // `working` is derived, never stored: the newest turn is unsealed and the session's mod pushed since this daemon started.
   // `controls` is the controls registry's view (composer-controls): the mod's last report, or `available: false`.
-  const withLive = (id: string, idx: SessionIndex): SessionIndex => {
+  // `agents` is the counts of the session's agents table (subagent-view D5, D11), as served: running and waiting agents count as running.
+  const withLive = async (id: string, idx: SessionIndex): Promise<SessionIndex> => {
     const last = idx.turns[idx.turns.length - 1]
-    return { ...idx, working: !!last && !last.sealed && pushed.has(id), controls: controls.view(id) }
+    return { ...idx, working: !!last && !last.sealed && pushed.has(id), controls: controls.view(id), agents: await store.agentCounts(id) }
   }
   const lastWorking = new Map<string, boolean>() // what pages were last told, to catch a flip the index signature misses
+  const lastCounts = new Map<string, string>() // the agent counts pages were last told, for the same reason
 
   // `worktree` hint (change-review D9): at most one per interval per session, leading and trailing. Not buffered: a reconnect refetches anyway.
   const hintAt = new Map<string, { last: number; timer?: NodeJS.Timeout }>()
@@ -187,10 +191,13 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
     const opts = JSON.stringify(idx.options)
     const styleChanged = optionsSeen.has(id) && optionsSeen.get(id) !== opts
     optionsSeen.set(id, opts)
-    const live = withLive(id, idx)
+    const live = await withLive(id, idx)
     const flipped = live.working !== (lastWorking.get(id) ?? false)
     lastWorking.set(id, !!live.working)
-    if (ch.index || flipped) hub.emit(id, seq, 'index', live)
+    const counts = JSON.stringify(live.agents)
+    const countsMoved = counts !== (lastCounts.get(id) ?? JSON.stringify({ total: 0, running: 0 }))
+    lastCounts.set(id, counts)
+    if (ch.index || flipped || countsMoved) hub.emit(id, seq, 'index', live)
     for (const n of ch.turns) {
       const t = idx.turns[n - 1]
       if (t) hub.emit(id, seq, 'turn', { n, rev: t.rev })
@@ -209,16 +216,56 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
     d.touch()
     const id = body?.session
     if (!isSessionId(id)) return send(res, 400, { status: 400, error: 'bad session id' })
+    const first = !store.isLive(id)
     pushed.add(id)
     if (typeof body.agent === 'string' && bridge?.noteAgent?.(id, body.agent) && hub.clients(id)) hub.broadcast(id, 'prompt', promptInfo(id)!)
     const run = (chains.get(id) ?? Promise.resolve()).then(async () => {
       const r = await store.ingest(body)
       if (r.status === 200) await emitChanges(id, r.seq, r.changed)
+      if (first) await livened(id)
       return r
     })
     chains.set(id, run.catch(() => {}))
     const r = await run
     send(res, r.status, r)
+  })
+
+  // The session's mod pushed for the first time since this daemon started: its agents stored as running, waiting or idle were served as
+  // `unknown` until now, so pages are told their summaries again (subagent-view D5).
+  async function livened(id: string) {
+    if (!hub.clients(id)) return
+    for (const a of await store.agents(id)) if (a.status === 'running' || a.status === 'waiting' || a.status === 'idle') hub.broadcast(id, 'agent', a)
+  }
+
+  // ---- agent ingest (socket, subagent-view D4): per-agent diffs on the agent's own seq; the session's seq and ring are untouched
+  d.sock.post('/ingest/agent', async ({ req, res }) => {
+    let body: AgentPushBody
+    try { body = JSON.parse((await readBody(req)).toString('utf8')) } catch { return send(res, 400, { status: 400, error: 'bad json' }) }
+    d.touch()
+    const id = body?.session
+    if (!isSessionId(id)) return send(res, 400, { status: 400, error: 'bad session id' })
+    const first = !store.isLive(id)
+    const run = (chains.get(id) ?? Promise.resolve()).then(async () => {
+      const r = await store.ingestAgent(body)
+      if (r.result.status !== 200) return r
+      pushed.add(id)
+      if (first) await livened(id)
+      // runs are pulled, summaries pushed: one `agent` event per push that changed the summary (broadcast, no `id:`, never in the ring; D7)
+      if (r.summary && (r.summaryChanged || r.filesChanged)) hub.broadcast(id, 'agent', r.summary)
+      if (r.filesChanged || r.countsChanged) {
+        const idx = await store.index(id)
+        if (idx) {
+          const live = await withLive(id, idx)
+          lastCounts.set(id, JSON.stringify(live.agents))
+          hub.broadcast(id, 'index', live, idx.seq)
+        }
+      }
+      if (r.touched) worktreeHint(id, (await store.index(id))?.seq ?? 0)
+      return r
+    })
+    chains.set(id, run.catch(() => {}))
+    const r = await run
+    send(res, r.result.status, r.result)
   })
 
   // ---- pages
@@ -432,10 +479,12 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
     const open = asks.open(match![1]!)
     const queued = queue.pending(match![1]!)
     // the bridge state, the asks and the queued sends change without a push, so they are part of the validator
-    const served = withLive(match![1]!, idx)
+    const served = await withLive(match![1]!, idx)
     const ctl = served.controls?.available ? [true, served.controls.state?.rev ?? 0, served.controls.epoch ?? 0] : undefined
     const st = await status.view(match![1]!) // the status changes without a push too (session-status D5)
-    const extra = prompt || open.length || queued.length || served.working || ctl || st ? JSON.stringify([prompt, open.map(a => [a.id, a.state]), queued.map(q => q.id), served.working, ctl, st?.hash]) : ''
+    // the agent counts change without a push of the session too (an agent push moves its own seq, not the session's)
+    const ag = served.agents && (served.agents.total || served.agents.running) ? [served.agents.total, served.agents.running] : undefined
+    const extra = prompt || open.length || queued.length || served.working || ctl || st || ag ? JSON.stringify([prompt, open.map(a => [a.id, a.state]), queued.map(q => q.id), served.working, ctl, st?.hash, ag]) : ''
     const tag = extra ? `${idx.seq}.${crypto.createHash('sha1').update(extra).digest('hex').slice(0, 8)}` : String(idx.seq)
     await reply(req, res, { type: 'application/json', body: JSON.stringify({ ...served, ...(prompt ? { prompt } : {}), asks: open, queued, ...(st ? { status: st.status } : {}), protocol: PROTOCOL }), cache: 'no-cache', etag: `"${tag}"` })
   })
@@ -464,6 +513,7 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
   })
 
   registerChanges(d, { store })
+  registerAgents(d, { store })
   registerGit(d, { store, rootOf: paths.rootOf, git: o.git })
 
   d.tcp.get(new RegExp(`^/api/s/${SID}/blob/([0-9a-f]{40})$`), async ({ req, res, url, match }) => {
@@ -512,9 +562,11 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
     const idx = await store.index(id)
     if (!idx) return notFound(res)
     const since = num(url.searchParams.get('since')) ?? num((req.headers['last-event-id'] as string | undefined) ?? null)
+    // `agents` goes out on every connect, right after `version` and before anything replayed (subagent-view D7)
+    const head = async () => frame('agents', (await store.agentList(id)) ?? { agents: [] })
     await hub.subscribe(id, since, idx.seq, req, res, async s => {
       const cur = (await store.index(id)) as SessionIndex
-      const out = [frame('index', withLive(id, cur), cur.seq)]
+      const out = [frame('index', await withLive(id, cur), cur.seq)]
       const st = await status.view(id)
       if (st) out.push(frame('status', st.status, cur.seq))
       for (const t of cur.turns) {
@@ -525,7 +577,7 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
         }
       }
       return out
-    })
+    }, head)
   })
 
   // ---- file documents (docs.ts)

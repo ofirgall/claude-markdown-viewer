@@ -20,6 +20,14 @@ function rig(over: { engine?: Partial<ControlsEngine>; keys?: Partial<ModeKeys>;
   const commands: any[][] = []
   const runs: { command: string; args?: string; resolve: () => void }[] = []
   const aborts: string[] = []
+  // agents (subagent-view D8): what the engine lists, what TaskStop was given, and how the mod holds each id
+  const agents = {
+    list: [] as { id: string; status: string }[],
+    held: {} as Record<string, 'runs' | 'status-only'>,
+    stops: [] as unknown[],
+    after: [] as string[],
+    stop: async (_id: string): Promise<{ deny?: string } | undefined> => undefined,
+  }
   const engine: ControlsEngine = {
     sessionInfo: async () => ({ status: w.status }),
     model: async () => 'claude-opus-5-5',
@@ -33,6 +41,8 @@ function rig(over: { engine?: Partial<ControlsEngine>; keys?: Partial<ModeKeys>;
       { name: 'opsx:propose', description: 'Propose', source: 'plugin' as const, plugin: 'opsx' },
     ],
     abort: async id => { aborts.push(id) },
+    agentList: async () => agents.list.map(a => ({ ...a })),
+    taskStop: vi.fn(async (id: string) => { agents.stops.push(id); return agents.stop(id) }),
     settings: async () => w.settings,
     ...over.engine,
   }
@@ -49,13 +59,14 @@ function rig(over: { engine?: Partial<ControlsEngine>; keys?: Partial<ModeKeys>;
     reportCommands: async (_s, c) => { commands.push(c); return true },
     after: (f, ms) => { const t = { f, ms, live: true }; timers.push(t); return () => { t.live = false } },
     closeAsks: s => closed.push(s),
+    agents: { tracked: id => agents.held[id], afterStop: async id => { agents.after.push(id) } },
     log: () => {},
     ...over.deps,
   }
   const c = createControls(deps)
   const fire = async () => { for (const t of timers.splice(0)) if (t.live) t.f(); await tick() }
   const call = (op: ControlRelay['op'], args: Record<string, unknown> = {}) => c.handle({ id: 'x', op, args })
-  return { c, w, keys, engine, pushed, commands, runs, aborts, closed, fire, call, timers }
+  return { c, w, keys, engine, pushed, commands, runs, aborts, closed, fire, call, timers, agents }
 }
 
 describe('state reports', () => {
@@ -422,5 +433,80 @@ describe('effort', () => {
     await r.call('effort', { value: 'low' })
     await tick()
     expect((await r.c.snapshot()).effort.pending).toBeUndefined()
+  })
+})
+
+describe('stop-agent (subagent-view D8)', () => {
+  it('stops a tracked running agent with TaskStop and its engine id, then refreshes its status', async () => {
+    const r = rig()
+    r.agents.held['a1'] = 'runs'
+    r.agents.list = [{ id: 'a1', status: 'running' }, { id: 'a2', status: 'running' }]
+    const out = await r.call('stop-agent', { agent: 'a1' })
+    expect(out).toMatchObject({ ok: true, result: 'stopped' })
+    expect(r.agents.stops).toEqual(['a1'])
+    expect(r.engine.taskStop).toHaveBeenCalledTimes(1)
+    expect(r.engine.taskStop).toHaveBeenCalledWith('a1') // the id alone: the flat `{tool, task_id}` input is register.tsx's
+    await tick()
+    expect(r.agents.after).toEqual(['a1'])
+    expect(r.aborts).toEqual([]) // the main turn is not touched
+  })
+
+  it('waiting and idle agents are stopped too', async () => {
+    const r = rig()
+    for (const status of ['waiting', 'idle']) {
+      r.agents.held['a1'] = 'runs'
+      r.agents.list = [{ id: 'a1', status }]
+      expect(await r.call('stop-agent', { agent: 'a1' })).toMatchObject({ ok: true, result: 'stopped' })
+    }
+    expect(r.agents.stops).toEqual(['a1', 'a1'])
+  })
+
+  it('refuses an id the mod does not track for this session: not_found, TaskStop never called (a name is never passed)', async () => {
+    const r = rig()
+    r.agents.list = [{ id: 'other', status: 'running' }]
+    expect(await r.call('stop-agent', { agent: 'other' })).toMatchObject({ ok: false, error: { code: 'not_found' } })
+    expect(await r.call('stop-agent', { agent: 'scout' })).toMatchObject({ ok: false, error: { code: 'not_found' } }) // a name
+    expect(await r.call('stop-agent', {})).toMatchObject({ ok: false, error: { code: 'bad_value' } })
+    expect(await r.call('stop-agent', { agent: 7 })).toMatchObject({ ok: false, error: { code: 'bad_value' } })
+    expect(r.engine.taskStop).not.toHaveBeenCalled()
+  })
+
+  it('a status-only agent (workflow agent, pane teammate) is unsupported, TaskStop never called', async () => {
+    const r = rig()
+    r.agents.held['wf1'] = 'status-only'
+    r.agents.list = [{ id: 'wf1', status: 'running' }]
+    expect(await r.call('stop-agent', { agent: 'wf1' })).toMatchObject({ ok: false, error: { code: 'unsupported' } })
+    expect(r.engine.taskStop).not.toHaveBeenCalled()
+  })
+
+  it('answers not-running when the list no longer has the agent or shows it ended, without stopping', async () => {
+    const r = rig()
+    r.agents.held['a1'] = 'runs'
+    expect(await r.call('stop-agent', { agent: 'a1' })).toMatchObject({ ok: true, result: 'not-running' }) // gone from the list
+    for (const status of ['completed', 'failed', 'killed']) {
+      r.agents.list = [{ id: 'a1', status }]
+      expect(await r.call('stop-agent', { agent: 'a1' })).toMatchObject({ ok: true, result: 'not-running' })
+    }
+    expect(r.engine.taskStop).not.toHaveBeenCalled()
+  })
+
+  it('a deny or a rejection from the engine is unavailable, with the reason', async () => {
+    const r = rig()
+    r.agents.held['a1'] = 'runs'
+    r.agents.list = [{ id: 'a1', status: 'running' }]
+    r.agents.stop = async () => ({ deny: 'a hook said no' })
+    expect(await r.call('stop-agent', { agent: 'a1' })).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('a hook said no') } })
+    r.agents.stop = async () => { throw new Error('tool not available') }
+    expect(await r.call('stop-agent', { agent: 'a1' })).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('tool not available') } })
+    await tick()
+    expect(r.agents.after).toEqual([]) // nothing was stopped: no refresh
+  })
+
+  it('presses no key', async () => {
+    const r = rig()
+    r.agents.held['a1'] = 'runs'
+    r.agents.list = [{ id: 'a1', status: 'running' }]
+    await r.call('stop-agent', { agent: 'a1' })
+    expect(r.keys.switchTo).not.toHaveBeenCalled()
   })
 })

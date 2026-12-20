@@ -3,7 +3,7 @@
 import { createEffect, createRoot, on } from 'solid-js'
 import type { Session } from '../data/session'
 import type { ScopeModel } from './scopes'
-import { gitBase, turnOf } from './state'
+import { agentOfKey, gitBase, turnOf } from './state'
 
 const LIVE_DEBOUNCE = 300
 
@@ -24,6 +24,7 @@ export function installLive(model: ScopeModel, session: Session): () => void {
   return createRoot(dispose => {
     const n = turnOf(model.key)
     const base = gitBase(model.key)
+    const agent = agentOfKey(model.key)
     let timer: ReturnType<typeof setTimeout> | undefined
     const soon = (f: () => void) => { clearTimeout(timer); timer = setTimeout(f, LIVE_DEBOUNCE) }
 
@@ -34,6 +35,11 @@ export function installLive(model: ScopeModel, session: Session): () => void {
       }))
       createEffect(on(() => session.state.index?.turns[n - 1]?.sealed, (sealed, was) => {
         if (sealed && was === false) { clearTimeout(timer); void model.refresh() }
+      }))
+    } else if (agent) {
+      // an agent's part (subagent-view U16): its edit count moving, or its sealing (then asked at its rev, immutable)
+      createEffect(on(() => { const a = session.agents.state.agents[agent]; return a ? `${a.edits ?? 0}/${a.sealed}/${a.runs}` : '' }, (v, prev) => {
+        if (prev !== undefined && v !== prev) soon(() => void model.refresh())
       }))
     } else if (model.key === 's') {
       // an edited-files entry changed (a new file, more edits), or the live turn's change set did

@@ -14,6 +14,8 @@ export interface Msg {
     result?: unknown
     text?: string
     isError?: true
+    /** the agent an Agent call started or a SendMessage call resumed (subagent-view D2) */
+    agentId?: string
   }[]
   toolResults?: { tool_use_id: string; text: string; isError: boolean; result?: unknown }[]
 }
@@ -31,7 +33,7 @@ export interface PushBody {
   agent?: string
 }
 
-export type PostResult = { status: number; seq?: number }
+export type PostResult = { status: number; seq?: number; /** the body's `error`, when it had one (agent pushes tell a session the daemon does not know from a route it lacks) */ error?: string }
 
 /** What the daemon has acknowledged, as far as the mod knows. */
 export interface Acked {
@@ -47,21 +49,95 @@ export interface Acked {
 
 export const emptyAcked = (): Acked => ({ seq: 0, hashes: [], liveStart: 0, ended: false })
 
+/**
+ * What `mirror` adds to a tool use beyond the engine's own fields (subagent-view D2, D9): the agent a call started, and the result
+ * of an edit call that the engine's subagent transcript does not hold.
+ */
+export interface MirrorCtx {
+  /** the agent this tool use started or resumed; `engine` is the engine's own `agentId` on it, which may flicker */
+  agentOf(toolUseId: string, engine: string | undefined): string | undefined
+  /** a result captured at `tool.call` for a call whose transcript record has none */
+  resultOf?(toolUseId: string): unknown
+}
+
+/** The engine's own field alone: a tool use keeps whatever `agentId` it carries (no map, no stickiness). */
+export const engineLinks: MirrorCtx = { agentOf: (_id, engine) => engine }
+
+/**
+ * The spawn map (subagent-view D2): `tool_use_id → agentId`, written by the `agent.spawn` hook from the spawn's answer. It
+ * covers a resume (the SendMessage call's id) and a nested spawn (the transcript of the agent that made it never carries the
+ * link). An id the engine's field names is kept too, so a field that comes and goes (it is briefly absent while the call is being
+ * answered) never changes the message's hash. A spawn that was denied, and a workflow's (its agents share one `tool_use_id`),
+ * get no entry.
+ */
+export function createLinks(): MirrorCtx & { spawn(toolUseId: string, agentId: string): void; reset(): void; size(): number } {
+  const map = new Map<string, string>()
+  return {
+    spawn(toolUseId, agentId) { if (toolUseId) map.set(toolUseId, agentId) },
+    agentOf(toolUseId, engine) {
+      const known = map.get(toolUseId)
+      if (known) return known
+      if (engine) { map.set(toolUseId, engine); return engine }
+      return undefined
+    },
+    reset() { map.clear() },
+    size: () => map.size,
+  }
+}
+
+/** Calls whose result a subagent's transcript drops and the daemon needs (change-review's `structuredPatch`, D9). */
+export const EDIT_TOOLS: ReadonlySet<string> = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
+
+/** Cap on the captured results, by JSON length (subagent-view D9). */
+export const EDIT_RESULTS_CAP = 16 * 1024 * 1024
+
+/**
+ * Edit results kept by `tool_use_id` (subagent-view D9): at most `cap` bytes of JSON, the oldest dropped first, and an agent's
+ * entries dropped once its run is sealed and acknowledged. A missing entry only costs the located diff (the daemon falls back to
+ * the input).
+ */
+export function createEditResults(cap = EDIT_RESULTS_CAP) {
+  const map = new Map<string, { agent: string; result: unknown; size: number }>() // insertion order = age
+  let total = 0
+  const drop = (id: string) => { const e = map.get(id); if (e) { total -= e.size; map.delete(id) } }
+  return {
+    set(agent: string, toolUseId: string, result: unknown): void {
+      if (result === undefined) return
+      let size: number
+      try { size = JSON.stringify(result)?.length ?? 0 } catch { return }
+      drop(toolUseId)
+      if (size > cap) return // one result alone over the cap: unlocated, as if dropped
+      map.set(toolUseId, { agent, result, size })
+      total += size
+      for (const id of map.keys()) { if (total <= cap) break; drop(id) }
+    },
+    get: (toolUseId: string): unknown => map.get(toolUseId)?.result,
+    /** the agent's run was sealed and acknowledged */
+    release(agent: string): void { for (const [id, e] of [...map]) if (e.agent === agent) drop(id) },
+    clear(): void { map.clear(); total = 0 },
+    get bytes() { return total },
+    get count() { return map.size },
+  }
+}
+
 /** Messages the daemon sees: only the fields it reads, in a fixed order (hash and body agree). */
 export function mirror(m: {
   role: 'user' | 'assistant'
   text: string
-  toolUses: readonly Msg['toolUses'][number][]
+  toolUses: readonly (Msg['toolUses'][number])[]
   toolResults?: readonly NonNullable<Msg['toolResults']>[number][]
-}): Msg {
+}, ctx: MirrorCtx = engineLinks): Msg {
   const out: Msg = {
     role: m.role,
     text: m.text,
     toolUses: m.toolUses.map(t => {
       const u: Msg['toolUses'][number] = { tool_use_id: t.tool_use_id, tool: t.tool, input: t.input }
-      if (t.result !== undefined) u.result = t.result
+      const result = t.result !== undefined ? t.result : EDIT_TOOLS.has(t.tool) ? ctx.resultOf?.(t.tool_use_id) : undefined
+      if (result !== undefined) u.result = result
       if (t.text !== undefined) u.text = t.text
       if (t.isError) u.isError = true
+      const agent = ctx.agentOf(t.tool_use_id, t.agentId)
+      if (agent) u.agentId = agent
       return u
     }),
   }
@@ -91,7 +167,7 @@ export function hashString(s: string): string {
 export const hashMsg = (m: Msg) => hashString(JSON.stringify(m))
 
 // same cleaning as the daemon's turn split (src/daemon/turns.ts)
-const clean = (s: string) =>
+export const clean = (s: string) =>
   s
     .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '')
     .replace(/<\/?(command-name|command-message|command-args|local-command-stdout)>/g, '')

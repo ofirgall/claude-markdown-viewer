@@ -7,7 +7,7 @@ import { CYCLE, type CommandEntry, type ControlErrorCode, type ControlRelay, typ
 import { socketPost, type DaemonHandle } from './daemon'
 
 export type Answer =
-  | { ok: true; result: 'stopped' | 'idle' | 'done' | 'queued' | 'listed' }
+  | { ok: true; result: 'stopped' | 'not-running' | 'idle' | 'done' | 'queued' | 'listed' }
   | { ok: false; code: ControlErrorCode; message?: string }
 /** A test's handler: an answer (sent with the stub's state), a promise of one, or undefined to let the default behaviour answer. */
 export type Handler = (r: ControlRelay, stub: ControlStub) => Answer | Promise<Answer> | undefined | null | 'silent'
@@ -84,6 +84,8 @@ export function createControlStub(d: DaemonHandle, session: string, initial: Par
     switch (r.op) {
       case 'stop':
         return { ok: true, result: state.turn ? 'stopped' : 'idle' }
+      case 'stop-agent': // (subagent-view D8) a test that wants the agent's status to change pushes it through e2e/agent-stub.ts
+        return { ok: true, result: 'stopped' }
       case 'commands':
         return { ok: true, result: 'listed' }
       case 'model':

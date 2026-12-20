@@ -281,7 +281,7 @@ async function acquire(server, sockPath) {
 // src/shared/ask-protocol.ts
 var PROTOCOL$1 = {
 	major: 1,
-	minor: 4
+	minor: 5
 };
 var ASK_KINDS = [
 	"question",
@@ -589,10 +589,14 @@ function editPath(tool, input) {
 	const path = input.file_path ?? input.notebook_path;
 	return typeof path === "string" && path ? path : void 0;
 }
-/** Edited files from per-turn edit paths (one entry per successful edit call), in first-edit order. */
-function deriveFiles(turns) {
+/**
+* Edited files from per-turn edit paths (one entry per successful edit call), in first-edit order. `agents` are the edits of agents'
+* runs, each attributed to the main turn that holds the agent's outermost Agent call (subagent-view D9): within a turn the main
+* conversation's edits come first, then each agent's in the order given. `EditedFile.agents` lists the agents that edited the file.
+*/
+function deriveFiles(turns, agents = []) {
 	const files = /* @__PURE__ */ new Map();
-	for (const t of turns) for (const path of t.editPaths) {
+	const add = (path, n, agent) => {
 		const f = files.get(path) ?? {
 			path,
 			turns: [],
@@ -600,8 +604,13 @@ function deriveFiles(turns) {
 			isMarkdown: MD_FILE.test(path)
 		};
 		f.edits++;
-		if (f.turns.at(-1) !== t.n) f.turns.push(t.n);
+		if (f.turns.at(-1) !== n) f.turns.push(n);
+		if (agent && !(f.agents ??= []).includes(agent)) f.agents.push(agent);
 		files.set(path, f);
+	};
+	for (const t of turns) {
+		for (const path of t.editPaths) add(path, t.n);
+		for (const a of agents) if (a.turn === t.n) for (const path of a.editPaths) add(path, t.n, a.agent);
 	}
 	return [...files.values()];
 }
@@ -2129,6 +2138,21 @@ var unframe = (s) => {
 	const m = PLUGIN_FRAME.exec(s);
 	return m ? m[1] : s;
 };
+var INTERRUPT = /^\[Request interrupted by user[^\]]*\]$/;
+var isInterruptMarker = (text) => INTERRUPT.test(text.trim());
+var TEAMMATE_MESSAGE = /<teammate-message\b([^>]*)>([\s\S]*?)<\/teammate-message>/g;
+/** A prompt made of teammate message wrappers, without them: each body, led by its sender (`teammate_id`) when the wrapper names one. Other prompts unchanged. */
+function unwrapTeammate(s) {
+	if (!s.includes("<teammate-message")) return s;
+	const parts = [];
+	const rest = s.replace(TEAMMATE_MESSAGE, (_all, attrs, body) => {
+		const from = /\bteammate_id="([^"]*)"/.exec(attrs)?.[1]?.trim();
+		const text = body.trim();
+		if (text) parts.push(from ? `${from}: ${text}` : text);
+		return "";
+	}).trim();
+	return rest ? [...parts, rest].join("\n\n") : parts.join("\n\n") || s;
+}
 /** Strip system reminders, command wrapper tags and the plugin-prompt framing from a prompt. */
 var clean = (s) => unframe(s.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").replace(/<\/?(command-name|command-message|command-args|local-command-stdout)>/g, "").trim()).trim();
 var oneLine$1 = (s, max = 70) => {
@@ -2145,9 +2169,13 @@ var hashMessage = (m) => sha1(JSON.stringify(m));
 * starts one. Tool-result-only user messages never do. Messages before the first
 * prompt (a resumed or compacted session) form a first turn with an empty prompt.
 */
-function splitTurns(messages, offset = 0) {
+function splitTurns(messages, offset = 0, agentRun = false) {
 	const groups = [];
 	messages.forEach((m, i) => {
+		if (agentRun && groups.length && m.role === "user" && isInterruptMarker(clean(m.text))) {
+			groups.at(-1).messages.push(m);
+			return;
+		}
 		if (m.role === "user" && clean(m.text) || groups.length === 0) groups.push({
 			start: offset + i,
 			messages: []
@@ -2155,6 +2183,48 @@ function splitTurns(messages, offset = 0) {
 		groups.at(-1).messages.push(m);
 	});
 	return groups;
+}
+/** Tools whose call ids are kept in `agentCalls`: the ones that can start or resume an agent, or a workflow's agents. */
+var AGENT_TOOLS = /* @__PURE__ */ new Set([
+	"Agent",
+	"Task",
+	"Workflow",
+	"SendMessage"
+]);
+var NOTICE_TEXT_MAX = 4e3;
+var cut = (s, max) => s.length > max ? s.slice(0, max) : s;
+/**
+* The first user message of a turn read as a finished background agent's task notification (D12): the whole cleaned message is one
+* `<task-notification>` block whose `<task-id>` is an agent of the session, with a status of completed, killed or failed. Anything
+* else (a background command, an unknown id, a block with other text around it) is not a notice.
+*/
+function parseNotice(cleaned, agents) {
+	if (!agents) return void 0;
+	const m = /^<task-notification>([\s\S]*)<\/task-notification>$/.exec(cleaned);
+	if (!m || m[1].includes("<task-notification>")) return void 0;
+	const body = m[1];
+	const field = (tag) => new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(body)?.[1];
+	const id = field("task-id")?.trim();
+	const raw = field("status")?.trim();
+	const status = raw === "completed" ? "completed" : raw === "killed" ? "stopped" : raw === "failed" ? "failed" : void 0;
+	const a = id ? agents(id) : void 0;
+	if (!id || !status || !a) return void 0;
+	let text;
+	if (status === "completed") text = /<result>([\s\S]*)<\/result>/.exec(body)?.[1]?.trim();
+	else if (status === "failed") {
+		const sum = field("summary") ?? "";
+		const i = sum.indexOf("failed: ");
+		text = (i >= 0 ? sum.slice(i + 8) : "").trim() || void 0;
+	}
+	const label = `Background agent "${a.name?.trim() || oneLine$1(a.description, 60)}" ${status === "completed" ? "finished" : status === "failed" ? "failed" : "was stopped"}`;
+	return {
+		notice: {
+			agent: id,
+			status,
+			...text ? { text: cut(text, NOTICE_TEXT_MAX) } : {}
+		},
+		label
+	};
 }
 var stringify = (v) => v === void 0 ? void 0 : JSON.stringify(v, null, 2);
 function buildCall(t, r, blobs) {
@@ -2170,7 +2240,8 @@ function buildCall(t, r, blobs) {
 		status: isError ? "failed" : out === void 0 ? "running" : "done",
 		inRef,
 		inBytes: Buffer.byteLength(input),
-		outBytes: 0
+		outBytes: 0,
+		...t.agentId ? { agent: t.agentId } : {}
 	};
 	if (out !== void 0) {
 		call.outRef = sha1(out);
@@ -2188,7 +2259,7 @@ function splitPrompt(cleaned, scope) {
 	} : { prompt: cleaned };
 }
 /** Model one turn (rev 0, unsealed: the caller stamps those) from its messages. */
-function buildTurn(n, messages, scope, memo) {
+function buildTurn(n, messages, scope, memo, agents, agentRun = false) {
 	const results = /* @__PURE__ */ new Map();
 	for (const m of messages) for (const r of m.toolResults ?? []) results.set(r.tool_use_id, r);
 	let prompt = "";
@@ -2199,6 +2270,9 @@ function buildTurn(n, messages, scope, memo) {
 	const snaps = /* @__PURE__ */ new Map();
 	let failed = false;
 	let recorded = false;
+	let notice;
+	const agentIds = [];
+	const agentCalls = [];
 	const attachmentRead = (t) => {
 		const fp = t.input?.file_path;
 		if (!attachments || !scope || t.tool !== "Read" || typeof fp !== "string") return void 0;
@@ -2208,7 +2282,14 @@ function buildTurn(n, messages, scope, memo) {
 	};
 	messages.forEach((m, i) => {
 		if (m.role === "user") {
-			if (i === 0) ({prompt, attachments} = splitPrompt(clean(m.text), scope));
+			if (i === 0) {
+				const cleaned = clean(m.text);
+				const n = parseNotice(cleaned, agents);
+				if (n) {
+					prompt = n.label;
+					notice = n.notice;
+				} else ({prompt, attachments} = splitPrompt(agentRun ? unwrapTeammate(cleaned) : cleaned, scope));
+			}
 			return;
 		}
 		const text = m.text.trim();
@@ -2252,6 +2333,8 @@ function buildTurn(n, messages, scope, memo) {
 					};
 				}
 			}
+			if (call.agent && !agentIds.includes(call.agent)) agentIds.push(call.agent);
+			if (call.agent || AGENT_TOOLS.has(t.tool)) agentCalls.push(t.tool_use_id);
 			if (att) {
 				call.attachment = att.id;
 				call.label = `${t.tool} — ${oneLine$1(att.name, 80)}`;
@@ -2278,16 +2361,24 @@ function buildTurn(n, messages, scope, memo) {
 			...attachments ? { attachments } : {},
 			items,
 			failed,
-			...recorded ? { recorded: true } : {}
+			...recorded ? { recorded: true } : {},
+			...notice ? { notice } : {}
 		},
 		blobs,
 		editPaths,
 		snaps,
-		hash: sha1(JSON.stringify(attachments ? [
+		hash: sha1(JSON.stringify(notice ? [
+			prompt,
+			items,
+			attachments ?? null,
+			notice
+		] : attachments ? [
 			prompt,
 			items,
 			attachments
-		] : [prompt, items]))
+		] : [prompt, items])),
+		agents: agentIds,
+		agentCalls
 	};
 }
 // src/daemon/ingest.ts
@@ -2315,7 +2406,7 @@ function titleOf(s) {
 	const name = s.meta?.workspace.split("/").filter(Boolean).at(-1);
 	return name ? `Conversation · ${name}` : "Conversation";
 }
-var publicTurn = ({ n, rev, sealed, prompt, attachments, failed, counts, items }) => ({
+var publicTurn = ({ n, rev, sealed, prompt, attachments, failed, counts, items, agent }) => ({
 	n,
 	rev,
 	sealed,
@@ -2323,9 +2414,10 @@ var publicTurn = ({ n, rev, sealed, prompt, attachments, failed, counts, items }
 	...attachments ? { attachments } : {},
 	failed,
 	counts,
-	items
+	items,
+	...agent ? { agent } : {}
 });
-function buildIndex$1(s) {
+function buildIndex$1(s, agentEdits) {
 	return {
 		id: s.id,
 		seq: s.seq,
@@ -2337,7 +2429,7 @@ function buildIndex$1(s) {
 		files: deriveFiles(s.records.map((r) => ({
 			n: r.n,
 			editPaths: r.editPaths
-		})))
+		})), agentEdits)
 	};
 }
 function indexSig(s) {
@@ -2350,7 +2442,8 @@ function indexSig(s) {
 			r.prompt,
 			r.attachments,
 			r.failed,
-			r.counts
+			r.counts,
+			r.agent
 		]),
 		deriveFiles(s.records.map((r) => ({
 			n: r.n,
@@ -2372,7 +2465,7 @@ function indexSig(s) {
 * - Idempotent: a push that changes nothing returns the current seq and an empty
 *   change summary and does not bump seq.
 */
-function applyIngest(s, body, sessionsRoot) {
+function applyIngest(s, body, sessionsRoot, agents, agentRun = false) {
 	if (!Array.isArray(body.messages) || !Number.isInteger(body.from) || body.from < 0) return {
 		result: {
 			status: 400,
@@ -2415,7 +2508,7 @@ function applyIngest(s, body, sessionsRoot) {
 		const regionStart = from === 0 ? 0 : s.liveStart;
 		const region = from === 0 ? messages : s.tail.slice(0, from - s.liveStart).concat(messages);
 		const firstN = from === 0 ? 1 : oldRecords.length;
-		const groups = splitTurns(region, regionStart);
+		const groups = splitTurns(region, regionStart, agentRun);
 		const known = /* @__PURE__ */ new Set();
 		for (const it of oldLive?.items ?? []) if (it.kind === "tools") for (const c of it.calls) {
 			known.add(c.inRef);
@@ -2432,7 +2525,7 @@ function applyIngest(s, body, sessionsRoot) {
 			const b = buildTurn(n, g.messages, sessionsRoot === void 0 ? void 0 : {
 				sessionsRoot,
 				sid: s.id
-			}, memo);
+			}, memo, agents, agentRun);
 			const old = oldRecords[n - 1];
 			if (old && old.hash === b.hash) {
 				records.push({
@@ -2455,7 +2548,10 @@ function applyIngest(s, body, sessionsRoot) {
 				items: b.turn.items.length,
 				hash: b.hash,
 				start: g.start,
-				editPaths: b.editPaths
+				editPaths: b.editPaths,
+				...b.turn.notice ? { agent: b.turn.notice.agent } : {},
+				...b.agents.length ? { agents: b.agents } : {},
+				...b.agentCalls.length ? { agentCalls: b.agentCalls } : {}
 			});
 			built.set(n, b.turn);
 			for (const [h, text] of b.blobs) if (!(oldLive?.n === n && known.has(h))) writes.blobs.set(h, text);
@@ -2557,6 +2653,253 @@ function fromItem(old, next) {
 	for (let i = 0; i < k; i++) if (!same(old.items[i], next.items[i])) return i;
 	return k;
 }
+// src/daemon/agents.ts
+/** Agent ids the daemon accepts (D5): a teammate's address (`name@session-…`) has an `@`. */
+var AGENT_ID = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$/;
+var isAgentId = (id) => typeof id === "string" && AGENT_ID.test(id);
+/** `GET agents` serves at most this many, the newest by start (D10). */
+var AGENTS_LIST_MAX = 1e3;
+var PUSHED_STATUSES = [
+	"running",
+	"waiting",
+	"idle",
+	"completed",
+	"failed",
+	"stopped"
+];
+/** a status the engine may still change: served as `unknown` while the session's mod is not pushing (D5) */
+var ACTIVE = [
+	"running",
+	"waiting",
+	"idle"
+];
+var KINDS$1 = [
+	"subagent",
+	"teammate",
+	"workflow"
+];
+var STR = [
+	"call",
+	"parent",
+	"type",
+	"description",
+	"name",
+	"model"
+];
+var NUM$1 = ["startedAt", "durationMs"];
+/** Check an `info` push: the fields it may carry, by type. A string is the error. */
+function parseInfo(raw) {
+	if (raw === void 0) return {};
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return "bad info";
+	const r = raw;
+	const out = {};
+	for (const k of STR) {
+		if (r[k] === void 0) continue;
+		if (typeof r[k] !== "string" || r[k].length > 2e3) return `bad info.${k}`;
+		out[k] = r[k];
+	}
+	for (const k of NUM$1) {
+		if (r[k] === void 0) continue;
+		if (typeof r[k] !== "number" || !Number.isFinite(r[k])) return `bad info.${k}`;
+		out[k] = r[k];
+	}
+	for (const k of ["endedAt", "runStartedAt"]) {
+		if (r[k] === void 0) continue;
+		if (r[k] !== null && (typeof r[k] !== "number" || !Number.isFinite(r[k]))) return `bad info.${k}`;
+		out[k] = r[k];
+	}
+	if (r.background !== void 0) {
+		if (typeof r.background !== "boolean") return "bad info.background";
+		out.background = r.background;
+	}
+	if (r.statusOnly !== void 0) {
+		if (r.statusOnly !== true) return "bad info.statusOnly";
+		out.statusOnly = true;
+	}
+	if (r.kind !== void 0) {
+		if (!KINDS$1.includes(r.kind)) return "bad info.kind";
+		out.kind = r.kind;
+	}
+	if (r.status !== void 0) {
+		if (!PUSHED_STATUSES.includes(r.status)) return "bad info.status";
+		out.status = r.status;
+	}
+	return out;
+}
+/** The fields of a new agent that no push named: an agent the daemon first hears of through a full push without `info`. */
+var defaults = (now) => ({
+	type: "agent",
+	description: "",
+	background: false,
+	kind: "subagent",
+	status: "running",
+	startedAt: now
+});
+/** Merge a checked push into the stored fields (`null` clears `endedAt` and `runStartedAt`). Returns whether anything changed. */
+function mergeInfo(info, push) {
+	let changed = false;
+	const set = (k, v) => {
+		const cur = info;
+		if (v === null || v === void 0) {
+			if (k in cur) {
+				delete cur[k];
+				changed = true;
+			}
+			return;
+		}
+		if (cur[k] !== v) {
+			cur[k] = v;
+			changed = true;
+		}
+	};
+	for (const k of Object.keys(push)) set(k, push[k]);
+	return changed;
+}
+var bad = (status, error) => ({ result: {
+	status,
+	error
+} });
+/**
+* Apply one agent push to the session's table. Mutates the table only for a push that is accepted.
+* - An unknown agent is created by a full push (`from: 0`), also with no messages (`info` alone); a delta for it is `409 resync`.
+* - The runs follow `applyIngest` (own seq, idempotent, sealing). `info` is merged on top; a change of `info` alone bumps the agent's
+*   seq, so its `rev` moves whenever the summary does.
+* - A push with messages for a status-only agent is refused (`400`): no runs are recorded for it (D3).
+*/
+function applyAgentPush(table, body, now, sessionsRoot) {
+	if (!isAgentId(body.agent)) return bad(400, "bad agent id");
+	if (!Array.isArray(body.messages) || !Number.isInteger(body.from) || body.from < 0 || !Number.isInteger(body.base) || body.base < 0) return bad(400, "bad agent push");
+	const info = parseInfo(body.info);
+	if (typeof info === "string") return bad(400, info);
+	let rec = table.get(body.agent);
+	const created = !rec;
+	if (!rec) {
+		if (body.from !== 0) return { result: {
+			status: 409,
+			resync: true
+		} };
+		rec = {
+			id: body.agent,
+			state: newState(body.agent),
+			info: defaults(now),
+			fresh: true
+		};
+	}
+	if ((rec.info.statusOnly === true || info.statusOnly === true) && body.messages.length) return bad(400, "status-only agent: no runs are recorded");
+	const { state } = rec;
+	const before = state.seq;
+	const r = applyIngest(state, {
+		session: body.agent,
+		base: body.base,
+		from: body.from,
+		messages: body.messages,
+		...body.ended === true ? { ended: true } : {}
+	}, sessionsRoot, lookupOf(table), true);
+	if (r.result.status !== 200) return r.result.status === 409 ? { result: r.result } : bad(400, "bad agent push");
+	const infoChanged = mergeInfo(rec.info, info);
+	if ((created || infoChanged) && state.seq === before) state.seq += 1;
+	if (created || infoChanged) r.writes.dirty = true;
+	if (created) table.set(rec.id, rec);
+	return {
+		result: {
+			status: 200,
+			seq: state.seq
+		},
+		...r.writes.dirty ? { writes: r.writes } : {},
+		rec,
+		...created ? { created: true } : {},
+		...r.result.changed.touched ? { touched: true } : {}
+	};
+}
+/** Which main turn an agent belongs to: the turn whose Agent call linked it, or the root of its `parent` chain (D5); a workflow agent by its `call`. */
+function turnResolver(records, table) {
+	const byAgent = /* @__PURE__ */ new Map();
+	const byCall = /* @__PURE__ */ new Map();
+	for (const r of records) {
+		for (const a of r.agents ?? []) if (!byAgent.has(a)) byAgent.set(a, r.n);
+		for (const c of r.agentCalls ?? []) if (!byCall.has(c)) byCall.set(c, r.n);
+	}
+	return (rec) => {
+		let root = rec;
+		for (let i = 0; i < 16; i++) {
+			const p = root.info.parent ? table.get(root.info.parent) : void 0;
+			if (!p || p === rec) break;
+			root = p;
+		}
+		return byAgent.get(root.id) ?? (root.info.call ? byCall.get(root.info.call) : void 0);
+	};
+}
+/** The served status: a stored running, waiting or idle agent is `unknown` while the session's mod has not pushed since this daemon started. */
+var servedStatus = (info, live) => !live && ACTIVE.includes(info.status) ? "unknown" : info.status;
+/** The summary of an agent as served and sent on `agent` events. */
+function summarize$1(rec, live, turnOf) {
+	const { info, state } = rec;
+	const runs = state.records.length;
+	const last = state.records.at(-1);
+	const status = servedStatus(info, live);
+	const ended = info.status === "completed" || info.status === "failed" || info.status === "stopped";
+	const turn = turnOf(rec);
+	const duration = ended && info.endedAt !== void 0 ? Math.max(0, info.endedAt - info.startedAt) : info.durationMs;
+	const edits = state.records.reduce((n, r) => n + r.editPaths.length, 0);
+	return {
+		id: rec.id,
+		call: info.call ?? "",
+		...info.parent ? { parent: info.parent } : {},
+		...turn !== void 0 ? { turn } : {},
+		type: info.type,
+		description: info.description,
+		...info.name ? { name: info.name } : {},
+		...info.model ? { model: info.model } : {},
+		background: info.background,
+		kind: info.kind,
+		...info.statusOnly ? { statusOnly: true } : {},
+		status,
+		startedAt: info.startedAt,
+		...info.endedAt !== void 0 ? { endedAt: info.endedAt } : {},
+		...info.runStartedAt !== void 0 ? { runStartedAt: info.runStartedAt } : {},
+		...duration !== void 0 ? { durationMs: duration } : {},
+		runs,
+		rev: state.seq,
+		sealed: ended && (runs === 0 || !!last?.sealed),
+		...last && !last.sealed ? { live: {
+			k: last.n,
+			rev: last.rev
+		} } : {},
+		...edits ? { edits } : {}
+	};
+}
+/** All summaries, ordered by start (then id). */
+function summaries(table, records, live) {
+	const turnOf = turnResolver(records, table);
+	return [...table.values()].map((r) => summarize$1(r, live, turnOf)).sort((a, b) => a.startedAt - b.startedAt || (a.id < b.id ? -1 : 1));
+}
+/** `index.agents`: the agents of the session and how many work now (running, or waiting on their own work). */
+function countAgents(table, live) {
+	let running = 0;
+	for (const r of table.values()) {
+		const s = servedStatus(r.info, live);
+		if (s === "running" || s === "waiting") running++;
+	}
+	return {
+		total: table.size,
+		running
+	};
+}
+/** `GET a/<id>`: the summary and one index line per run. */
+function agentIndex(rec, live, turnOf) {
+	return {
+		...summarize$1(rec, live, turnOf),
+		runList: rec.state.records.map(publicTurn)
+	};
+}
+/** What a main push's notice recognition (D12) needs. */
+var lookupOf = (table) => (id) => {
+	const r = table.get(id);
+	return r && {
+		...r.info.name ? { name: r.info.name } : {},
+		description: r.info.description
+	};
+};
 // src/daemon/store.ts
 var defaultSessionsRoot = () => join(homedir(), ".claude", "markdown-preview", "sessions");
 var gz = promisify(gzip$1);
@@ -2588,6 +2931,8 @@ var SessionStore = class {
 	sessions = /* @__PURE__ */ new Map();
 	cache = /* @__PURE__ */ new Map();
 	textCache = /* @__PURE__ */ new Map();
+	/** sessions whose mod pushed (main or agent) since this store was made: an agent stored as running is `unknown` until then */
+	pushed = /* @__PURE__ */ new Set();
 	constructor(opts = {}) {
 		this.root = opts.root ?? defaultSessionsRoot();
 		this.lruMax = opts.lru ?? 50;
@@ -2619,24 +2964,140 @@ var SessionStore = class {
 		await writeFile(tmp, JSON.stringify(report), { mode: 384 });
 		await rename(tmp, path);
 	}
+	/** Has the session's mod pushed since this daemon started? */
+	isLive(id) {
+		return this.pushed.has(id);
+	}
 	/** Apply a push (serialized per session) and persist it. */
 	async ingest(body) {
 		if (!isSessionId(body?.session)) return {
 			status: 400,
 			error: "bad session id"
 		};
+		this.pushed.add(body.session);
 		const l = await this.load(body.session);
 		const run = l.queue.then(async () => {
-			const { result, writes } = applyIngest(l.state, body, this.root);
-			if (writes.dirty) await this.persist(l, writes);
+			const table = await this.table(l);
+			const files = JSON.stringify(this.filesOf(l, table));
+			const { result, writes } = applyIngest(l.state, body, this.root, lookupOf(table));
+			if (result.status === 200 && !result.changed.index && JSON.stringify(this.filesOf(l, table)) !== files) result.changed.index = true;
+			if (writes.dirty) await this.persist(l, writes, table);
 			return result;
+		});
+		l.queue = run.catch(() => {});
+		return run;
+	}
+	/**
+	* Apply an agent push (serialized with the session's other writes) and persist it. The session's own seq never moves (D4). A session the
+	* daemon has never been pushed is `404 unknown session`: the main push creates it first.
+	*/
+	async ingestAgent(body) {
+		if (!isSessionId(body?.session)) return { result: {
+			status: 400,
+			error: "bad session id"
+		} };
+		if (!isAgentId(body.agent)) return { result: {
+			status: 400,
+			error: "bad agent id"
+		} };
+		if (!await this.knows(body.session)) return { result: {
+			status: 404,
+			error: "unknown session"
+		} };
+		this.pushed.add(body.session);
+		const l = await this.load(body.session);
+		const run = l.queue.then(async () => {
+			const table = await this.table(l);
+			const before = table.get(body.agent);
+			const turnOf0 = turnResolver(l.state.records, table);
+			const sumBefore = before && JSON.stringify(summarize$1(before, true, turnOf0));
+			const counts = JSON.stringify(countAgents(table, true));
+			const files = JSON.stringify(this.filesOf(l, table));
+			const o = applyAgentPush(table, body, Date.now(), this.root);
+			if (!o.rec || o.result.status !== 200) return { result: o.result };
+			if (o.writes) await this.persistAgent(l, o.rec, o.writes);
+			const summary = summarize$1(o.rec, true, turnResolver(l.state.records, table));
+			const out = {
+				result: o.result,
+				summary
+			};
+			if (JSON.stringify(summary) !== sumBefore) out.summaryChanged = true;
+			if (JSON.stringify(countAgents(table, true)) !== counts) out.countsChanged = true;
+			if (JSON.stringify(this.filesOf(l, table)) !== files) {
+				out.filesChanged = true;
+				await writeAtomic(join(this.dir(l.state.id), "index.json"), JSON.stringify(buildIndex$1(l.state, this.agentEdits(l, table))));
+			}
+			if (o.touched) out.touched = true;
+			return out;
 		});
 		l.queue = run.catch(() => {});
 		return run;
 	}
 	async index(id) {
 		const l = await this.get(id);
-		return l && buildIndex$1(l.state);
+		return l && buildIndex$1(l.state, this.agentEdits(l, await this.table(l)));
+	}
+	/** The agents of a session by start, all of them; each status as served (`unknown` until the session's mod pushed). */
+	async agents(id) {
+		const l = await this.get(id);
+		return l ? summaries(await this.table(l), l.state.records, this.pushed.has(id)) : [];
+	}
+	/** The list `GET agents` serves: the newest `AGENTS_LIST_MAX` by start. */
+	async agentList(id) {
+		const l = await this.get(id);
+		if (!l) return void 0;
+		const all = summaries(await this.table(l), l.state.records, this.pushed.has(id));
+		return all.length > 1e3 ? {
+			agents: all.slice(-AGENTS_LIST_MAX),
+			truncated: true
+		} : { agents: all };
+	}
+	async agentCounts(id) {
+		const l = await this.get(id);
+		return l ? countAgents(await this.table(l), this.pushed.has(id)) : {
+			total: 0,
+			running: 0
+		};
+	}
+	async agentSummary(id, agent) {
+		const x = await this.agentIndex(id, agent);
+		if (!x) return void 0;
+		const { runList: _runs, ...summary } = x;
+		return summary;
+	}
+	/** `a/<id>`: the summary and one index line per run; undefined for an agent the session does not have. */
+	async agentIndex(id, agent) {
+		if (!isAgentId(agent)) return void 0;
+		const l = await this.get(id);
+		if (!l) return void 0;
+		const table = await this.table(l);
+		const rec = table.get(agent);
+		return rec && agentIndex(rec, this.pushed.has(id), turnResolver(l.state.records, table));
+	}
+	/** A run of an agent: the live one from memory, a sealed one from the LRU or disk. With `rev`, that revision if it is on disk. */
+	async agentRun(id, agent, k, rev) {
+		if (!isAgentId(agent)) return void 0;
+		const l = await this.get(id);
+		const rec = l && (await this.table(l)).get(agent);
+		const r = rec?.state.records[k - 1];
+		if (!rec || !r) return void 0;
+		if (rev === void 0 || rev === r.rev) return r.sealed ? this.sealedRun(id, agent, k, r.rev) : rec.state.live;
+		return this.sealedRun(id, agent, k, rev);
+	}
+	/** The search text of a sealed run (written beside it; nothing searches it yet). */
+	async agentRunText(id, agent, k, rev) {
+		if (!isSessionId(id) || !isAgentId(agent)) return void 0;
+		return readJson(join(this.dir(id), "agents", agent, "t", `${k}.${rev}.text.json`));
+	}
+	/** The runs of an agent as `Turn`s (live ones too), for the per-agent change routes. */
+	async agentRuns(id, agent) {
+		const idx = await this.agentIndex(id, agent);
+		const out = [];
+		for (const r of idx?.runList ?? []) {
+			const t = await this.agentRun(id, agent, r.n);
+			if (t) out.push(t);
+		}
+		return out;
 	}
 	/** A turn: the live one from memory, a sealed one from the LRU or disk. With `rev`, that revision if it is on disk. */
 	async turn(id, n, rev) {
@@ -2719,7 +3180,7 @@ var SessionStore = class {
 			queue: Promise.resolve()
 		};
 	}
-	async persist(l, w) {
+	async persist(l, w, table) {
 		const { state } = l;
 		const dir = this.dir(state.id);
 		if (l.fresh) {
@@ -2729,20 +3190,8 @@ var SessionStore = class {
 			});
 			l.fresh = false;
 		}
-		await mkdir(join(dir, "blobs"), { recursive: true });
+		await this.writeShared(l, dir, w);
 		await mkdir(join(dir, "t"), { recursive: true });
-		for (const [hash, text] of w.blobs) {
-			if (l.blobs.has(hash)) continue;
-			await writeIfAbsent(join(dir, "blobs", hash), text);
-			l.blobs.add(hash);
-		}
-		if (w.snaps.size) await mkdir(join(dir, "snap"), { recursive: true });
-		for (const [hash, text] of w.snaps) {
-			if (l.snaps.has(hash)) continue;
-			const file = join(dir, "snap", `${hash}.gz`);
-			if (!await exists(file)) await writeAtomic(file, await gz(text));
-			l.snaps.add(hash);
-		}
 		for (const { turn, text } of w.sealed) {
 			const base = join(dir, "t", `${turn.n}.${turn.rev}`);
 			await writeIfAbsent(`${base}.text.json`, JSON.stringify(text));
@@ -2755,7 +3204,115 @@ var SessionStore = class {
 		await writeAtomic(join(dir, "live.msgs.json"), JSON.stringify(state.tail));
 		const { tail: _t, live: _l, ...saved } = state;
 		await writeAtomic(join(dir, "state.json"), JSON.stringify(saved));
-		await writeAtomic(join(dir, "index.json"), JSON.stringify(buildIndex$1(state)));
+		await writeAtomic(join(dir, "index.json"), JSON.stringify(buildIndex$1(state, this.agentEdits(l, table))));
+	}
+	/** Is the session known: pushed to this daemon and persisted, or on disk? (A session only loaded, never pushed, is not.) */
+	async knows(id) {
+		if (!isSessionId(id)) return false;
+		const p = this.sessions.get(id);
+		if (p) {
+			const l = await p.catch(() => void 0);
+			return !!l && !l.fresh;
+		}
+		return exists(join(this.dir(id), "state.json"));
+	}
+	table(l) {
+		return l.agents ??= this.readAgents(l.state.id);
+	}
+	async readAgents(sid) {
+		const table = /* @__PURE__ */ new Map();
+		const root = join(this.dir(sid), "agents");
+		const ids = (await readdir(root).catch(() => [])).filter(isAgentId);
+		const load = async (agent) => {
+			const dir = join(root, agent);
+			const saved = await readJson(join(dir, "state.json"));
+			if (!saved?.state || !saved.info) return;
+			const state = {
+				...saved.state,
+				tail: await readJson(join(dir, "live.msgs.json")) ?? [],
+				live: await readJson(join(dir, "live.json"))
+			};
+			table.set(agent, {
+				id: agent,
+				state,
+				info: saved.info,
+				fresh: false
+			});
+		};
+		for (let i = 0; i < ids.length; i += 16) await Promise.all(ids.slice(i, i + 16).map(load));
+		return table;
+	}
+	/** The edits of every agent's runs, each attributed to the agent's main turn (the newest turn while its link is not known yet). */
+	agentEdits(l, table) {
+		if (!table.size || !l.state.records.length) return [];
+		const turnOf = turnResolver(l.state.records, table);
+		const out = [];
+		const recs = [...table.values()].sort((a, b) => a.info.startedAt - b.info.startedAt || (a.id < b.id ? -1 : 1));
+		for (const r of recs) {
+			const editPaths = r.state.records.flatMap((x) => x.editPaths);
+			if (editPaths.length) out.push({
+				agent: r.id,
+				turn: turnOf(r) ?? l.state.records.length,
+				editPaths
+			});
+		}
+		return out;
+	}
+	filesOf(l, table) {
+		return buildIndex$1(l.state, this.agentEdits(l, table)).files;
+	}
+	async writeShared(l, dir, w) {
+		await mkdir(join(dir, "blobs"), { recursive: true });
+		for (const [hash, text] of w.blobs) {
+			if (l.blobs.has(hash)) continue;
+			await writeIfAbsent(join(dir, "blobs", hash), text);
+			l.blobs.add(hash);
+		}
+		if (w.snaps.size) await mkdir(join(dir, "snap"), { recursive: true });
+		for (const [hash, text] of w.snaps) {
+			if (l.snaps.has(hash)) continue;
+			const file = join(dir, "snap", `${hash}.gz`);
+			if (!await exists(file)) await writeAtomic(file, await gz(text));
+			l.snaps.add(hash);
+		}
+	}
+	async persistAgent(l, rec, w) {
+		const { state } = rec;
+		const sid = l.state.id;
+		const dir = this.dir(sid);
+		const adir = join(dir, "agents", rec.id);
+		if (rec.fresh) {
+			await rm(join(adir, "t"), {
+				recursive: true,
+				force: true
+			});
+			rec.fresh = false;
+		}
+		await this.writeShared(l, dir, w);
+		await mkdir(join(adir, "t"), { recursive: true });
+		for (const { turn, text } of w.sealed) {
+			const base = join(adir, "t", `${turn.n}.${turn.rev}`);
+			await writeIfAbsent(`${base}.text.json`, JSON.stringify(text));
+			await writeIfAbsent(`${base}.json`, JSON.stringify(turn));
+			this.remember(this.cache, `${sid}/a/${rec.id}/${turn.n}.${turn.rev}`, turn);
+		}
+		if (state.live) await writeAtomic(join(adir, "live.json"), JSON.stringify(state.live));
+		else await rm(join(adir, "live.json"), { force: true });
+		await writeAtomic(join(adir, "live.msgs.json"), JSON.stringify(state.tail));
+		const { tail: _t, live: _l, ...saved } = state;
+		await writeAtomic(join(adir, "state.json"), JSON.stringify({
+			v: 1,
+			state: saved,
+			info: rec.info
+		}));
+	}
+	async sealedRun(id, agent, k, rev) {
+		const key = `${id}/a/${agent}/${k}.${rev}`;
+		const hit = this.cache.get(key);
+		if (hit) return hit;
+		const turn = await readJson(join(this.dir(id), "agents", agent, "t", `${k}.${rev}.json`));
+		if (turn) this.remember(this.cache, key, turn);
+		return turn;
 	}
 	async sealedTurn(id, n, rev) {
 		const key = `${id}/${n}.${rev}`;
@@ -3279,9 +3836,9 @@ var SseHub = class {
 	}
 	/**
 	* Open a stream. `seq` is the session's current seq (0 if unknown); `fresh` builds the
-	* events for a client that cannot be caught up from the buffer.
+	* events for a client that cannot be caught up from the buffer. `head` builds the one frame every connect gets first.
 	*/
-	async subscribe(session, since, seq, req, res, fresh) {
+	async subscribe(session, since, seq, req, res, fresh, head) {
 		res.writeHead(200, {
 			"content-type": "text/event-stream; charset=utf-8",
 			"cache-control": "no-cache, no-transform",
@@ -3296,6 +3853,7 @@ var SseHub = class {
 			end: () => void res.end()
 		};
 		r.clients.add(client);
+		if (head) res.write(await head());
 		if (since !== void 0) {
 			if (since <= seq && since >= r.floor) {
 				for (const e of r.entries) if (e.seq > since || e.sticky && e.seq === since) res.write(e.frame);
@@ -4262,6 +4820,84 @@ async function reply(req, res, r) {
 	res.writeHead(r.status ?? 200, headers);
 	res.end(req.method === "HEAD" ? void 0 : body);
 }
+// src/daemon/agents-routes.ts
+var SID$3 = "([A-Za-z0-9][A-Za-z0-9._-]{0,127})";
+/** The agent id of a path segment: decoded (a teammate's `@` may arrive as `%40`) and checked; undefined when it is not one. */
+function agentIdOf(segment) {
+	try {
+		const id = decodeURIComponent(segment);
+		return isAgentId(id) ? id : void 0;
+	} catch {
+		return;
+	}
+}
+var rev = (s) => s === null ? void 0 : /^\d+$/.test(s) ? Number(s) : "bad";
+function registerAgents(d, o) {
+	const { store } = o;
+	const notFound = (res) => send(res, 404, "not found");
+	d.tcp.get(new RegExp(`^/api/s/${SID$3}/agents$`), async ({ req, res, match }) => {
+		const list = await store.agentList(match[1]);
+		if (!list) return notFound(res);
+		const tag = crypto.createHash("sha1").update(JSON.stringify([list.agents.map((a) => [
+			a.id,
+			a.rev,
+			a.status,
+			a.turn ?? null
+		]), list.truncated ?? false])).digest("hex").slice(0, 16);
+		await reply(req, res, {
+			type: "application/json",
+			body: JSON.stringify(list),
+			cache: "no-cache",
+			etag: `"${tag}"`
+		});
+	});
+	d.tcp.get(new RegExp(`^/api/s/${SID$3}/a/([^/]+)$`), async ({ req, res, url, match }) => {
+		const sid = match[1];
+		const agent = agentIdOf(match[2]);
+		if (!agent) return send(res, 400, "bad agent id");
+		const r = rev(url.searchParams.get("rev"));
+		if (r === "bad") return send(res, 400, "bad rev");
+		const idx = await store.agentIndex(sid, agent);
+		if (!idx) return notFound(res);
+		await reply(req, res, {
+			type: "application/json",
+			body: JSON.stringify(idx),
+			cache: idx.sealed && r === idx.rev ? IMMUTABLE : "no-cache",
+			etag: `"${idx.rev}.${idx.status}"`
+		});
+	});
+	d.tcp.get(new RegExp(`^/api/s/${SID$3}/a/([^/]+)/r/(\\d+)(?:\\.(\\d+))?$`), async ({ req, res, url, match }) => {
+		const sid = match[1];
+		const agent = agentIdOf(match[2]);
+		if (!agent) return send(res, 400, "bad agent id");
+		const k = Number(match[3]);
+		const q = rev(url.searchParams.get("rev"));
+		if (q === "bad") return send(res, 400, "bad rev");
+		const inPath = match[4] === void 0 ? void 0 : Number(match[4]);
+		if (q !== void 0 && inPath !== void 0 && q !== inPath) return send(res, 400, "rev given twice");
+		const want = q ?? inPath;
+		const sum = await store.agentSummary(sid, agent);
+		if (!sum) return notFound(res);
+		if (sum.statusOnly) return send(res, 404, {
+			error: "no_runs",
+			message: "No runs are recorded for this agent."
+		});
+		const t = await store.agentRun(sid, agent, k, want);
+		if (!t) return notFound(res);
+		const body = JSON.stringify(t);
+		if (!t.sealed) return reply(req, res, {
+			type: "application/json",
+			body,
+			cache: "no-store"
+		});
+		await reply(req, res, {
+			type: "application/json",
+			body,
+			cache: want === void 0 ? "no-cache" : IMMUTABLE,
+			etag: `"${t.rev}"`
+		});
+	});
+}
 // src/shared/controls-protocol.ts
 /** Shift+Tab order, as measured on Claude Code 2.1.353. `bypassPermissions` and `auto` may be missing from a session's cycle. */
 var CYCLE = [
@@ -4296,7 +4932,8 @@ var CONTROL_ERROR_STATUS = {
 	confirm_required: 409,
 	mode_unavailable: 409,
 	locked: 409,
-	unsupported: 409
+	unsupported: 409,
+	not_found: 404
 };
 var SURFACES = ["desktop", "phone"];
 /** Validate a `POST /controls` body. A bad shape is `bad_value`; the daemon checks `confirm_required` on the result. */
@@ -4620,7 +5257,7 @@ function registerControls(d, o) {
 			if (out.result.state) applyState(session, out.result.state);
 			after = recs.get(session)?.state?.mode.value ?? after;
 			status = 200;
-			body = op === "stop" ? { result: out.result.result } : {
+			body = op === "stop" || op === "stop-agent" ? { result: out.result.result } : {
 				result: out.result.result,
 				state: pub(recs.get(session)?.state, session)
 			};
@@ -4654,6 +5291,32 @@ function registerControls(d, o) {
 		if (!await known(id)) return send(ctx.res, 404, "not found");
 		const from = b.from;
 		const r = await dedup(ctx, `${id}\0stop`, () => run(id, "stop", from ? { from } : {}, { from }));
+		send(ctx.res, r.status, r.body);
+	});
+	d.tcp.post(new RegExp(`^/api/s/${SID}/agents/([^/]+)/stop$`), async (ctx) => {
+		if (!o.guard(ctx, true)) return;
+		const id = ctx.match[1];
+		const agent = agentIdOf(ctx.match[2]);
+		if (!agent) return send(ctx.res, 400, errBody("bad_value", "bad agent id"));
+		const b = await optBody(ctx);
+		if (!b) return;
+		if (b.from !== void 0 && b.from !== "desktop" && b.from !== "phone") return send(ctx.res, 400, errBody("bad_value", "from must be desktop or phone"));
+		if (!await known(id)) return send(ctx.res, 404, "not found");
+		const sum = await o.store.agentSummary(id, agent);
+		if (!sum) return send(ctx.res, 404, errBody("not_found", "this agent is not known to the session"));
+		const from = b.from;
+		if (sum.statusOnly) {
+			o.log(`${fmt("stop-agent", { from })} session=${id} result=refused:unsupported`);
+			return send(ctx.res, 409, errBody("unsupported", "steps and stop are not available for this agent"));
+		}
+		if (!live(recs.get(id))) {
+			o.log(`${fmt("stop-agent", { from })} session=${id} result=refused:unavailable`);
+			return send(ctx.res, 503, errBody("unavailable", "the session cannot be controlled right now"));
+		}
+		const r = await dedup(ctx, `${id}\0stop-agent\0${agent}`, () => run(id, "stop-agent", {
+			agent,
+			...from ? { from } : {}
+		}, { from }));
 		send(ctx.res, r.status, r.body);
 	});
 	d.tcp.post(new RegExp(`^/api/s/${SID}/controls$`), async (ctx) => {
@@ -5691,7 +6354,7 @@ var diffOf = (path, status, full, b, limit, expandable) => {
 		expandable: expandable && !cut.truncated
 	};
 };
-async function editEntry(e, src, o, b, limit) {
+async function editEntry(e, src, o, b, limit, agent) {
 	let hunks = e.hunks;
 	const snapshots = !!(e.before && e.after);
 	if (o.ctx === "all" && snapshots) {
@@ -5713,15 +6376,16 @@ async function editEntry(e, src, o, b, limit) {
 		...e.userModified ? { userModified: true } : {},
 		...cut.omitted ? { omitted: true } : { hunks: cut.hunks },
 		...cut.truncated ? { truncated: cut.truncated } : {},
-		expandable: o.ctx !== "all" && snapshots && !cut.truncated
+		expandable: o.ctx !== "all" && snapshots && !cut.truncated,
+		...agent ? { agent } : {}
 	};
 }
-async function fileEntry(path, edits, src, o, b, limit) {
+async function fileEntry(path, edits, src, o, b, limit, owner) {
 	const status = edits[0].status;
 	const n = await net(edits, src, o.ctx);
 	const netDiff = n.hunks ? diffOf(path, status, n.hunks, b, limit, !!n.expandable) : null;
 	const entries = [];
-	for (const e of edits) entries.push(await editEntry(e, src, o, b, limit));
+	for (const e of edits) entries.push(await editEntry(e, src, o, b, limit, owner?.get(e)));
 	const counts = netDiff ?? {
 		add: entries.reduce((s, e) => s + e.add, 0),
 		del: entries.reduce((s, e) => s + e.del, 0)
@@ -5765,6 +6429,34 @@ async function turnChanges(src, n, rev, o = {}) {
 		sealed: turn.sealed
 	};
 }
+/**
+* `changes/a/<id>` (subagent-view D9): one agent's changes, per run that changed files, in the shape of a turn's. The answer's line budget is
+* shared by the runs, so it is as large as a turn's. `rev` is the agent's rev.
+*/
+async function agentChanges(id, rev, runs, src, o = {}) {
+	const { limit, budget } = budgets(o);
+	const out = [];
+	for (const run of runs) {
+		const byPath = /* @__PURE__ */ new Map();
+		for (const e of await editsOf(run, src)) {
+			if (o.path !== void 0 && e.path !== o.path) continue;
+			byPath.set(e.path, [...byPath.get(e.path) ?? [], e]);
+		}
+		if (!byPath.size) continue;
+		const files = [];
+		for (const [path, edits] of byPath) files.push(await fileEntry(path, edits, src, o, budget, limit));
+		out.push({
+			k: run.n,
+			rev: run.rev,
+			files
+		});
+	}
+	return {
+		id,
+		rev,
+		runs: out
+	};
+}
 /** `changes/file`: each turn's change to the file and the session net; `file` must come from the session's edited-files list. */
 async function fileChanges(src, file, o = {}) {
 	const { limit, budget } = budgets({
@@ -5773,10 +6465,15 @@ async function fileChanges(src, file, o = {}) {
 	});
 	const all = [];
 	const perTurn = [];
+	const owner = /* @__PURE__ */ new Map();
 	for (const n of file.turns) {
 		const turn = await src.turn(n);
 		if (!turn) continue;
 		const edits = (await editsOf(turn, src)).filter((e) => e.path === file.path);
+		for (const a of await src.agents?.(n) ?? []) for (const run of a.runs) for (const e of (await editsOf(run, src)).filter((x) => x.path === file.path)) {
+			owner.set(e, a.agent);
+			edits.push(e);
+		}
 		if (!edits.length) continue;
 		perTurn.push({
 			turn,
@@ -5797,7 +6494,7 @@ async function fileChanges(src, file, o = {}) {
 	const turnBudget = new Budget(LIMITS$1.answerLines);
 	const turns = [];
 	for (const { turn, edits } of perTurn) {
-		const { path: _p, ...rest } = await fileEntry(file.path, edits, src, turnOpts, turnBudget, LIMITS$1.fileLines);
+		const { path: _p, ...rest } = await fileEntry(file.path, edits, src, turnOpts, turnBudget, LIMITS$1.fileLines, owner);
 		turns.push({
 			n: turn.n,
 			rev: turn.rev,
@@ -5818,7 +6515,15 @@ var MAX_PATH$1 = 4096;
 var sourceOf = (store, id) => ({
 	turn: (n, rev) => store.turn(id, n, rev),
 	blob: async (h) => (await store.blob(id, h))?.toString("utf8"),
-	snap: (h) => store.snap(id, h)
+	snap: (h) => store.snap(id, h),
+	agents: async (n) => {
+		const out = [];
+		for (const a of await store.agents(id)) if (a.turn === n && !a.statusOnly && a.edits) out.push({
+			agent: a.id,
+			runs: await store.agentRuns(id, a.id)
+		});
+		return out;
+	}
 });
 /** The query keys the change routes take, checked: `full` only as `1`, `ctx` only as `all`. A string is an error answer. */
 function options(url, needsPath) {
@@ -5868,6 +6573,33 @@ function registerChanges(d, o) {
 			etag
 		});
 	});
+	d.tcp.get(new RegExp(`^/api/s/${SID$2}/changes/a/([^/]+)$`), async (ctx) => {
+		const id = ctx.match[1];
+		const agent = agentIdOf(ctx.match[2]);
+		if (!agent) return bad(ctx, "bad agent id");
+		const q = ctx.url.searchParams;
+		const revQ = q.get("rev");
+		if (revQ !== null && !/^\d+$/.test(revQ)) return bad(ctx, "bad rev");
+		const opts = options(ctx.url, true);
+		if (typeof opts === "string") return bad(ctx, opts);
+		const sum = await store.agentSummary(id, agent);
+		if (!sum) return send(ctx.res, 404, "not found");
+		const runs = sum.statusOnly ? [] : await store.agentRuns(id, agent);
+		const body = JSON.stringify(await agentChanges(agent, sum.rev, runs, sourceOf(store, id), opts));
+		if (!sum.sealed) return reply(ctx.req, ctx.res, {
+			type: "application/json",
+			body,
+			cache: "no-store"
+		});
+		const query = [...q].filter(([k]) => k !== "rev").map(([k, v]) => `${k}=${v}`).sort().join("&");
+		const etag = `"${sum.rev}${query ? `.${crypto.createHash("sha1").update(query).digest("hex").slice(0, 8)}` : ""}"`;
+		await reply(ctx.req, ctx.res, {
+			type: "application/json",
+			body,
+			cache: revQ !== null && Number(revQ) === sum.rev ? IMMUTABLE : "no-cache",
+			etag
+		});
+	});
 	d.tcp.get(new RegExp(`^/api/s/${SID$2}/changes/file$`), async (ctx) => {
 		const id = ctx.match[1];
 		const path = ctx.url.searchParams.get("path");
@@ -5881,7 +6613,8 @@ function registerChanges(d, o) {
 		const key = JSON.stringify([
 			path,
 			opts.ctx ?? null,
-			file.turns.map((t) => idx.turns[t - 1]?.rev)
+			file.turns.map((t) => idx.turns[t - 1]?.rev),
+			(await store.agents(id)).filter((a) => a.turn !== void 0 && file.turns.includes(a.turn)).map((a) => [a.id, a.rev])
 		]);
 		await reply(ctx.req, ctx.res, {
 			type: "application/json",
@@ -7369,15 +8102,17 @@ function registerRoutes(d, o) {
 	const chains = /* @__PURE__ */ new Map();
 	const optionsSeen = /* @__PURE__ */ new Map();
 	const pushed = /* @__PURE__ */ new Set();
-	const withLive = (id, idx) => {
+	const withLive = async (id, idx) => {
 		const last = idx.turns[idx.turns.length - 1];
 		return {
 			...idx,
 			working: !!last && !last.sealed && pushed.has(id),
-			controls: controls.view(id)
+			controls: controls.view(id),
+			agents: await store.agentCounts(id)
 		};
 	};
 	const lastWorking = /* @__PURE__ */ new Map();
+	const lastCounts = /* @__PURE__ */ new Map();
 	const hintAt = /* @__PURE__ */ new Map();
 	const hintMs = o.worktreeMs ?? 1e3;
 	function worktreeHint(id, seq) {
@@ -7402,10 +8137,16 @@ function registerRoutes(d, o) {
 		const opts = JSON.stringify(idx.options);
 		const styleChanged = optionsSeen.has(id) && optionsSeen.get(id) !== opts;
 		optionsSeen.set(id, opts);
-		const live = withLive(id, idx);
+		const live = await withLive(id, idx);
 		const flipped = live.working !== (lastWorking.get(id) ?? false);
 		lastWorking.set(id, !!live.working);
-		if (ch.index || flipped) hub.emit(id, seq, "index", live);
+		const counts = JSON.stringify(live.agents);
+		const countsMoved = counts !== (lastCounts.get(id) ?? JSON.stringify({
+			total: 0,
+			running: 0
+		}));
+		lastCounts.set(id, counts);
+		if (ch.index || flipped || countsMoved) hub.emit(id, seq, "index", live);
 		for (const n of ch.turns) {
 			const t = idx.turns[n - 1];
 			if (t) hub.emit(id, seq, "turn", {
@@ -7441,16 +8182,60 @@ function registerRoutes(d, o) {
 			status: 400,
 			error: "bad session id"
 		});
+		const first = !store.isLive(id);
 		pushed.add(id);
 		if (typeof body.agent === "string" && bridge?.noteAgent?.(id, body.agent) && hub.clients(id)) hub.broadcast(id, "prompt", promptInfo(id));
 		const run = (chains.get(id) ?? Promise.resolve()).then(async () => {
 			const r = await store.ingest(body);
 			if (r.status === 200) await emitChanges(id, r.seq, r.changed);
+			if (first) await livened(id);
 			return r;
 		});
 		chains.set(id, run.catch(() => {}));
 		const r = await run;
 		send(res, r.status, r);
+	});
+	async function livened(id) {
+		if (!hub.clients(id)) return;
+		for (const a of await store.agents(id)) if (a.status === "running" || a.status === "waiting" || a.status === "idle") hub.broadcast(id, "agent", a);
+	}
+	d.sock.post("/ingest/agent", async ({ req, res }) => {
+		let body;
+		try {
+			body = JSON.parse((await readBody(req)).toString("utf8"));
+		} catch {
+			return send(res, 400, {
+				status: 400,
+				error: "bad json"
+			});
+		}
+		d.touch();
+		const id = body?.session;
+		if (!isSessionId(id)) return send(res, 400, {
+			status: 400,
+			error: "bad session id"
+		});
+		const first = !store.isLive(id);
+		const run = (chains.get(id) ?? Promise.resolve()).then(async () => {
+			const r = await store.ingestAgent(body);
+			if (r.result.status !== 200) return r;
+			pushed.add(id);
+			if (first) await livened(id);
+			if (r.summary && (r.summaryChanged || r.filesChanged)) hub.broadcast(id, "agent", r.summary);
+			if (r.filesChanged || r.countsChanged) {
+				const idx = await store.index(id);
+				if (idx) {
+					const live = await withLive(id, idx);
+					lastCounts.set(id, JSON.stringify(live.agents));
+					hub.broadcast(id, "index", live, idx.seq);
+				}
+			}
+			if (r.touched) worktreeHint(id, (await store.index(id))?.seq ?? 0);
+			return r;
+		});
+		chains.set(id, run.catch(() => {}));
+		const r = await run;
+		send(res, r.result.status, r.result);
 	});
 	const shell = (file) => async ({ req, res }) => {
 		let html;
@@ -7776,20 +8561,22 @@ function registerRoutes(d, o) {
 		const prompt = promptInfo(match[1]);
 		const open = asks.open(match[1]);
 		const queued = queue.pending(match[1]);
-		const served = withLive(match[1], idx);
+		const served = await withLive(match[1], idx);
 		const ctl = served.controls?.available ? [
 			true,
 			served.controls.state?.rev ?? 0,
 			served.controls.epoch ?? 0
 		] : void 0;
 		const st = await status.view(match[1]);
-		const extra = prompt || open.length || queued.length || served.working || ctl || st ? JSON.stringify([
+		const ag = served.agents && (served.agents.total || served.agents.running) ? [served.agents.total, served.agents.running] : void 0;
+		const extra = prompt || open.length || queued.length || served.working || ctl || st || ag ? JSON.stringify([
 			prompt,
 			open.map((a) => [a.id, a.state]),
 			queued.map((q) => q.id),
 			served.working,
 			ctl,
-			st?.hash
+			st?.hash,
+			ag
 		]) : "";
 		const tag = extra ? `${idx.seq}.${crypto.createHash("sha1").update(extra).digest("hex").slice(0, 8)}` : String(idx.seq);
 		await reply(req, res, {
@@ -7837,6 +8624,7 @@ function registerRoutes(d, o) {
 		});
 	});
 	registerChanges(d, { store });
+	registerAgents(d, { store });
 	registerGit(d, {
 		store,
 		rootOf: paths.rootOf,
@@ -7909,9 +8697,10 @@ function registerRoutes(d, o) {
 		const idx = await store.index(id);
 		if (!idx) return notFound(res);
 		const since = num(url.searchParams.get("since")) ?? num(req.headers["last-event-id"] ?? null);
+		const head = async () => frame("agents", await store.agentList(id) ?? { agents: [] });
 		await hub.subscribe(id, since, idx.seq, req, res, async (s) => {
 			const cur = await store.index(id);
-			const out = [frame("index", withLive(id, cur), cur.seq)];
+			const out = [frame("index", await withLive(id, cur), cur.seq)];
 			const st = await status.view(id);
 			if (st) out.push(frame("status", st.status, cur.seq));
 			for (const t of cur.turns) if (t.sealed && t.rev > s) out.push(frame("turn", {
@@ -7928,7 +8717,7 @@ function registerRoutes(d, o) {
 				}, cur.seq));
 			}
 			return out;
-		});
+		}, head);
 	});
 	const docs = registerDocs(d, {
 		hub,

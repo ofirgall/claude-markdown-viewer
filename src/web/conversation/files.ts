@@ -3,7 +3,7 @@
 import { createSignal } from 'solid-js'
 import type { SessionIndex } from '../../shared/model'
 import { isPhone } from './layout'
-import { embedded, fileNav, filesPinned, openFile, setOpenFile } from './ui'
+import { agentViewOpen, dropAgentViewNow, embedded, fileNav, filesPinned, openFile, setOpenFile } from './ui'
 
 // ---- peek: the pointer over the edge strip, the header button or the panel opens it; leaving closes it after a moment
 const [peek, setPeek] = createSignal(false)
@@ -42,8 +42,11 @@ interface FileState { mdpFile?: string }
 
 /** Show a file over the conversation. The first one pushes a history entry; switching files replaces it. */
 export function showFile(path: string): void {
-  if (embedded()) { setOpenFile(path); return } // the host owns the history
-  if (openFile() === null) history.pushState({ mdpFile: path } satisfies FileState, '', location.href)
+  if (embedded()) { dropAgentViewNow(); setOpenFile(path); return } // the host owns the history
+  // the agent view's entry becomes the file's (one overlay at a time, one entry over the conversation)
+  const replace = agentViewOpen()
+  dropAgentViewNow()
+  if (openFile() === null && !replace) history.pushState({ mdpFile: path } satisfies FileState, '', location.href)
   else history.replaceState({ mdpFile: path } satisfies FileState, '', location.href)
   setOpenFile(path)
 }

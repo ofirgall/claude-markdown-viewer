@@ -36,7 +36,8 @@ What exists today:
 |---|---|---|
 | Attributable to turn/call | yes | no |
 | Files outside git / later overwritten | yes | no (only current state) |
-| Bash / subagent / human edits | no | yes |
+| Bash / human edits | no | yes |
+| Subagent edits | yes, per agent (`changes/a/<id>`, subagent-view D9) | yes |
 | Commits included | n/a | yes (branch base) |
 | Works for an ended session, workspace deleted | yes | no |
 
@@ -124,6 +125,7 @@ This is exactly Claude Code's `structuredPatch` element (and jsdiff's), so recor
 |---|---|---|
 | `changes/t/<n>?rev=<r>[&path=<p>][&full=1]` | `TurnChanges`: `{ n, rev, files: [{ path, status, add, del, net: FileDiff \| null, netWhy?, outside?: true, edits: [{ call, tool, add, del, located, cell?, note?, hunks? , omitted?: true }] }] }` in first-edit order. With `path`, only that file, budget raised to the hard cap with `full=1`. | sealed + explicit rev: `IMMUTABLE`; sealed without rev: `no-cache` + ETag `"<rev>"`; live: `no-store` |
 | `changes/file?path=<p>` | `FileChanges`: `{ path, turns: [{ n, rev, add, del, net \| null, edits }], session: FileDiff \| null, sessionWhy? }`. 404 unless `path` ∈ `index.files`. | `no-cache` + ETag over the touching turns' revs |
+| `changes/a/<agent>[?rev=<r>][&path=<p>][&full=1][&ctx=all]` | `AgentChanges`: `{ id, rev, runs: [{ k, rev, files }] }`, `files` as in `TurnChanges`, per run that changed files (subagent-view D9). The line budget is shared by the runs. | agent sealed + `rev` equal to its own: `IMMUTABLE`; sealed without: `no-cache` + ETag; running: `no-store` |
 | `git?base=head\|branch` | `WorktreeSummary`: `{ root, base: { kind, sha, label }, files: [{ path, oldPath?, status, add, del, binary? }], total, truncated? }` or `{ unavailable: 'no-workspace' \| 'not-a-repo' \| 'timeout' \| 'error', message }` (200) | `no-cache` + ETag of the output hash |
 | `git/file?base=head\|branch&path=<p>[&full=1]` | `FileDiff` plus `base.sha`. 404 unless `path` is in the current summary for that base. | `no-cache` + ETag |
 
@@ -169,6 +171,7 @@ Numbers live in one constants block in the daemon; the phone's bandwidth is what
 - **herdr-app (cross-repo)**: `mobile-web/host/src/mdp/proxy.ts` `allow()` must add:
   - `changes/t/<n>` (also `changes/t/<n>.<r>`) with query `rev`, `path`, `full`, `ctx`;
   - `changes/file` with query `path`, `ctx`;
+  - `changes/a/<id>` with query `rev`, `path`, `full`, `ctx` (subagent-view D9; `<id>` as that change's agent id pattern);
   - `git` with query `base`; `git/file` with query `base`, `path`, `full`, `ctx`.
   All GET, not blobs (the proxy's immutable→must-revalidate rewrite is fine: the ETag is session-tagged). The host's event-stream relay passes `worktree` as-is; if herdr-mobile's transport keeps its own event-name list, add `worktree`. herdr-mobile must bundle a viewer build with the review view.
 
@@ -189,7 +192,7 @@ This replaces the earlier non-goal "serving whole file snapshots": the snapshot 
 
 ## Risks / Trade-offs
 
-- [Subagent edits are invisible to per-turn changes (not in the main transcript)] → the git view covers them; the turn view can say "changes by subagents are not shown here" when the turn has a Task/Agent call (UI).
+- [Subagent edits are not in the main transcript] → closed by subagent-view (D9): the mod attaches each subagent edit's result to its pushed transcript, so the same extraction gives the agent's edit calls their `Call.change`, and `changes/a/<id>` serves them per agent. The turn scope lists each agent's changes under that agent; `changes/t/<n>` itself stays Claude's own and immutable. The git view still catches whatever the edit tools miss.
 - [Snapshot disk growth for big files edited many times] → 1 MB cap, gzip, content addressing; a later change can add store-wide pruning.
 - [`originalFile` makes pushes of edit-heavy turns large (already true today)] → unchanged by this design; a later mod change could slim the mirror once snapshots no longer need it from every call.
 - [Recorded patch drift: Claude Code changes the result shape] → the extractor validates shape and falls back to D2.3 reconstruction instead of failing ingest; covered by fixture tests.
@@ -214,7 +217,7 @@ This replaces the earlier non-goal "serving whole file snapshots": the snapshot 
 
 The user accepted the recommended option on every open decision:
 - **Git bases:** only `head` and `branch` are built. "Since the session started" stays deferred, as in Open Questions.
-- **Subagent edits:** these show only in the git views, not in a turn's list of changes.
+- **Subagent edits:** first decided to show only in the git views. Reversed by subagent-view (D9, decision 2 there): the turn scope lists each subagent's changes by agent, from `changes/a/<id>`.
 - **Snapshots:** the compressed before/after copies (up to 1 MB each) are kept with no pruning in this change. Revisit if the data directory grows.
 - **Context expansion:** D12 (`ctx=all`) is in scope, because the user asked for expandable context.
 - **Key:** `c` opens the review.

@@ -33,6 +33,10 @@ export interface ControlsEngine {
   commandRun(a: { command: string; args?: string }): Promise<unknown>
   commandList(): Promise<CommandInfoLike[]>
   abort(turnId: string): Promise<void>
+  /** `$.agent.list()`: the agents of this session and where each stands (stop-agent, subagent-view D8) */
+  agentList(): Promise<{ id: string; status: string }[]>
+  /** `$.tool.call({ tool: 'TaskStop', task_id })`: the flat input; resolves `{ deny }` on a refusal, rejects when the tool cannot run */
+  taskStop(taskId: string): Promise<{ deny?: string } | undefined>
   /** `$.settings.read()`, the merge */
   settings(): Promise<Record<string, unknown>>
 }
@@ -47,6 +51,8 @@ export interface ControlsDeps {
   reportCommands: (session: string, commands: CommandEntry[]) => Promise<boolean>
   /** run `f` after `ms`; returns the cancel */
   after: (f: () => void, ms: number) => () => void
+  /** the mod's agent table (agent-push.ts): how an id is held, and a refresh after a stop; absent: no agent is tracked */
+  agents?: { tracked(id: string): 'runs' | 'status-only' | undefined; afterStop(id: string): Promise<void> }
   /** Stop ended the turn: close the session's asks too, as turn.complete will (spike 1.1, belt and braces) */
   closeAsks?: (session: string) => void
   log: (line: string) => void
@@ -186,6 +192,31 @@ export function createControls(deps: ControlsDeps) {
     return { ok: true, result: 'stopped', state: await snapshot() }
   }
 
+  // ---- stop one agent (subagent-view D8)
+
+  /** list statuses that are an end: nothing to stop */
+  const ENDED_ON_LIST = new Set(['completed', 'failed', 'killed'])
+
+  /**
+   * `TaskStop` with the agent's engine id, through the engine's own tool: it stops that agent and nothing else, and presses no key.
+   * Only an id this mod tracks for this session is acted on, and only an id: a name is never passed, since two agents can share one.
+   */
+  async function stopAgent(args: Record<string, unknown>): Promise<ControlReply> {
+    const id = args.agent
+    if (typeof id !== 'string' || !id) return fail('bad_value', 'agent must be an agent id')
+    const held = deps.agents?.tracked(id)
+    if (!held) return fail('not_found', 'this session has no such agent')
+    // spike 1.3: TaskStop works on these, but a workflow goes on and gets null, and a pane teammate's pane closes: no Stop for them
+    if (held === 'status-only') return fail('unsupported', 'steps are not recorded for this agent, and it cannot be stopped from here')
+    const row = (await engine.agentList().catch(e => fail('unavailable', `the agent list is not readable: ${String((e as Error)?.message ?? e)}`))).find(r => r.id === id)
+    if (!row || ENDED_ON_LIST.has(row.status)) return { ok: true, result: 'not-running' }
+    let r: { deny?: string } | undefined
+    try { r = await engine.taskStop(id) } catch (e) { return fail('unavailable', `the engine refused the stop: ${String((e as Error)?.message ?? e)}`) }
+    if (r && typeof r.deny === 'string') return fail('unavailable', `the engine refused the stop: ${r.deny}`)
+    void deps.agents?.afterStop(id).catch(e => log(`agent status after stop: ${String(e)}`))
+    return { ok: true, result: 'stopped' }
+  }
+
   // ---- the permission mode (D4)
 
   /** mode requests wait for each other (two press sequences must not interleave); nothing else waits behind them */
@@ -298,6 +329,7 @@ export function createControls(deps: ControlsDeps) {
     try {
       switch (relay.op) {
         case 'stop': return await stop()
+        case 'stop-agent': return await stopAgent(relay.args)
         case 'mode': return await setMode(relay.args)
         case 'model': return await setModel(relay.args)
         case 'effort': return await setEffort(relay.args)

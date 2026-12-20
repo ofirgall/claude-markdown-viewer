@@ -1,4 +1,8 @@
+import { mkdtemp } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, test } from 'vitest'
+import { SessionStore } from './store'
 import type { IngestBody, IngestResult } from '../shared/model'
 import type { SessionMessage } from '../shared/messages'
 import { applyIngest, buildIndex, newState, type SessionState } from './ingest'
@@ -220,5 +224,21 @@ describe('edit extraction is memoized per call', () => {
     const refs = s.live!.items.flatMap(i => i.kind === 'tools' ? i.calls.map(c => c.change?.ref) : [])
     expect(refs).toHaveLength(2)
     for (const r of refs) expect(r && (w.blobs.has(r) || true)).toBeTruthy()
+  })
+})
+
+describe('4.2 agent pushes never change the session seq', () => {
+  test('a main push after three agent pushes is accepted as a delta with the base it had before them', async () => {
+    const store = new SessionStore({ root: await mkdtemp(join(tmpdir(), 'mdp-ing-')) })
+    const first = await store.ingest({ session: 's', base: 0, from: 0, messages: convo })
+    const base = ok(first).seq
+    for (const a of ['a1', 'a2', 'a3']) {
+      const r = await store.ingestAgent({ session: 's', agent: a, base: 0, from: 0, messages: [user('task'), asst('working', tool('c', 'Bash', { command: 'ls' }, 'o'))], info: { type: 'x', description: a, background: false, kind: 'subagent', status: 'running', startedAt: 1 } })
+      expect(r.result.status).toBe(200)
+    }
+    expect((await store.index('s'))!.seq).toBe(base)
+    const next = await store.ingest({ session: 's', base, from: 6, messages: [asst('b2')] })
+    expect(next).toMatchObject({ status: 200, seq: base + 1 })
+    expect(next.status === 200 && next.changed.live).toBeTruthy()
   })
 })

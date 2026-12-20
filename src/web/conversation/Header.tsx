@@ -5,6 +5,7 @@ import { hostActions } from './host'
 import { peekIn, peekOut } from './files'
 import { toggleSearch } from './search/state'
 import { canReview, openReview } from './review/state'
+import { agentsListOpen, toggleAgentsList } from './agents/state'
 import { cycleWidth, headerPinned, setWidth, theme, toggleHeaderPinned, toggleTheme, width } from './prefs'
 import {
   embedded, filesPinned, follow, searchOpen, setTurnsOpen, toggleFilesPinned, toggleAllTools, toolsOpen, turnsOpen,
@@ -81,6 +82,13 @@ export function Header(p: { session: Session }) {
             <span>{idx()!.files.length}</span>
           </button>
         </div>
+      </Show>
+      <Show when={p.session.agents.on() && p.session.agents.total() > 0}>
+        <button class="btn btn-text agents-btn" classList={{ active: agentsListOpen() }} title="Agents (A)" aria-label={`Agents: ${p.session.agents.total()}`}
+          aria-expanded={agentsListOpen()} data-testid="agents-btn" onClick={toggleAgentsList}>
+          <span aria-hidden="true">⚇</span>
+          <span>{p.session.agents.total()}</span>
+        </button>
       </Show>
       <Show when={canReview(p.session.state)}>
         <button class="btn btn-text review-btn" title="Review changes (c)" aria-label="Review changes" data-testid="review-btn" onClick={() => openReview()}>±</button>

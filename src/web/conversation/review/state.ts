@@ -6,11 +6,14 @@ import { batch, createSignal } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
 import { CHANGES_MINOR, PROTOCOL } from '../../../shared/ask-protocol'
 import type { SessionState } from '../data/session'
-import { embedded, onResetUi, openFile, setOpenFile } from '../ui'
+import { agentViewOpen, dropAgentViewNow, embedded, onResetUi, openFile, setOpenFile } from '../ui'
 import { closeSearch } from '../search/state'
 
-/** `t:<n>` one turn, `s` the session, `g:head` the working tree, `g:branch` the branch. */
-export type ScopeKey = `t:${number}` | 's' | 'g:head' | 'g:branch'
+/**
+ * `t:<n>` one turn, `s` the session, `g:head` the working tree, `g:branch` the branch. `a:<agent id>` is not a scope the reader picks: it
+ * keys one agent's part of a turn's review (subagent-view U16), so its files' view state is apart from Claude's own files of the turn.
+ */
+export type ScopeKey = `t:${number}` | 's' | 'g:head' | 'g:branch' | `a:${string}`
 export interface ReviewTarget {
   scope: ScopeKey
   /** the file to bring into view */
@@ -19,9 +22,13 @@ export interface ReviewTarget {
   call?: string
   /** opened from the file view's `Rendered | Diff` switch: the review offers the way back to the rendered file */
   fromFile?: true
+  /** an agent of the turn (subagent-view U16): its part of the turn's review is brought into view (`path`, when given, is one of its files) */
+  agent?: string
 }
 
 export const isScope = (s: string): s is ScopeKey => s === 's' || s === 'g:head' || s === 'g:branch' || /^t:\d+$/.test(s)
+/** The agent an agent part's key names, or null. */
+export const agentOfKey = (s: ScopeKey): string | null => (s.startsWith('a:') ? s.slice(2) : null)
 export const turnOf = (s: ScopeKey): number | null => (s.startsWith('t:') ? Number(s.slice(2)) : null)
 export const gitBase = (s: ScopeKey): 'head' | 'branch' | null => (s === 'g:head' ? 'head' : s === 'g:branch' ? 'branch' : null)
 
@@ -46,6 +53,7 @@ interface ReviewHistory { mdpReview?: ReviewTarget }
 export function openReview(t: Partial<ReviewTarget> = {}): void {
   const target: ReviewTarget = {
     scope: t.scope ?? lastScope, ...(t.path ? { path: t.path } : {}), ...(t.call ? { call: t.call } : {}), ...(t.fromFile && t.path ? { fromFile: true } : {}),
+    ...(t.agent && (t.scope ?? lastScope).startsWith('t:') ? { agent: t.agent } : {}),
   }
   lastScope = target.scope
   const was = reviewOpen()
@@ -57,10 +65,10 @@ export function openReview(t: Partial<ReviewTarget> = {}): void {
   if (!embedded()) {
     const st: ReviewHistory = { mdpReview: target }
     // the file view's entry becomes the review's (one entry over the conversation, so Back returns to it)
-    if (was || openFile() !== null) history.replaceState(st, '', location.href)
+    if (was || openFile() !== null || agentViewOpen()) history.replaceState(st, '', location.href)
     else history.pushState(st, '', location.href)
   }
-  batch(() => { if (openFile() !== null) setOpenFile(null); setReviewOpenSignal(target) })
+  batch(() => { dropAgentViewNow(); if (openFile() !== null) setOpenFile(null); setReviewOpenSignal(target) })
 }
 
 /** Change what the open review shows (scope switch, turn step): replaces the history entry. */

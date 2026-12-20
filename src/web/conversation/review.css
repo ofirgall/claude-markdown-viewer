@@ -210,3 +210,11 @@ body.layout-phone.review-open .ask-banner{bottom:0}
 @keyframes rvp-in-next{from{transform:translateX(24px);opacity:.4}to{transform:none;opacity:1}}
 @keyframes rvp-in-prev{from{transform:translateX(-24px);opacity:.4}to{transform:none;opacity:1}}
 @media (prefers-reduced-motion:reduce){.rvp-fbody[data-slide]{animation:none}.files-panel{transition:none}}
+
+/* ---- agents' parts of a turn's review (subagent-view U16): Claude's files, then one headed part per agent */
+.rv-part-head{margin:1rem 0 .5rem;font-size:.86rem;font-weight:600;color:var(--fg)}
+.rv-files+.rv-agent-part .rv-part-head,.rv-agent-part+.rv-agent-part .rv-part-head{margin-top:1.6rem}
+.rv-part-mark{color:var(--ag-run)}
+.rv-part-head .rv-part-show{margin-left:.6rem;font-weight:400;vertical-align:baseline}
+.rv-agent-part{border-top:1px solid var(--stroke);padding-top:.2rem}
+.review-phone .rv-part-head{margin:.8rem .8rem .3rem}

@@ -2,7 +2,7 @@
 // A swipe that starts inside something that scrolls sideways (code, tables, diagrams, the composer's attachment tray)
 // belongs to that thing; one in the attachment viewer belongs to the viewer.
 import { nextTurn, prevTurn } from '../keys'
-import { overlayOpen, openFile, turnsOpen } from '../ui'
+import { agentViewOpen, overlayOpen, openFile, turnsOpen } from '../ui'
 import { formOpen } from '../asks/state'
 import { controlsOpen } from '../controls/state'
 import { listOpen } from '../complete/state'
@@ -35,7 +35,7 @@ export function installSwipe(): () => void {
     if (e.touches.length !== 1) return
     const t = e.target as Element | null
     const content = document.getElementById('content')
-    if (reviewOpen() || !t || !content || !content.contains(t) || startsInScroller(t, content)) return
+    if (reviewOpen() || agentViewOpen() || !t || !content || !content.contains(t) || startsInScroller(t, content)) return
     start = { x: e.touches[0]!.clientX, y: e.touches[0]!.clientY, t: e.timeStamp }
   }
   const onEnd = (e: TouchEvent) => {
@@ -44,7 +44,8 @@ export function installSwipe(): () => void {
     if (!s || e.changedTouches.length !== 1 || e.touches.length) return
     // a sheet (picker, confirmation) or the autocomplete list owns its gestures (composer-controls U13)
     // the review owns its own swipes (between files, review/phone/swipe.ts): none changes the conversation's turn
-    if (overlayOpen() || openFile() || reviewOpen() || formOpen() || turnsOpen() || controlsOpen() || listOpen()) return
+    // the agent sheet stands it down too (subagent-view U6): its content is full of sideways scrollers, and it has no swipe of its own
+    if (overlayOpen() || openFile() || reviewOpen() || agentViewOpen() || formOpen() || turnsOpen() || controlsOpen() || listOpen()) return
     const c = e.changedTouches[0]!
     const dx = c.clientX - s.x, dy = c.clientY - s.y
     if (!isSwipe(dx, dy, e.timeStamp - s.t)) return

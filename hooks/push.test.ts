@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createPusher, createThrottle, emptyAcked, hashMsg, mirror, planPush, withDraft, type Msg, type PostResult, type PushBody } from './push'
+import { createEditResults, createLinks, createPusher, createThrottle, emptyAcked, hashMsg, mirror, planPush, withDraft, type MirrorCtx, type Msg, type PostResult, type PushBody } from './push'
 
 const u = (text: string): Msg => ({ role: 'user', text, toolUses: [] })
 const a = (text: string, toolUses: Msg['toolUses'] = []): Msg => ({ role: 'assistant', text, toolUses })
@@ -324,5 +324,99 @@ describe('seal on leave', () => {
     id = 'new'; p.reset()
     await p.request(deps([u('yo')]))
     expect(posts.map(x => [x.session, !!x.ended])).toEqual([['old', false], ['old', true], ['new', false]])
+  })
+})
+
+describe('agent links in mirror (subagent-view D2)', () => {
+  const agentCall = (id: string, tool = 'Agent', agentId?: string) => ({ tool_use_id: id, tool, input: { description: 'd' } as Record<string, unknown>, ...(agentId ? { agentId } : {}) })
+  const asst = (uses: ReturnType<typeof agentCall>[]) => ({ role: 'assistant' as const, text: '', toolUses: uses })
+
+  it('a main Agent tool use takes its agent from the spawn map, whatever the transcript says', () => {
+    const links = createLinks()
+    links.spawn('toolu_1', 'agent-1')
+    expect(mirror(asst([agentCall('toolu_1')]), links).toolUses[0]!.agentId).toBe('agent-1')
+    expect(mirror(asst([agentCall('toolu_1', 'Agent', 'engine-field')]), links).toolUses[0]!.agentId).toBe('agent-1') // the map wins
+  })
+
+  it('a nested Agent call, whose transcript carries no agentId, is linked from the map', () => {
+    const links = createLinks()
+    // the agent.spawn hook saw it with parentAgentId set; the agent's own transcript has the tool use without the field
+    links.spawn('toolu_inner', 'inner-1')
+    const inner = mirror(asst([agentCall('toolu_inner')]), links)
+    expect(inner.toolUses[0]).toMatchObject({ tool_use_id: 'toolu_inner', tool: 'Agent', agentId: 'inner-1' })
+  })
+
+  it('a SendMessage that resumed an agent carries it (the resume spawn names the SendMessage call)', () => {
+    const links = createLinks()
+    links.spawn('toolu_send', 'agent-1')
+    expect(mirror(asst([agentCall('toolu_send', 'SendMessage')]), links).toolUses[0]).toMatchObject({ tool: 'SendMessage', agentId: 'agent-1' })
+  })
+
+  it('a denied spawn leaves no link: the call stays a plain call, and other tools never get one', () => {
+    const links = createLinks()
+    const m = mirror(asst([agentCall('toolu_denied'), { tool_use_id: 'b1', tool: 'Bash', input: {} }]), links)
+    expect(m.toolUses.every(u => !('agentId' in u))).toBe(true)
+  })
+
+  it('a field that flickers keeps one stable hash: once the engine named the agent, a later absence changes nothing', () => {
+    const links = createLinks()
+    const present = mirror(asst([agentCall('toolu_9', 'Agent', 'agent-9')]), links)
+    const absent = mirror(asst([agentCall('toolu_9')]), links)
+    const again = mirror(asst([agentCall('toolu_9', 'Agent', 'agent-9')]), links)
+    expect(hashMsg(absent)).toBe(hashMsg(present))
+    expect(hashMsg(again)).toBe(hashMsg(present))
+    // a mod reload loses the map: the engine's field is the fallback
+    expect(mirror(asst([agentCall('toolu_9', 'Agent', 'agent-9')]), createLinks()).toolUses[0]!.agentId).toBe('agent-9')
+  })
+
+  it('without a ctx the engine\'s field passes through, and nothing else changes in a message', () => {
+    expect(mirror(asst([agentCall('t', 'Agent', 'x')])).toolUses[0]!.agentId).toBe('x')
+    const plain = mirror({ role: 'assistant', text: 'a', toolUses: [tool('t', true)] })
+    expect(plain).toEqual({ role: 'assistant', text: 'a', toolUses: [{ tool_use_id: 't', tool: 'Bash', input: { command: 'ls' }, text: 'ok' }] })
+  })
+})
+
+describe('edit results of subagents (subagent-view D9)', () => {
+  const edit = (id: string, result?: unknown): Msg => ({ role: 'assistant', text: '', toolUses: [{ tool_use_id: id, tool: 'Edit', input: { file_path: '/a', old_string: 'x', new_string: 'y' }, text: 'ok', ...(result !== undefined ? { result } : {}) }] })
+  const patch = { structuredPatch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-x', '+y'] }] }
+
+  it('a subagent edit\'s pushed message carries structuredPatch from the captured result', () => {
+    const results = createEditResults()
+    results.set('agent-1', 't1', patch)
+    const ctx: MirrorCtx = { agentOf: () => undefined, resultOf: id => results.get(id) }
+    const m = mirror(edit('t1'), ctx)
+    expect(m.toolUses[0]!.result).toEqual(patch)
+    // the engine's own result (a main edit) is never replaced
+    expect(mirror(edit('t1', { own: true }), ctx).toolUses[0]!.result).toEqual({ own: true })
+    // another tool is never given one
+    expect(mirror({ role: 'assistant', text: '', toolUses: [{ tool_use_id: 't1', tool: 'Bash', input: {} }] }, ctx).toolUses[0]!.result).toBeUndefined()
+  })
+
+  it('past the cap the oldest entry is gone and its message has no result', () => {
+    const big = (n: number) => ({ structuredPatch: [], originalFile: 'x'.repeat(n) })
+    const results = createEditResults(1000)
+    results.set('a', 'old', big(400))
+    results.set('a', 'mid', big(400))
+    results.set('a', 'new', big(400)) // 1,200+ bytes: the oldest goes
+    expect(results.get('old')).toBeUndefined()
+    expect(results.get('mid')).toBeDefined()
+    expect(results.get('new')).toBeDefined()
+    expect(results.bytes).toBeLessThanOrEqual(1000)
+    const ctx: MirrorCtx = { agentOf: () => undefined, resultOf: id => results.get(id) }
+    expect('result' in mirror(edit('old'), ctx).toolUses[0]!).toBe(false)
+    results.set('a', 'huge', big(5000)) // one result over the cap is not kept
+    expect(results.get('huge')).toBeUndefined()
+  })
+
+  it('an agent\'s entries are dropped once its run is sealed and acknowledged', () => {
+    const results = createEditResults()
+    results.set('a', 't1', patch)
+    results.set('b', 't2', patch)
+    results.release('a')
+    expect(results.get('t1')).toBeUndefined()
+    expect(results.get('t2')).toBeDefined()
+    expect(results.count).toBe(1)
+    results.clear()
+    expect(results.bytes).toBe(0)
   })
 })

@@ -2,7 +2,7 @@ import { For, Show, createEffect, createSignal, on } from 'solid-js'
 import type { SearchKind } from '../../../shared/model'
 import { SearchIcon } from '../icons'
 import { searchOpen } from '../ui'
-import { closeSearch, focusTick, info, kinds, query, scope, setQuery, setScope, step, toggleKind } from './state'
+import { closeSearch, focusTick, hasAgents, info, kinds, query, scope, setQuery, setScope, step, toggleKind } from './state'
 
 interface KindDef { kind: SearchKind; label: string; key: string; code: string; tip: string; icon: () => any }
 const ico = (children: any) => (
@@ -80,6 +80,9 @@ export function SearchBar() {
             )}</For>
           </div>
         </div>
+        <Show when={hasAgents()}>
+          <div class="search-note" data-testid="search-agents-note">Agents' steps are not searched.</div>
+        </Show>
         <Show when={tip()}>{t => (
           <div class="search-tip" data-testid="search-tip">
             <div class="tip-text"><strong>{t().title}</strong>{t().text}</div>

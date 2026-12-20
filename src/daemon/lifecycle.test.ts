@@ -246,3 +246,34 @@ describe('2.5 upgrade', () => {
     expect(readInfo(dir)!.pid).toBe(pidB)
   })
 })
+
+describe('subagent-view 4.4 agents across a daemon restart', () => {
+  it('after a restart with no push the agent is unknown and index.agents.running is 0; a push restores running', async () => {
+    const sessions = path.join(dir, 'sessions')
+    const run = async (name: string) => {
+      const d = await createDaemon({ runDir: path.join(dir, name), version: '1.0.0', idleMs: 60000 })
+      daemons.push(d)
+      const routes = registerRoutes(d, { store: new SessionStore({ root: sessions }), webRoot: dir })
+      const api = async (p: string) => {
+        const r = await get(d.port, p, { cookie: `mdpk_${d.port}=${d.token}` })
+        return JSON.parse(r.body)
+      }
+      return { d, routes, api, sock: (m: string, p: string, b?: unknown) => sockRequest(sockPathOf(d.runDir), m, p, b) }
+    }
+    const one = await run('r1')
+    await one.sock('POST', '/ingest', { session: 's1', base: 0, from: 0, messages: [{ role: 'user', text: 'go', toolUses: [] }, { role: 'assistant', text: 'ok', toolUses: [] }] })
+    const info = { call: 'toolu_A', type: 'Explore', description: 'find', background: true, kind: 'subagent', status: 'running', startedAt: 1 }
+    expect((await one.sock('POST', '/ingest/agent', { session: 's1', agent: 'a1', base: 0, from: 0, messages: [], info })).json).toMatchObject({ status: 200 })
+    expect((await one.api('/api/s/s1/index')).agents).toEqual({ total: 1, running: 1 })
+    one.routes.close(); await one.d.close()
+
+    const two = await run('r2') // a new daemon on the same store: its mod has not pushed
+    expect((await two.api('/api/s/s1/index')).agents).toEqual({ total: 1, running: 0 })
+    expect((await two.api('/api/s/s1/agents')).agents.map((a: { status: string }) => a.status)).toEqual(['unknown'])
+    expect((await two.api('/api/s/s1/a/a1')).status).toBe('unknown')
+    await two.sock('POST', '/ingest/agent', { session: 's1', agent: 'a1', base: 0, from: 0, messages: [], info: { status: 'running' } })
+    expect((await two.api('/api/s/s1/index')).agents).toEqual({ total: 1, running: 1 })
+    expect((await two.api('/api/s/s1/agents')).agents.map((a: { status: string }) => a.status)).toEqual(['running'])
+    two.routes.close()
+  })
+})

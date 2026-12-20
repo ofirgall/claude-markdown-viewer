@@ -1,0 +1,191 @@
+/* subagent-view: agent rows and their steps, the agent view, the agents list and the running indicator (agents/). Every rule starts at
+   an .agent-*, .agents-* or .ag-* class (U17); the tokens (--agent-rule, --ag-*) are in styles/base.css for both themes. */
+
+/* ---- the row (U1, U14): one line, the height of a tool-call row */
+.agent-call{margin:.35em 0 .8em;border:1px solid var(--stroke);border-radius:8px;background:color-mix(in srgb,var(--panel) 60%,transparent)}
+.agent-call .agent-call{margin:.3em 0 .5em}
+.ag-row{display:flex;align-items:center;gap:.5em;width:100%;box-sizing:border-box;padding:.3em .8em;border:0;border-radius:8px;background:none;color:var(--fg-muted);
+  font:inherit;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.72em;text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden}
+.ag-row:hover{background:var(--badge-bg)}
+.ag-row:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.ag-caret{flex:none;width:.8em;color:var(--fg-muted)}
+.ag-kind{flex:none;font-weight:600;color:var(--fg)}
+.ag-type{flex:none;padding:0 .35em;border:1px solid var(--stroke);border-radius:4px;color:var(--fg-muted);font-size:.95em}
+.ag-desc{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--fg)}
+.ag-right{flex:none;display:flex;align-items:center;gap:.7em;margin-left:auto}
+.ag-mark{padding:0 .35em;border-radius:4px;background:var(--badge-bg);color:var(--fg-muted);font-size:.9em}
+.ag-model{color:var(--fg-muted)}
+.ag-status{display:inline-flex;align-items:center;gap:.3em;font-variant-numeric:tabular-nums}
+.ag-time{color:var(--fg-muted)}
+.ag-glyph{display:inline-block;width:.9em;text-align:center}
+.ag-run .ag-word{color:var(--ag-run)}.ag-ok .ag-word,.ag-ok .ag-glyph{color:var(--ag-ok)}.ag-stop .ag-word,.ag-stop .ag-glyph{color:var(--ag-stop)}
+.ag-fail .ag-word,.ag-fail .ag-glyph{color:var(--ag-fail)}.ag-idle .ag-word,.ag-idle .ag-glyph{color:var(--ag-idle)}.ag-unknown .ag-word,.ag-unknown .ag-glyph{color:var(--ag-idle)}
+.ag-spin{flex:none;box-sizing:border-box;width:.8rem;height:.8rem;border:2px solid var(--stroke);border-top-color:var(--ag-run);border-radius:50%;animation:working-spin .8s linear infinite}
+@media (prefers-reduced-motion:reduce){.ag-spin{animation:none;border:0;width:.45rem;height:.45rem;margin:0 .175rem;background:var(--ag-run)}}
+.agent-call.deep .ag-caret{font-weight:700}
+.agent-call.ag-jumped{box-shadow:0 0 0 2px var(--accent);animation:ag-jump 1.2s ease-out}
+@keyframes ag-jump{0%{background:color-mix(in srgb,var(--accent) 22%,transparent)}100%{background:color-mix(in srgb,var(--panel) 60%,transparent)}}
+@media (prefers-reduced-motion:reduce){.agent-call.ag-jumped{animation:none}}
+
+/* ---- open: the action bar, the runs, the raw task and report; each level a block with a left rule (design "Look") */
+.ag-body{margin:0 .5em .5em .9em;padding:.2em .2em .3em 14px;border-left:2px solid var(--agent-rule);font-size:.92em}
+.ag-body .ag-body{font-size:1em}
+.ag-actions{display:flex;flex-wrap:wrap;align-items:center;gap:.4em;margin:.25em 0 .4em}
+.ag-act{padding:.12em .6em;border:1px solid var(--stroke);border-radius:6px;background:none;color:var(--fg-muted);font:inherit;font-size:.78rem;cursor:pointer}
+.ag-act:hover:not(:disabled){color:var(--fg);background:var(--badge-bg)}
+.ag-act:disabled{opacity:.55;cursor:default}
+.ag-act-gap{flex:0 0 .8em}
+.ag-note{padding:.3em 0;font-size:.82rem;color:var(--fg-muted)}
+.ag-link{font:inherit;color:var(--link);background:none;border:0;padding:0;cursor:pointer;text-decoration:underline}
+.ag-runblock{margin:.2em 0}
+.ag-run-head{display:flex;align-items:baseline;gap:.2em;width:100%;padding:.2em .3em;border:0;border-radius:6px;background:none;color:var(--fg-muted);
+  font:inherit;font-size:.8rem;text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ag-run-head:hover{background:var(--badge-bg)}
+.ag-run-line{overflow:hidden;text-overflow:ellipsis}
+.ag-run-n{flex:none}
+.ag-task{position:relative;margin:.2em 0 .6em;padding:.45em .8em;border-radius:8px;background:var(--user-bg)}
+.ag-task .md>:last-child,.ag-task .prompt-body>.prompt-text:last-child{margin-bottom:0}
+.ag-task .md.prompt-text{white-space:normal}
+.ag-task .md-block:last-child>:last-child{margin-bottom:0}
+.ag-task.collapsed .prompt-body{max-height:var(--prompt-cut);overflow:hidden}
+.ag-earlier{display:block;margin:.1em 0 .5em;padding:.2em .6em;border:1px dashed var(--stroke);border-radius:6px;background:none;color:var(--link);font:inherit;font-size:.8rem;cursor:pointer}
+.ag-steps>.assistant-msg{margin-bottom:.6em}
+.ag-raw{margin-top:.4em}
+
+/* ---- the agent view (U5): an overlay under the header, as the file view and the review; the composer stays visible below it */
+.agent-view{position:fixed;left:0;right:0;top:var(--header-h);bottom:0;z-index:13;overflow-y:auto;overscroll-behavior:contain;background:var(--bg);
+  padding-bottom:calc(var(--composer-h,0px) + var(--status-h,0px) + var(--ask-h,0px) + 4rem);box-sizing:border-box;scrollbar-width:thin;scrollbar-color:var(--scroll-thumb) transparent;
+  animation:ag-fade .12s ease-out}
+.agent-view[hidden]{display:none}
+@keyframes ag-fade{from{opacity:0}to{opacity:1}}
+@media (prefers-reduced-motion:reduce){.agent-view{animation:none}}
+body.agents-open .agent-view{right:min(360px,92vw)}
+body.agent-open .new-pill,body.agent-open .turn-counter{display:none}
+.av-bar{position:sticky;top:0;z-index:3;padding:.4rem 1rem .45rem;background:var(--bg);border-bottom:1px solid var(--stroke)}
+.av-row{display:flex;align-items:center;gap:.7rem;min-width:0}
+.av-meta{flex-wrap:wrap;gap:.4rem .8rem;margin-top:.3rem;font-size:.8rem;color:var(--fg-muted)}
+.av-meta .ag-actions{margin:0 0 0 auto}
+.av-back{flex:none;max-width:16rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.av-title{flex:1;min-width:0;margin:0;display:flex;align-items:center;gap:.5rem;font-size:1rem;font-weight:600;outline:none}
+.av-desc{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.av-content{max-width:calc(100vw * var(--w));margin:0 auto;padding:1rem 2rem 2rem}
+.av-latest{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(1.3rem + var(--composer-h,0px) + var(--status-h,0px) + var(--ask-h,0px));z-index:16;
+  padding:.35rem .9rem;border:0;border-radius:999px;background:var(--accent);color:#fff;font:inherit;font-size:.82rem;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.3)}
+
+/* ---- the agents list (U7): the files panel's slot, no hover peek */
+.agents-panel{position:fixed;right:0;top:var(--header-h);bottom:0;width:min(360px,92vw);z-index:12;overflow-y:auto;overscroll-behavior:contain;
+  background:var(--panel);border-left:1px solid var(--stroke);transform:translateX(100%);visibility:hidden;transition:transform .16s,visibility 0s linear .16s;
+  scrollbar-width:thin;scrollbar-color:var(--scroll-thumb) transparent;padding-bottom:calc(var(--composer-h,0px) + var(--status-h,0px))}
+.agents-panel.open{transform:none;visibility:visible;transition-delay:0s}
+@media (prefers-reduced-motion:reduce){.agents-panel{transition:none}}
+/* the open list takes the right slot (live check bug 8): the conversation's column ends at its left edge, as body.turns-open does on the
+   left, and the turn counter sits left of it instead of over it. The phone's list is a bottom sheet: nothing moves there. */
+body.agents-open:not(.layout-phone) #content{max-width:calc((100vw - min(360px,92vw)) * var(--w));margin-left:calc((100vw - min(360px,92vw)) * (1 - var(--w)) / 2);margin-right:min(360px,92vw)}
+body.agents-open.turns-open:not(.layout-phone) #content{max-width:calc((100vw - 280px - min(360px,92vw)) * var(--w));margin-left:calc(280px + (100vw - 280px - min(360px,92vw)) * (1 - var(--w)) / 2)}
+body.agents-open:not(.layout-phone) .turn-counter{right:calc(min(360px,92vw) + 1rem)}
+.ag-head{display:flex;gap:.5rem;align-items:center;padding:.6rem .7rem .4rem;position:sticky;top:0;background:var(--panel);z-index:1}
+.ag-title{font-size:.78rem;font-weight:600;color:var(--fg-muted)}
+.ag-running-n{flex:1;font-size:.72rem;color:var(--ag-run)}
+.ag-head .fp-btn{margin-left:auto}
+.ag-group-title{margin:.5rem .9rem .2rem;font-size:.7rem;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--fg-muted)}
+.ag-count{font-weight:400}
+.ag-list{list-style:none;margin:0;padding:0 .4rem}
+.ag-list.ag-nested{padding:0 0 0 14px}
+.ag-entry{display:flex;flex-direction:column;border-radius:7px}
+.ag-entry-body{display:flex;flex-direction:column;gap:.15rem;width:100%;box-sizing:border-box;padding:.4rem .55rem;border:0;border-radius:7px;background:none;color:var(--fg);font:inherit;text-align:left}
+button.ag-entry-body{cursor:pointer}
+button.ag-entry-body:hover{background:rgba(127,127,127,.1)}
+button.ag-entry-body:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.ag-e1{display:flex;align-items:center;gap:.45rem;min-width:0;font-size:.8rem}
+.ag-e1 .ag-desc{white-space:nowrap}
+.ag-e1 .ag-status,.ag-e1 .ag-type{flex:none;white-space:nowrap}
+.ag-e2{display:flex;flex-wrap:wrap;gap:.15rem .6rem;font-size:.7rem;color:var(--fg-muted)}
+.ag-in{font-style:italic}
+.ag-entry .ag-actions{margin:0 .55rem .35rem}
+.ag-entry.status-only .ag-entry-body{cursor:default}
+
+/* ---- the running indicator (U8): a pill above the bottom bars, at the left */
+.agents-chip{position:fixed;left:1rem;bottom:calc(.9rem + var(--composer-h,0px) + var(--ask-h,0px) + var(--status-h,0px));z-index:15;box-sizing:border-box;height:28px;
+  display:inline-flex;align-items:center;gap:.45rem;padding:0 .75rem;border:1px solid var(--stroke);border-radius:999px;background:var(--panel);color:var(--fg-muted);
+  font:inherit;font-size:.78rem;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.2)}
+.agents-chip:hover{color:var(--fg)}
+.agents-chip[aria-expanded="true"]{border-color:var(--accent);color:var(--accent)}
+body.turns-open .agents-chip{left:calc(280px + 1rem)}
+body.agent-open .agents-chip{display:none}
+
+/* ---- the header's button */
+.agents-btn span[aria-hidden]{margin-right:.25rem}
+
+/* ---- Stop (U9): a danger outline, last in the bar; "Stopping…" while it waits; the result or the failure next to it */
+.ag-stop-wrap{display:inline-flex;align-items:center;flex-wrap:wrap;gap:.4em}
+.ag-act.ag-stop{color:var(--err-fg);border-color:var(--err-border)}
+.ag-act.ag-stop:hover:not(:disabled){color:var(--err-fg);background:var(--err-bg)}
+.ag-act.ag-stop:disabled{opacity:1;color:var(--fg-muted);border-color:var(--stroke)}
+.ag-stop-note{font-size:.78rem;color:var(--fg-muted)}
+.ag-stop-note.ag-stop-err{color:var(--err-fg)}
+.ag-confirm h2{color:var(--fg)}
+.ag-confirm .ctl-confirm-session{overflow-wrap:anywhere}
+
+/* ---- a notice turn's prompt (U10): an event line, not the person's bubble; the agent mark in the sticky bar and the turns list */
+.ag-notice-mark{flex:none;display:inline-block;margin-right:.3em;color:var(--ag-run);font-weight:600}
+.user-prompt.ag-notice{padding:.55em .9em;background:none;border:1px dashed var(--stroke);color:var(--fg)}
+.user-prompt.ag-notice::before{content:none}
+.ag-np-line{display:flex;align-items:center;flex-wrap:wrap;gap:.25em .6em;min-width:0}
+.ag-np-line .ag-notice-mark{margin-right:0}
+.ag-np-label{flex:1 1 12em;min-width:0;font-weight:600;overflow-wrap:anywhere}
+.ag-np-time{color:var(--fg-muted);font-size:.85em;font-variant-numeric:tabular-nums}
+.ag-np-text{margin-top:.4em;font-size:.92em;color:var(--fg)}
+.ag-np-text .md>:last-child{margin-bottom:0}
+.ag-np-text.collapsed .prompt-body{max-height:var(--prompt-cut);overflow:hidden}
+.ag-notice-failed{border-color:var(--err-border)}
+
+/* ======== the phone (U3, U6, U7, U8, design "Look"): the same parts, sized for a 375 px screen and touch ======== */
+/* rows: two lines (the type and the status, then the description), at least 44 px; one inline level, 10 px in all */
+body.layout-phone .ag-row{flex-wrap:wrap;row-gap:.1em;min-height:44px;padding:.35em .6em;font-size:.78rem;white-space:nowrap}
+body.layout-phone .ag-row .ag-kind,body.layout-phone .ag-row .ag-model,body.layout-phone .ag-row .ag-mark{display:none}
+body.layout-phone .ag-row .ag-right{order:2;margin-left:auto}
+body.layout-phone .ag-row .ag-desc{order:3;flex:1 0 100%;max-width:100%;padding-left:calc(.8em + .5em)}
+body.layout-phone .ag-type{min-width:0;overflow:hidden;text-overflow:ellipsis}
+body.layout-phone .ag-body{margin:0 0 .5em 0;padding:.2em 0 .3em 7px}
+body.layout-phone .ag-body .agent-call{margin:.3em 0}
+body.layout-phone .ag-actions{gap:.35rem}
+body.layout-phone .ag-act{min-height:44px;min-width:44px;padding:0 .8rem;font-size:.82rem}
+body.layout-phone .ag-earlier{min-height:44px;width:100%}
+body.layout-phone .ag-run-head{min-height:44px}
+
+/* the agent sheet (U6): full screen at z-index 40, above the composer and the list sheets, below the ask's sheet (50) */
+body.layout-phone .agent-view{top:0;height:100dvh;z-index:40;padding-bottom:calc(var(--ask-h,0px) + env(safe-area-inset-bottom) + 3rem);animation:ag-sheet .16s ease-out}
+@keyframes ag-sheet{from{transform:translateY(30%);opacity:.6}}
+@media (prefers-reduced-motion:reduce){body.layout-phone .agent-view{animation:none}}
+body.layout-phone.agent-open .composer,body.layout-phone.agent-open .new-pill,body.layout-phone.agent-open .agents-chip,body.layout-phone.agent-open .status-strip{display:none}
+body.layout-phone.agent-open .ask-banner{bottom:0;z-index:41}
+body.layout-phone.agent-open .agents-panel{display:none}
+.av-phone{padding:.15rem .4rem .3rem;padding-top:max(.15rem,env(safe-area-inset-top))}
+.av-phone .av-row{gap:.3rem}
+.av-phone .av-title{font-size:.9rem;overflow:hidden}
+.av-back-ph,.av-more{flex:none;width:44px;height:44px;border:0;border-radius:8px;background:none;color:var(--link);font:inherit;font-size:1.5rem;line-height:1;cursor:pointer}
+.av-more{color:var(--fg);font-size:1.2rem}
+.av-phone .av-meta{margin-top:0;min-height:44px;flex-wrap:nowrap;padding-left:.4rem}
+.av-spacer{flex:1}
+.av-menu{position:absolute;right:.5rem;top:calc(100% - .2rem);z-index:4;display:flex;flex-direction:column;gap:.2rem;padding:.3rem;background:var(--panel);
+  border:1px solid var(--stroke);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+.av-menu .ag-act{text-align:left}
+body.layout-phone .av-content{max-width:none;padding:.6rem .8rem 2rem}
+body.layout-phone .av-latest{bottom:calc(1.3rem + var(--ask-h,0px) + env(safe-area-inset-bottom))}
+
+/* the agents list (U7): the files sheet's form over the shared backdrop; entries at least 56 px; Stop a 44 px control of its own */
+body.layout-phone .agents-panel{left:0;right:0;top:auto;bottom:0;width:auto;max-height:72vh;z-index:30;border-left:0;border-top:1px solid var(--stroke);
+  border-radius:14px 14px 0 0;box-shadow:0 -12px 28px -16px rgba(0,0,0,.6);transform:translateY(100%);padding-bottom:env(safe-area-inset-bottom)}
+body.layout-phone .agents-panel.open{transform:none}
+body.layout-phone .ag-head .fp-btn{min-height:44px;padding:0 .9rem}
+body.layout-phone .ag-entry{flex-direction:row;align-items:center}
+body.layout-phone .ag-entry-body{flex:1 1 auto;min-width:0;min-height:56px;justify-content:center;padding:.45rem .6rem}
+body.layout-phone .ag-entry .ag-actions{flex:none;margin:0 .3rem 0 8px;flex-wrap:nowrap}
+body.layout-phone .ag-entry [data-testid=agent-show-call],body.layout-phone .ag-entry [data-testid=agent-changes],body.layout-phone .ag-entry .ag-act-gap{display:none}
+body.layout-phone .ag-entry .ag-stop-wrap{flex-direction:column;align-items:flex-end;max-width:9rem}
+body.layout-phone .ag-e1 .ag-desc{overflow:hidden;text-overflow:ellipsis}
+
+/* the indicator (U8): the same pill with a 44 px target; it gives way to a file, the review and the agent sheet */
+body.layout-phone .agents-chip{bottom:calc(.9rem + var(--composer-h,0px) + var(--ask-h,0px) + var(--status-h,0px) + var(--kb,0px));left:.8rem}
+body.layout-phone .agents-chip::before{content:'';position:absolute;left:0;right:0;top:-8px;bottom:-8px}
+body.layout-phone.file-open .agents-chip,body.layout-phone.review-open .agents-chip{display:none}

@@ -6,11 +6,13 @@
  * `/health` and the output of `mdp daemon --ensure`.
  */
 export interface Protocol { major: number; minor: number }
-export const PROTOCOL: Protocol = { major: 1, minor: 4 }
+export const PROTOCOL: Protocol = { major: 1, minor: 5 }
 /** protocol minor from which the change routes (`changes/t/<n>`, `changes/file`, `git`, `git/file`) and the `worktree` event exist (change-review D10) */
 export const CHANGES_MINOR = 3
 /** protocol minor from which the index carries `status` and the `status` event exists (session-status D6) */
 export const STATUS_MINOR = 4
+/** protocol minor from which the index carries `agents`, the agent routes (`agents`, `a/<id>`, `a/<id>/r/<k>`, `agents/<id>/stop`) and the `agent` / `agents` events exist (subagent-view D11). A page detects the feature by `index.agents`, not by this number */
+export const AGENTS_MINOR = 5
 
 export type AskKind = 'question' | 'plan' | 'permission' | 'elicitation'
 /** open: waiting; delivering: an answer was handed to the mod (the mod will report done); closed: ended. */

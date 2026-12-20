@@ -13,7 +13,7 @@ export function StopButton(p: { phone?: boolean; isMac: boolean }) {
     <Show when={showStop()}>
     <Show when={p.phone} fallback={
       <button type="button" class="btn btn-text composer-btn composer-stop" data-testid="composer-stop" disabled={stopping()} aria-busy={stopping() ? 'true' : undefined}
-        title={`Stop Claude's turn (${STOP_KEY(p.isMac)})`} onMouseDown={keep} onClick={() => void stop()}>
+        title={`Stop Claude's turn (${STOP_KEY(p.isMac)}). A subagent Claude is waiting for stops with it; background agents keep running.`} onMouseDown={keep} onClick={() => void stop()}>
         <StopIcon /><span>{stopping() ? 'Stopping…' : 'Stop'}</span><Show when={!stopping()}><kbd>{STOP_KEY(p.isMac)}</kbd></Show>
       </button>
     }>

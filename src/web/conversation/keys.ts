@@ -10,6 +10,8 @@ import { appRoot, currentTurn, openFile, overlayOpen, searchOpen, setStatusOpen,
 import { barBottom, headerH, LINE, sectionEl, START_GAP } from './viewport'
 import { canControl, controlsOpen, openControl, showStop, stop } from './controls/state'
 import { canReview, openReview, reviewOpen } from './review/state'
+import { agentOpen, agentsListOpen, closeAgentsList, confirmOpen, setAgentsListOpen } from './agents/state'
+import { focusFirstEntry } from './agents/AgentsPanel'
 
 /** Stop Claude's turn: Cmd+. (Mac) or Ctrl+. (composer-controls U3; one place to change it). */
 export const isStopKey = (e: KeyboardEvent): boolean => e.key === '.' && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey
@@ -122,17 +124,30 @@ const isTextField = (t: EventTarget | null): boolean => {
 const isButtonLike = (t: EventTarget | null): boolean =>
   t instanceof HTMLElement && (/^(BUTTON|SUMMARY|A)$/.test(t.tagName) || (t.tagName === 'INPUT' && /^(checkbox|radio)$/.test((t as HTMLInputElement).type)))
 
+/** `A`: the agents list, with the focus moved into it when it opens (subagent-view "Keys"). */
+function toggleAgentsByKey(): void {
+  if (agentsListOpen()) return closeAgentsList()
+  setAgentsListOpen(true)
+  focusFirstEntry()
+}
+
 /** Installs the keymap; returns its disposer. */
 export function installKeys(session: Session): () => void {
   const onDown = (e: KeyboardEvent) => {
     if (e.isComposing || overlayOpen()) return // the full-screen diagram owns ←/→/Esc
     if (formOpen()) return // an ask form is open: it owns the keys (asks/AskLayer.tsx)
     if (controlsOpen()) return // a control picker or the mode confirmation is open: it owns the keys (controls/Surface.tsx)
+    if (confirmOpen()) return // the agent stop confirmation owns the keys (agents/StopAgent.tsx)
     // Cmd/Ctrl+. stops the turn from anywhere on the page (the composer handles its own, keeping its focus); nothing when no Stop shows
     if (isStopKey(e)) { e.preventDefault(); if (showStop()) void stop(); return }
     if (reviewOpen()) { // the review (review/keys.ts) owns its keys; only the content width stays the page's
       if (e.ctrlKey || e.metaKey || e.altKey || isTextField(e.target)) return
       if (e.key === 'w' && !e.repeat) { e.preventDefault(); cycleWidth() }
+      return
+    }
+    if (agentOpen()) { // the agent view (agents/AgentView.tsx) owns Esc and the scrolling keys; only the width and the agents list stay the page's
+      if (e.ctrlKey || e.metaKey || e.altKey || isTextField(e.target)) return
+      if (e.key === 'w' && !e.repeat) { e.preventDefault(); cycleWidth() } else if (e.key === 'A' && !e.repeat && session.agents.on()) { e.preventDefault(); toggleAgentsByKey() }
       return
     }
     if (openFile()) { // the file view (FileView.tsx) owns Esc and the scrolling keys; the conversation keymap and search are off
@@ -185,9 +200,10 @@ export function installKeys(session: Session): () => void {
       case '[': eat(); if (once) void stepBlock(session.state.index?.turns ?? [], 'code', -1); break
       case '}': eat(); if (once) void stepBlock(session.state.index?.turns ?? [], 'diagram', 1); break
       case '{': eat(); if (once) void stepBlock(session.state.index?.turns ?? [], 'diagram', -1); break
+      case 'A': if (once && session.agents.on()) { eat(); toggleAgentsByKey() } break
       case 's': if (once && session.state.sessionStatus) { eat(); setStatusOpen(!statusOpen()) } break
       // the status details close before the search does (the panel handles its own Escape while it has the focus)
-      case 'Escape': if (statusOpen()) { eat(); setStatusOpen(false) } else if (searchOpen()) { eat(); closeSearch() } break
+      case 'Escape': if (statusOpen()) { eat(); setStatusOpen(false) } else if (searchOpen()) { eat(); closeSearch() } else if (agentsListOpen()) { eat(); closeAgentsList() } break
     }
   }
   const onUp = (e: KeyboardEvent) => { if (e.key === 'j' || e.key === 'k') releaseHold(e.key) }

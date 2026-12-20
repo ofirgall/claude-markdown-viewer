@@ -26,7 +26,7 @@ export type ControlReply =
   | { ok: true; result: Extract<ControlRelayResult, { ok: true }>['result']; state?: ControlsState }
   | { ok: false; error: { code: ControlErrorCode; message?: string }; state?: ControlsState }
 
-const OPS: readonly string[] = ['stop', 'mode', 'model', 'effort', 'thinking', 'commands'] satisfies ControlOp[]
+const OPS: readonly string[] = ['stop', 'stop-agent', 'mode', 'model', 'effort', 'thinking', 'commands'] satisfies ControlOp[]
 
 export interface ControlDeps {
   /** POST a JSON body to the daemon's socket; resolves the status, throws when unreachable */

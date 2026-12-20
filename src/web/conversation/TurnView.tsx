@@ -1,5 +1,5 @@
-import { Index, Match, Show, Switch, createEffect, createSignal, onCleanup, onMount } from 'solid-js'
-import type { IndexTurn, Item, Turn } from '../../shared/model'
+import { Index, Match, Show, Switch, createEffect, createSignal, onCleanup, onMount, type JSX } from 'solid-js'
+import type { Attachment, IndexTurn, Item, Turn } from '../../shared/model'
 import type { Session } from './data/session'
 import { Md } from './Md'
 import { ToolGroup } from './ToolCalls'
@@ -7,9 +7,11 @@ import { PromptAttachments } from './attachments/PromptAttachments'
 import { PaperclipGlyph } from './attachments/glyphs'
 import { TurnChanges } from './review/TurnChanges'
 import { canReview } from './review/state'
+import type { InlineCtx } from './review/InlineDiff'
+import { NoticeMark, NoticePrompt } from './agents/NoticePrompt'
 
-/** Prompts the reader opened ("Show less" closes them again): kept while the page is open, keyed by turn number. */
-const openPrompts = new Set<number>()
+/** Prompts the reader opened ("Show less" closes them again): kept while the page is open, keyed `t:<n>` or `a:<agent>/<k>`. */
+const openPrompts = new Set<string>()
 
 /** The distance from the top of `box` to the bottom of its fourth rendered line of text, or null when it has four lines or fewer. */
 export function fourthLineBottom(box: HTMLElement): number | null {
@@ -29,9 +31,16 @@ export function fourthLineBottom(box: HTMLElement): number | null {
   return Math.ceil(lines[3]!.bottom - top)
 }
 
-function UserPrompt(p: { n: number; entry: IndexTurn; turn: Turn | undefined; onSettled: () => void }) {
+/**
+ * A prompt's box, collapsed after four lines with "Read more" (the reader's choice kept while the page is open, by `key`: `t:<n>` for a
+ * turn, `a:<agent>/<k>` for an agent's run). `md` is the prompt's Markdown once known, `fallback` the plain text shown until then.
+ */
+export function PromptBox(p: {
+  key: string; md: string | undefined; fallback?: string; class: string; classList?: Record<string, boolean>; testid?: string
+  onSettled?: () => void; children?: JSX.Element
+}) {
   const [cut, setCut] = createSignal<number | null>(null)
-  const [open, setOpen] = createSignal(openPrompts.has(p.n))
+  const [open, setOpen] = createSignal(openPrompts.has(p.key))
   let box!: HTMLDivElement
   let raf = 0
   let measured = false
@@ -39,7 +48,7 @@ function UserPrompt(p: { n: number; entry: IndexTurn; turn: Turn | undefined; on
     cancelAnimationFrame(raf)
     raf = requestAnimationFrame(() => { measured = true; setCut(fourthLineBottom(box)) })
   }
-  const settled = () => { measure(); p.onSettled() }
+  const settled = () => { measure(); p.onSettled?.() }
   onMount(() => {
     let w = 0
     const ro = new ResizeObserver(es => {
@@ -52,21 +61,30 @@ function UserPrompt(p: { n: number; entry: IndexTurn; turn: Turn | undefined; on
   })
   const toggle = () => {
     const next = !open()
-    if (next) openPrompts.add(p.n); else openPrompts.delete(p.n)
+    if (next) openPrompts.add(p.key); else openPrompts.delete(p.key)
     setOpen(next)
   }
   return (
-    <div class="user-prompt" classList={{ collapsed: cut() !== null && !open(), expandable: cut() !== null, 'no-text': !!p.turn?.attachments && !p.turn.prompt }} data-testid="user-prompt">
+    <div class={p.class} classList={{ collapsed: cut() !== null && !open(), expandable: cut() !== null, ...p.classList }} data-testid={p.testid}>
       <div ref={box} class="prompt-body" style={{ '--prompt-cut': cut() === null ? undefined : `${cut()}px` }}>
-        <Show when={p.turn} fallback={<div class="prompt-text">{p.entry.prompt}</div>}>
-          {t => <Md class="prompt-text" text={t().prompt} onSettled={settled} />}
+        <Show when={p.md !== undefined} fallback={<div class="prompt-text">{p.fallback}</div>}>
+          <Md class="prompt-text" text={p.md!} onSettled={settled} />
         </Show>
       </div>
       <Show when={cut() !== null}>
         <button type="button" class="prompt-more" data-testid="prompt-more" aria-expanded={open()} onClick={toggle}>{open() ? 'Show less' : 'Read more'}</button>
       </Show>
-      <Show when={p.turn?.attachments}>{a => <PromptAttachments attachments={a()} />}</Show>
+      {p.children}
     </div>
+  )
+}
+
+function UserPrompt(p: { n: number; entry: IndexTurn; turn: Turn | undefined; onSettled: () => void }) {
+  return (
+    <PromptBox key={`t:${p.n}`} md={p.turn?.prompt} fallback={p.entry.prompt} class="user-prompt" classList={{ 'no-text': !!p.turn?.attachments && !p.turn.prompt }}
+      testid="user-prompt" onSettled={p.onSettled}>
+      <Show when={p.turn?.attachments}>{a => <PromptAttachments attachments={a()} />}</Show>
+    </PromptBox>
   )
 }
 
@@ -76,6 +94,30 @@ export function AttCount(p: { n: number | undefined }) {
     <Show when={p.n}>
       {n => <span class="att-count" data-testid="att-count" role="img" aria-label={`${n()} attachment${n() === 1 ? '' : 's'}`} title={`${n()} attachment${n() === 1 ? '' : 's'}`}><PaperclipGlyph />{n() > 1 ? n() : ''}</span>}
     </Show>
+  )
+}
+
+/**
+ * A turn's (or an agent run's) items: Markdown for text, a tool group (with agent rows, U1) for tools. `onText` gives each text item's
+ * settle callback (the turn's readiness); `from` hides the items before it (an agent run's window of latest steps, U4) while keeping
+ * the DOM of those after it; `depth` is the agents' nesting level (U3).
+ */
+export function ItemsView(p: {
+  session: Session; items: Item[]; attachments?: Attachment[]; review?: InlineCtx; onText?: () => () => void; from?: number; depth?: number
+}) {
+  return (
+    <Index each={p.items}>{(item: () => Item, i) => (
+      <Show when={i >= (p.from ?? 0)}>
+        <Switch>
+          <Match when={item().kind === 'text'}>
+            <div class="assistant-msg"><Md text={(item() as Extract<Item, { kind: 'text' }>).md} onSettled={p.onText?.()} /></div>
+          </Match>
+          <Match when={item().kind === 'tools'}>
+            <ToolGroup session={p.session.id} sess={p.session} depth={p.depth ?? 0} calls={(item() as Extract<Item, { kind: 'tools' }>).calls} attachments={p.attachments} review={p.review} />
+          </Match>
+        </Switch>
+      </Show>
+    )}</Index>
   )
 }
 
@@ -106,22 +148,16 @@ export function TurnView(p: { session: Session; entry: IndexTurn; onReady: () =>
     <>
       <div class="sticky-prompt" data-testid="sticky-prompt" title="Back to the start of this turn" onClick={p.onBar}>
         <span class="sp-n">{p.entry.n}</span>
+        <Show when={p.entry.agent}><NoticeMark /></Show>
         <span class="sp-text" data-testid="sticky-text">{p.entry.prompt}</span>
         <AttCount n={p.entry.attachments} />
       </div>
-      <UserPrompt n={p.entry.n} entry={p.entry} turn={turn()} onSettled={once()} />
+      <Show when={p.entry.agent || turn()?.notice} fallback={<UserPrompt n={p.entry.n} entry={p.entry} turn={turn()} onSettled={once()} />}>
+        <NoticePrompt session={p.session} n={p.entry.n} entry={p.entry} turn={turn()} onSettled={once()} />
+      </Show>
       <div class="turn-items">
         <Show when={!turn()}><div class="turn-skeleton" aria-hidden="true"><i /><i /><i style={{ width: '60%' }} /></div></Show>
-        <Index each={turn()?.items ?? []}>{(item: () => Item) => (
-          <Switch>
-            <Match when={item().kind === 'text'}>
-              <div class="assistant-msg"><Md text={(item() as Extract<Item, { kind: 'text' }>).md} onSettled={once()} /></div>
-            </Match>
-            <Match when={item().kind === 'tools'}>
-              <ToolGroup session={p.session.id} calls={(item() as Extract<Item, { kind: 'tools' }>).calls} attachments={turn()?.attachments} review={review()} />
-            </Match>
-          </Switch>
-        )}</Index>
+        <ItemsView session={p.session} items={turn()?.items ?? []} attachments={turn()?.attachments} review={review()} onText={once} />
       </div>
       <Show when={turn()}>{t => <TurnChanges session={p.session} n={p.entry.n} turn={t()} />}</Show>
     </>

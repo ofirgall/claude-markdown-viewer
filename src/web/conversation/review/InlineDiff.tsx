@@ -21,6 +21,10 @@ export interface InlineCtx {
   n: number
   rev?: number
   workspace?: string
+  /** the call is in this agent's steps (subagent-view U16): the fallback is the agent's changes, and the review opens on its part */
+  agent?: string
+  /** the agent's rev, when it is sealed */
+  agentRev?: number
 }
 
 interface Loaded { path: string; edit: EditEntry; hunks: Hunk[] }
@@ -52,7 +56,10 @@ const isChange = (v: unknown): v is EditChange => {
 export function InlineDiff(p: { session: string; call: Call; ctx: InlineCtx }) {
   const transport = useTransport()
   const fromTurn = async (): Promise<Answer> => {
-    const r = await changesFor(transport).turnChanges(p.ctx.n, p.ctx.rev)
+    const c = changesFor(transport)
+    const r = p.ctx.agent
+      ? await c.agentChanges(p.ctx.agent, p.ctx.agentRev).then(x => (x.ok ? { ok: true as const, data: { files: x.data.runs.flatMap(r => r.files) } } : x))
+      : await c.turnChanges(p.ctx.n, p.ctx.rev)
     if (!r.ok) return { ok: false, why: r.kind === 'unavailable' ? 'The diff is not available through this app version.' : 'The diff could not be loaded.' }
     for (const f of r.data.files) {
       const e = f.edits.find(x => x.call === p.call.id)
@@ -77,7 +84,7 @@ export function InlineDiff(p: { session: string; call: Call; ctx: InlineCtx }) {
   })
   const shown = createMemo(() => { const a = answer(); return a?.ok ? cutHunks(a.v.hunks, INLINE_LINES) : null })
   const path = () => { const a = answer(); return a ? (a.ok ? a.v.path : a.path) : undefined }
-  const open = () => openReview({ scope: `t:${p.ctx.n}`, ...(path() ? { path: path() } : {}), call: p.call.id })
+  const open = () => openReview({ scope: `t:${p.ctx.n}`, ...(path() ? { path: path() } : {}), call: p.call.id, ...(p.ctx.agent ? { agent: p.ctx.agent } : {}) })
   const openBtn = (label = 'Open in review') => (
     <button type="button" class="call-review" data-testid="call-open-review" title={path() ? `Review ${relPath(p.ctx.workspace, path()!)} in this turn's changes` : 'Review this turn\'s changes'} onClick={open}>{label}</button>
   )

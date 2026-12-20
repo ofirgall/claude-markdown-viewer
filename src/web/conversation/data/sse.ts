@@ -50,7 +50,8 @@ export function connectEvents(transport: Transport, o: SseOptions): SseClient {
       }
       // handlers first, then the seq: a throwing handler must not skip the event on reconnect
       try { (o.handlers[key] as ((d: unknown) => void) | undefined)?.(data) } finally {
-        if (Number.isFinite(id) && lastId !== undefined && lastId !== '') seq = id
+        // agent events carry no id of their own (subagent-view D7): the stream's seq is the session's, never theirs
+        if (key !== 'agent' && key !== 'agents' && Number.isFinite(id) && lastId !== undefined && lastId !== '') seq = id
       }
     }, s => {
       if (!mine) return

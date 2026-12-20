@@ -56,6 +56,14 @@ export function registerModelPicker(p: ModelPickerHook): () => void {
   return () => { if (modelPicker() === p) setModelPicker(undefined) }
 }
 
+/** The agent view shows (subagent-view U5): set by agents/state.ts. The file view, the review and the list read it here, so they need no
+ * import of the agents folder: one overlay at a time shares one history entry over the conversation. */
+export const [agentViewOpen, setAgentViewOpen] = createSignal(false)
+let dropAgentView: (() => void) | undefined
+/** agents/state.ts registers how to close the agent view without touching the history (another overlay takes over its entry). */
+export const registerAgentViewDrop = (fn: () => void): void => { dropAgentView = fn }
+export const dropAgentViewNow = (): void => { if (agentViewOpen()) dropAgentView?.() }
+
 /** When the reader last came back from a file view (performance.now()): the list ignores the hashchange that Back may cause. */
 export const fileNav = { backAt: -1e9 }
 
@@ -77,7 +85,7 @@ export function resetUi(): void {
   batch(() => {
     for (const f of resetFns) f()
     setTurnsOpen(false); setToolsOpen(false); setOverlayOpen(false); setFilesPinned(false); setSearchOpen(false)
-    setFollowSignal(true); setCurrentTurn(0); setTurnCount(0); setNewCount(0); setOpenFile(null); setStatusOpen(false)
+    setFollowSignal(true); setCurrentTurn(0); setTurnCount(0); setNewCount(0); setOpenFile(null); setStatusOpen(false); setAgentViewOpen(false)
     setToolOpenOverride(reconcile({}))
   })
 }

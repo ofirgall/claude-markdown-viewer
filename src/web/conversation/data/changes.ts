@@ -3,7 +3,7 @@
 // shared by every change fetch, in-flight dedupe, and an LRU for the only immutable answers (a sealed turn at a rev).
 // Everything else is "the last answer" kept by the review and fetched again with `cache: 'no-cache'` (the daemon's
 // ETag makes an unchanged answer a 304 in the browser's cache).
-import type { FileChanges, GitFileDiff, TurnChanges, WorktreeBase, WorktreeResult } from '../../../shared/model'
+import type { AgentChanges, FileChanges, GitFileDiff, TurnChanges, WorktreeBase, WorktreeResult } from '../../../shared/model'
 import type { Transport } from './transport'
 
 /** A change answer: the data, or why there is none. `unavailable` is a 404 (a host that does not forward the routes, or a path the daemon does not list). */
@@ -23,6 +23,8 @@ export interface ChangesClient {
   /** `changes/t/<n>`: with `rev` (a sealed turn) the answer is immutable and kept in the LRU */
   turnChanges(n: number, rev?: number, o?: TurnOpts): Promise<ChangeResult<TurnChanges>>
   fileChanges(path: string, o?: FileOpts): Promise<ChangeResult<FileChanges>>
+  /** `changes/a/<id>` (subagent-view D9): one agent's changes per run; with `rev` (a sealed agent) immutable and kept in the LRU */
+  agentChanges(id: string, rev?: number, o?: TurnOpts): Promise<ChangeResult<AgentChanges>>
   gitSummary(base: WorktreeBase, o?: FetchOpts): Promise<ChangeResult<WorktreeResult>>
   gitFile(base: WorktreeBase, path: string, o?: GitFileOpts): Promise<ChangeResult<GitFileDiff>>
 }
@@ -125,6 +127,15 @@ export function createChanges(transport: Transport, o: ChangesOptions = {}): Cha
       const path = `changes/t/${n}${q.length ? `?${q.join('&')}` : ''}`
       // a sealed turn at a rev never changes (immutable on the daemon too); the live turn is never kept
       return request<TurnChanges>(path, rev !== undefined ? {} : fresh, op.signal, rev !== undefined)
+    },
+    agentChanges(id, rev, op = {}) {
+      const q: string[] = []
+      if (rev !== undefined) q.push(`rev=${rev}`)
+      if (op.path !== undefined) q.push(`path=${enc(op.path)}`)
+      if (op.full) q.push('full=1')
+      if (op.ctx) q.push('ctx=all')
+      const path = `changes/a/${enc(id)}${q.length ? `?${q.join('&')}` : ''}`
+      return request<AgentChanges>(path, rev !== undefined ? {} : fresh, op.signal, rev !== undefined)
     },
     fileChanges(path, op = {}) {
       return request<FileChanges>(`changes/file?path=${enc(path)}${op.full ? '&full=1' : ''}${op.ctx ? '&ctx=all' : ''}`, fresh, op.signal, false)

@@ -547,3 +547,109 @@ test('the status meters (desktop layout): a 50% context bar, a 62% limit bar who
   await expect(page.getByTestId('status-five_hour-share')).toHaveText('· 4.2% here')
   await expect(page.locator('[data-testid=status-seven_day-meter-own]')).toHaveCount(0) // unknown share: no segment
 })
+
+// ---- agents in the embed (subagent-view 13.1)
+const withAgents = (page: Page, o: { controls?: boolean; routes404?: boolean } = {}) => page.evaluate(o => {
+  const f = (window as any).__host.fake
+  f.agents = true
+  f.agentRoutes404 = !!o.routes404
+  if (o.controls) f.controls = { available: true, state: f.ctlState() }
+}, o)
+async function toAgentRow(page: Page) {
+  await page.waitForFunction(() => !!(window as any).__list?.ctrl.started())
+  const r = page.locator('#host [data-agent-call="toolu_AG"] [data-testid=agent-row]')
+  await expect(r).toBeAttached({ timeout: 8000 })
+  await r.scrollIntoViewIfNeeded()
+  return r
+}
+
+test('agents: the sheet, the list and the confirmation render inside the mount element; host elements keep their style; no history entry', async ({ page }) => {
+  await open(page)
+  const styleOf = () => page.evaluate(() => {
+    const pick = (el: Element) => { const cs = getComputedStyle(el); return [...cs].filter(k => !k.startsWith('--')).map(k => `${k}:${cs.getPropertyValue(k)}`).join(';') }
+    return { button: pick(document.getElementById('host-button')!), table: pick(document.getElementById('host-table')!) }
+  })
+  // host elements that share the agents' class names keep their own look
+  await page.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<div id="outside"><button class="ag-act ag-stop">x</button><div class="agent-view">v</div><div class="agents-chip">c</div></div>'))
+  const outside = () => page.evaluate(() => [...document.querySelectorAll('#outside > *')].map(e => { const cs = getComputedStyle(e); return `${cs.position}|${cs.color}|${cs.borderTopWidth}|${cs.minHeight}` }))
+  const before = await styleOf()
+  const out0 = await outside()
+  const len = await page.evaluate(() => history.length)
+  await withAgents(page, { controls: true })
+  const h = H(page)
+  await h.mount()
+  const r = await toAgentRow(page)
+  await expect(r).toHaveAttribute('aria-label', 'Agent Explore, audit the routes, running')
+  await r.tap()
+  await page.locator('#host [data-agent-call="toolu_AG"] [data-testid=agent-open]').tap()
+  const sheet = page.locator('#host [data-testid=agent-view]')
+  await expect(sheet).toBeVisible()
+  await expect(sheet.getByTestId('agent-run')).toContainText('Step one of audit the routes.')
+  expect(await page.evaluate(() => !!document.querySelector('[data-testid=agent-view]')!.closest('#host'))).toBe(true)
+  await expect(page.locator('#host')).toHaveClass(/agent-open/)
+  // the stop confirmation
+  await sheet.getByTestId('agent-view-bar').getByTestId('agent-stop').tap()
+  await expect(page.locator('#host [role=alertdialog]')).toBeVisible()
+  await page.locator('#host').getByTestId('agent-stop-cancel').tap()
+  await page.getByTestId('agent-view-back').tap()
+  await expect(sheet).toBeHidden()
+  // the list sheet
+  await page.getByTestId('more-btn').tap()
+  await page.getByTestId('more-agents').tap()
+  const panel = page.locator('#host [data-testid=agents-panel]')
+  await expect(panel).toHaveClass(/open/)
+  await expect(panel.getByTestId('agent-entry')).toHaveCount(2)
+  await expect(page.locator('#host')).toHaveClass(/agents-open/)
+  expect(await styleOf()).toEqual(before)
+  expect(await outside()).toEqual(out0)
+  expect(await page.evaluate(() => history.length)).toBe(len)
+  const fetched = await page.evaluate(() => (window as any).__host.fake.fetched as string[])
+  expect(fetched).toEqual(expect.arrayContaining(['a/ag1', 'a/ag1/r/1']))
+  await h.unmount()
+})
+
+test('agents: unmounting with the sheet open and mounting another session shows no agents surface and an empty list', async ({ page }) => {
+  await open(page)
+  await withAgents(page)
+  const h = H(page)
+  await h.mount()
+  const r = await toAgentRow(page)
+  await r.tap()
+  await page.locator('#host [data-agent-call="toolu_AG"] [data-testid=agent-open]').tap()
+  await expect(page.locator('#host [data-testid=agent-view]')).toBeVisible()
+  await h.unmount()
+  const left = await page.evaluate(() => ({ children: document.getElementById('host')!.childNodes.length, cls: document.getElementById('host')!.className }))
+  expect(left).toEqual({ children: 0, cls: '' })
+  expect(await h.get<string[]>('leftover')).toEqual([])
+  expect(await h.get<number>('observers')).toBe(0)
+  expect(await h.get<number>('intervals')).toBe(0)
+  // another session: one with no agents yet
+  await page.evaluate(() => { (window as any).__host.fake.agentList = [] })
+  await h.mount()
+  await page.waitForFunction(() => !!(window as any).__list?.ctrl.started())
+  await expect(host(page)).toHaveText('Embedded conversation')
+  await expect(page.locator('#host [data-testid=agent-view]')).toBeHidden()
+  await expect(page.locator('#host [data-testid=agents-panel]')).not.toHaveClass(/open/)
+  await expect(page.locator('#host [role=alertdialog]')).toHaveCount(0)
+  await expect(page.locator('#host [data-testid=agent-entry]')).toHaveCount(0)
+  await expect(page.locator('#host')).not.toHaveClass(/agent-open|agents-open/)
+  await expect(page.getByTestId('agents-chip')).toHaveCount(0)
+  await h.unmount()
+})
+
+test('agents: a host answering 404 for a/<id> gives rows that say "not available" with their raw input and output working', async ({ page }) => {
+  await open(page)
+  await withAgents(page, { routes404: true })
+  const h = H(page)
+  await h.mount()
+  const r = await toAgentRow(page)
+  await r.tap()
+  const callEl = page.locator('#host [data-agent-call="toolu_AG"]')
+  await expect(callEl.getByTestId('agent-unavailable')).toHaveText('This agent\'s steps are not available through this app version.')
+  await callEl.getByTestId('agent-raw').locator('summary').tap()
+  await expect(callEl.getByTestId('call-input')).toContainText('Audit every route')
+  await expect(callEl.getByTestId('call-output')).toContainText('The audit report: all routes checked.')
+  // the rest of the conversation works
+  await expect(page.locator('#host section.turn[data-n="6"] .assistant-msg').first()).toContainText('Paragraph 0 of turn 6')
+  await h.unmount()
+})

@@ -6,6 +6,7 @@
 //           POST /commands                    {session, commands}: the slash-command list
 //   tcp     GET  /api/s/<id>/controls         {available, state?}
 //           POST /api/s/<id>/stop             {from?}                          -> 200 {result: stopped|idle}
+//           POST /api/s/<id>/agents/<agent>/stop  {from?}                      -> 200 {result: stopped|not-running} (subagent-view D8)
 //           POST /api/s/<id>/controls         {key, value, confirm?, from?}    -> 200 {result: done|queued, state}
 //           GET  /api/s/<id>/commands         {rev, commands}, ETag
 //
@@ -19,6 +20,7 @@ import { send, type Ctx } from './http.ts'
 import { reply } from './compress.ts'
 import type { SseHub } from './sse.ts'
 import { isSessionId, type SessionStore } from './store.ts'
+import { agentIdOf } from './agents-routes.ts'
 import {
   CONTROL_ERROR_STATUS, isMode, needsConfirm, parseControlsBody, publicControls,
   type CommandEntry, type CommandSource, type CommandsAnswer, type ControlErrorCode, type ControlOp, type ControlRelay, type ControlRelayResult,
@@ -268,7 +270,7 @@ export function registerControls(d: Daemon, o: ControlsDeps): Controls {
       if (out.result.state) applyState(session, out.result.state)
       after = recs.get(session)?.state?.mode.value ?? after
       status = 200
-      body = op === 'stop'
+      body = op === 'stop' || op === 'stop-agent'
         ? { result: out.result.result }
         : { result: out.result.result, state: pub(recs.get(session)?.state, session) }
       outcome = String(out.result.result)
@@ -300,6 +302,32 @@ export function registerControls(d: Daemon, o: ControlsDeps): Controls {
     if (!(await known(id))) return send(ctx.res, 404, 'not found')
     const from = b.from as 'desktop' | 'phone' | undefined
     const r = await dedup(ctx, `${id}\0stop`, () => run(id, 'stop', from ? { from } : {}, { from }))
+    send(ctx.res, r.status, r.body)
+  })
+
+  // Stop one agent (subagent-view D8): the same guards and de-duplication as `stop`. The agent must be in the session's store: another session's
+  // agent id, or none, is a 404 and nothing is relayed. Status-only agents (D3) are refused as unsupported, also without a relay.
+  d.tcp.post(new RegExp(`^/api/s/${SID}/agents/([^/]+)/stop$`), async ctx => {
+    if (!o.guard(ctx, true)) return
+    const id = ctx.match![1]!
+    const agent = agentIdOf(ctx.match![2]!)
+    if (!agent) return send(ctx.res, 400, errBody('bad_value', 'bad agent id'))
+    const b = await optBody(ctx)
+    if (!b) return
+    if (b.from !== undefined && b.from !== 'desktop' && b.from !== 'phone') return send(ctx.res, 400, errBody('bad_value', 'from must be desktop or phone'))
+    if (!(await known(id))) return send(ctx.res, 404, 'not found')
+    const sum = await o.store.agentSummary(id, agent)
+    if (!sum) return send(ctx.res, 404, errBody('not_found', 'this agent is not known to the session'))
+    const from = b.from as 'desktop' | 'phone' | undefined
+    if (sum.statusOnly) {
+      o.log(`${fmt('stop-agent', { from })} session=${id} result=refused:unsupported`)
+      return send(ctx.res, 409, errBody('unsupported', 'steps and stop are not available for this agent'))
+    }
+    if (!live(recs.get(id))) {
+      o.log(`${fmt('stop-agent', { from })} session=${id} result=refused:unavailable`)
+      return send(ctx.res, 503, errBody('unavailable', 'the session cannot be controlled right now'))
+    }
+    const r = await dedup(ctx, `${id}\0stop-agent\0${agent}`, () => run(id, 'stop-agent', { agent, ...(from ? { from } : {}) }, { from }))
     send(ctx.res, r.status, r.body)
   })
 

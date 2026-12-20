@@ -172,6 +172,7 @@ details.tool-call.call-running .call-status{color:var(--accent)}
 #searchBar input[type=search]{flex:1;min-width:0;padding:.45rem 0;border:none;outline:none;background:none;color:var(--fg);font-size:.9rem}
 .search-count{font-size:.72rem;color:var(--fg-muted);white-space:nowrap;font-variant-numeric:tabular-nums}
 .search-section{display:flex;flex-direction:column;gap:.4rem}
+.search-note{font-size:.72rem;color:var(--fg-muted)}
 .search-heading{font-size:.66rem;text-transform:uppercase;letter-spacing:.08em;color:var(--fg-muted);font-weight:600}
 #searchBar kbd{margin-left:auto;font:500 .62rem ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--fg-muted);
   padding:.05rem .3rem;border:1px solid var(--stroke);border-radius:4px;background:var(--bg)}

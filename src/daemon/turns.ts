@@ -17,6 +17,26 @@ export const unframe = (s: string) => {
   return m ? m[1]! : s
 }
 
+// An agent's transcript ends with this user message when the agent was stopped (TaskStop, or its parent's turn aborted): the end of the run, not a prompt.
+const INTERRUPT = /^\[Request interrupted by user[^\]]*\]$/
+export const isInterruptMarker = (text: string) => INTERRUPT.test(text.trim())
+
+// A teammate's task and every message it is woken with arrive wrapped: `<teammate-message teammate_id="team-lead" summary="…">…</teammate-message>`.
+const TEAMMATE_MESSAGE = /<teammate-message\b([^>]*)>([\s\S]*?)<\/teammate-message>/g
+
+/** A prompt made of teammate message wrappers, without them: each body, led by its sender (`teammate_id`) when the wrapper names one. Other prompts unchanged. */
+export function unwrapTeammate(s: string): string {
+  if (!s.includes('<teammate-message')) return s
+  const parts: string[] = []
+  const rest = s.replace(TEAMMATE_MESSAGE, (_all, attrs: string, body: string) => {
+    const from = /\bteammate_id="([^"]*)"/.exec(attrs)?.[1]?.trim()
+    const text = body.trim()
+    if (text) parts.push(from ? `${from}: ${text}` : text)
+    return ''
+  }).trim()
+  return rest ? [...parts, rest].join('\n\n') : parts.join('\n\n') || s
+}
+
 /** Strip system reminders, command wrapper tags and the plugin-prompt framing from a prompt. */
 export const clean = (s: string) =>
   unframe(
@@ -51,9 +71,11 @@ export interface MessageGroup {
  * starts one. Tool-result-only user messages never do. Messages before the first
  * prompt (a resumed or compacted session) form a first turn with an empty prompt.
  */
-export function splitTurns(messages: readonly SessionMessage[], offset = 0): MessageGroup[] {
+export function splitTurns(messages: readonly SessionMessage[], offset = 0, agentRun = false): MessageGroup[] {
   const groups: MessageGroup[] = []
   messages.forEach((m, i) => {
+    // in an agent's transcript the interruption marker ends the run it interrupted
+    if (agentRun && groups.length && m.role === 'user' && isInterruptMarker(clean(m.text))) { groups.at(-1)!.messages.push(m); return }
     if ((m.role === 'user' && clean(m.text)) || groups.length === 0) groups.push({ start: offset + i, messages: [] })
     groups.at(-1)!.messages.push(m)
   })
@@ -70,6 +92,48 @@ export interface BuiltTurn {
   snaps: Map<string, string>
   /** hash of what the turn shows: changes when prompt, text or any call changes */
   hash: string
+  /** the `Call.agent` of its calls, each once, in order (subagent-view D5) */
+  agents: string[]
+  /** ids of its Agent, Task, Workflow and SendMessage calls and of every call that carries an agent link: a summary whose `call` is not linked is matched against these */
+  agentCalls: string[]
+}
+
+/** Tools whose call ids are kept in `agentCalls`: the ones that can start or resume an agent, or a workflow's agents. */
+const AGENT_TOOLS = new Set(['Agent', 'Task', 'Workflow', 'SendMessage'])
+
+/** What recognizing a task notification needs of the session's agents (subagent-view D12): none known means no turn is a notice turn. */
+export type AgentLookup = (id: string) => { name?: string; description: string } | undefined
+
+export interface Notice { agent: string; status: 'completed' | 'failed' | 'stopped'; text?: string }
+const NOTICE_TEXT_MAX = 4000
+const cut = (s: string, max: number) => (s.length > max ? s.slice(0, max) : s)
+
+/**
+ * The first user message of a turn read as a finished background agent's task notification (D12): the whole cleaned message is one
+ * `<task-notification>` block whose `<task-id>` is an agent of the session, with a status of completed, killed or failed. Anything
+ * else (a background command, an unknown id, a block with other text around it) is not a notice.
+ */
+export function parseNotice(cleaned: string, agents: AgentLookup | undefined): { notice: Notice; label: string } | undefined {
+  if (!agents) return undefined
+  const m = /^<task-notification>([\s\S]*)<\/task-notification>$/.exec(cleaned)
+  if (!m || m[1]!.includes('<task-notification>')) return undefined
+  const body = m[1]!
+  const field = (tag: string) => new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(body)?.[1]
+  const id = field('task-id')?.trim()
+  const raw = field('status')?.trim()
+  const status = raw === 'completed' ? 'completed' : raw === 'killed' ? 'stopped' : raw === 'failed' ? 'failed' : undefined
+  const a = id ? agents(id) : undefined
+  if (!id || !status || !a) return undefined
+  let text: string | undefined
+  if (status === 'completed') text = /<result>([\s\S]*)<\/result>/.exec(body)?.[1]?.trim()
+  else if (status === 'failed') {
+    const sum = field('summary') ?? ''
+    const i = sum.indexOf('failed: ')
+    text = (i >= 0 ? sum.slice(i + 'failed: '.length) : '').trim() || undefined
+  }
+  const who = a.name?.trim() || oneLine(a.description, 60)
+  const label = `Background agent "${who}" ${status === 'completed' ? 'finished' : status === 'failed' ? 'failed' : 'was stopped'}`
+  return { notice: { agent: id, status, ...(text ? { text: cut(text, NOTICE_TEXT_MAX) } : {}) }, label }
 }
 
 const stringify = (v: unknown) => (v === undefined ? undefined : JSON.stringify(v, null, 2))
@@ -89,6 +153,7 @@ function buildCall(t: ToolUseSummary, r: ToolResultSummary | undefined, blobs: M
     inRef,
     inBytes: Buffer.byteLength(input),
     outBytes: 0,
+    ...(t.agentId ? { agent: t.agentId } : {}),
   }
   if (out !== undefined) {
     call.outRef = sha1(out)
@@ -118,7 +183,7 @@ export interface ExtractMemo {
 export interface MemoEntry { ex: Extracted | undefined; json?: string; ref?: string }
 
 /** Model one turn (rev 0, unsealed: the caller stamps those) from its messages. */
-export function buildTurn(n: number, messages: readonly SessionMessage[], scope?: AttachmentScope, memo?: ExtractMemo): BuiltTurn {
+export function buildTurn(n: number, messages: readonly SessionMessage[], scope?: AttachmentScope, memo?: ExtractMemo, agents?: AgentLookup, agentRun = false): BuiltTurn {
   const results = new Map<string, ToolResultSummary>()
   for (const m of messages) for (const r of m.toolResults ?? []) results.set(r.tool_use_id, r)
 
@@ -130,6 +195,9 @@ export function buildTurn(n: number, messages: readonly SessionMessage[], scope?
   const snaps = new Map<string, string>()
   let failed = false
   let recorded = false
+  let notice: Notice | undefined
+  const agentIds: string[] = []
+  const agentCalls: string[] = []
 
   // a Read of one of this turn's attachments is named by the attachment, not its storage path (U13)
   const attachmentRead = (t: ToolUseSummary): Attachment | undefined => {
@@ -142,7 +210,11 @@ export function buildTurn(n: number, messages: readonly SessionMessage[], scope?
 
   messages.forEach((m, i) => {
     if (m.role === 'user') {
-      if (i === 0) ({ prompt, attachments } = splitPrompt(clean(m.text), scope))
+      if (i === 0) {
+        const cleaned = clean(m.text)
+        const n = parseNotice(cleaned, agents)
+        if (n) { prompt = n.label; notice = n.notice } else ({ prompt, attachments } = splitPrompt(agentRun ? unwrapTeammate(cleaned) : cleaned, scope))
+      }
       return
     }
     const text = m.text.trim()
@@ -170,6 +242,8 @@ export function buildTurn(n: number, messages: readonly SessionMessage[], scope?
           call.change = { ref, add: ex.change.add, del: ex.change.del }
         }
       }
+      if (call.agent && !agentIds.includes(call.agent)) agentIds.push(call.agent)
+      if (call.agent || AGENT_TOOLS.has(t.tool)) agentCalls.push(t.tool_use_id)
       if (att) { call.attachment = att.id; call.label = `${t.tool} — ${oneLine(att.name, 80)}` }
       const last = items.at(-1)
       if (last?.kind === 'tools') last.calls.push(call)
@@ -183,11 +257,13 @@ export function buildTurn(n: number, messages: readonly SessionMessage[], scope?
   })
 
   return {
-    turn: { n, rev: 0, sealed: false, prompt, ...(attachments ? { attachments } : {}), items, failed, ...(recorded ? { recorded: true as const } : {}) },
+    turn: { n, rev: 0, sealed: false, prompt, ...(attachments ? { attachments } : {}), items, failed, ...(recorded ? { recorded: true as const } : {}), ...(notice ? { notice } : {}) },
     blobs,
     editPaths,
     snaps,
-    // unchanged for a prompt without attachments, so existing sessions keep their hashes
-    hash: sha1(JSON.stringify(attachments ? [prompt, items, attachments] : [prompt, items])),
+    // unchanged for a prompt without attachments or a notice, so existing sessions keep their hashes
+    hash: sha1(JSON.stringify(notice ? [prompt, items, attachments ?? null, notice] : attachments ? [prompt, items, attachments] : [prompt, items])),
+    agents: agentIds,
+    agentCalls,
   }
 }

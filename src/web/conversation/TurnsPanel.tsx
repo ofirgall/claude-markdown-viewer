@@ -3,6 +3,7 @@ import type { Session } from './data/session'
 import { scrollToTurn } from './nav'
 import { isPhone } from './layout'
 import { AttCount } from './TurnView'
+import { NoticeMark } from './agents/NoticePrompt'
 import { currentTurn, setTurnsOpen, turnsOpen } from './ui'
 
 /** The turns list: every prompt of the session; the current turn is highlighted and kept in view. */
@@ -26,6 +27,7 @@ export function TurnsPanel(p: { session: Session }) {
             <li data-n={t.n} classList={{ active: currentTurn() === t.n, failed: t.failed }} data-testid="turns-item">
               <button type="button" onClick={() => { scrollToTurn(t.n, { align: 'start' }); if (isPhone()) setTurnsOpen(false) }} title={t.prompt}>
                 <span class="tp-n">{t.n}</span>
+                <Show when={t.agent}><NoticeMark /></Show>
                 <span class="tp-text">{t.prompt}</span>
                 <AttCount n={t.attachments} />
               </button>

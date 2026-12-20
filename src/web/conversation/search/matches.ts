@@ -14,11 +14,14 @@ export interface Match {
 
 export const hasHighlights = (): boolean => typeof CSS !== 'undefined' && 'highlights' in CSS && typeof Highlight !== 'undefined'
 
-/** Parts of a turn that are not its text: the stuck bar, skeletons, buttons, badges, part titles, diagrams (matched by source). */
-const SKIP = '.sticky-prompt, .turn-skeleton, .code-lang, button, .call-part-title, .call-loading, .call-truncated, .mermaid-block, script, style, .turn-sentinel'
+/**
+ * Parts of a turn that are not its text: the stuck bar, skeletons, buttons, badges, part titles, diagrams (matched by source). An opened
+ * agent's own steps (`.ag-runs`) are not searched either (subagent-view U11): only its call's task and report, in its raw part.
+ */
+const SKIP = '.sticky-prompt, .turn-skeleton, .code-lang, button, .call-part-title, .call-loading, .call-truncated, .mermaid-block, script, style, .turn-sentinel, .ag-runs, .ag-stop-wrap'
 
 function kindOf(el: Element): SearchKind | null {
-  if (el.closest('details.tool-group')) return 'tools'
+  if (el.closest('details.tool-group, .ag-raw')) return 'tools'
   if (el.closest('.code-wrap')) return 'code'
   if (el.closest('.user-prompt')) return 'prompts'
   if (el.closest('.assistant-msg')) return 'responses'
@@ -57,7 +60,7 @@ export async function findMatches(sec: Element, q: string, want: ReadonlySet<Sea
   }
   if (want.has('diagrams')) {
     for (const b of sec.querySelectorAll<HTMLElement>('.mermaid-block[data-source]')) {
-      if (b.closest('details.tool-group')) continue
+      if (b.closest('details.tool-group, .ag-runs')) continue
       if ((b.dataset.source ?? '').toLowerCase().includes(q)) out.push({ kind: 'diagrams', block: b })
     }
     out.sort((a, b) => position(a).compareBoundaryPoints(Range.START_TO_START, position(b)))

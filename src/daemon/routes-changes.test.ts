@@ -13,7 +13,7 @@ import { editCall, lines, writeCall } from './changes-fixtures'
 import { LIMITS, stats } from './changes'
 import { turnChanges } from './changes-view'
 import { COOKIE } from './http'
-import type { FileChanges, TurnChanges } from '../shared/model'
+import type { AgentChanges, FileChanges, TurnChanges } from '../shared/model'
 import type { SessionMessage } from '../shared/messages'
 
 let base = 0, from = 0
@@ -227,5 +227,93 @@ describe('size limits and full context', () => {
     const b = (await T(3, '?path=%2Fw%2Fbig&ctx=all')).json.files[0]
     expect(b.net.truncated.lines).toBeGreaterThan(LIMITS.hardLines)
     expect(b.net.expandable).toBe(false)
+  })
+})
+
+// ---- per-agent changes (subagent-view 6.3)
+
+describe('changes/a/<id> and changes/file with agents', () => {
+  const INFO = { call: 'toolu_A', type: 'Explore', description: 'edit things', background: false, kind: 'subagent', status: 'running', startedAt: 1000 }
+  const alen = new Map<string, number>(), aseq = new Map<string, number>()
+  const pa = async (agent: string, msgs: SessionMessage[], extra: object = {}) => {
+    const r = await sockRequest(sockPathOf(d.runDir), 'POST', '/ingest/agent', { session: 's1', agent, base: aseq.get(agent) ?? 0, from: alen.get(agent) ?? 0, messages: msgs, ...extra }, 20000)
+    if ((r.json as any).status === 200) { aseq.set(agent, (r.json as any).seq); alen.set(agent, (alen.get(agent) ?? 0) + msgs.length) }
+    return r
+  }
+  const link = { ...tool('toolu_A', 'Agent', { description: 'd' }, 'ok'), agentId: 'a1' }
+  beforeEach(() => { alen.clear(); aseq.clear() })
+
+  async function delegated() {
+    await push([user('go'), asst('', editCall('m1', '/w/a', A, B), link), user('next'), asst('live')])
+    // run 1 edits /w/a (after Claude's own edit) and creates /w/n; run 2 (a resume) edits /w/a again
+    await pa('a1', [user('task'), asst('', editCall('e1', '/w/a', B, C), writeCall('e2', '/w/n', null, 'x\ny\n'))], { info: INFO })
+    await pa('a1', [], { ended: true, info: { status: 'completed', endedAt: 5000, durationMs: 4000, runStartedAt: null } })
+    await pa('a1', [user('again please'), asst('', editCall('e3', '/w/a', C, D))], { info: { status: 'running', endedAt: null, runStartedAt: 6000 } })
+  }
+  const AG = (q = '', h: Record<string, string> = {}) => get(`/api/s/s1/changes/a/a1${q}`, h)
+
+  it('the shape for an agent with two runs; the live agent is no-store', async () => {
+    await delegated()
+    const r = await AG()
+    expect(r.status).toBe(200)
+    expect(r.headers['cache-control']).toBe('no-store') // run 2 is still going
+    const j = r.json as AgentChanges
+    expect(j.id).toBe('a1')
+    expect(j.runs.map(x => [x.k, x.files.map(f => f.path)])).toEqual([[1, ['/w/a', '/w/n']], [2, ['/w/a']]])
+    expect(j.runs[0]!.files[0]).toMatchObject({ status: 'modified', add: 1, del: 1 })
+    expect(j.runs[0]!.files[0]!.edits.map(e => e.call)).toEqual(['e1'])
+    expect(j.runs[0]!.files[1]).toMatchObject({ status: 'added', add: 2, del: 0 })
+    expect(j.runs[1]!.files[0]!.edits.map(e => e.call)).toEqual(['e3'])
+    expect(j.runs.every(x => x.rev > 0)).toBe(true)
+    // path narrows, ctx and full need a path, junk is 400
+    expect(((await AG('?path=/w/n')).json as AgentChanges).runs.map(x => x.k)).toEqual([1])
+    expect((await AG('?ctx=all&path=/w/a')).status).toBe(200)
+    expect((await AG('?ctx=all')).status).toBe(400)
+    expect((await AG('?full=2&path=/w/a')).status).toBe(400)
+    expect((await AG('?rev=x')).status).toBe(400)
+  })
+
+  it('a sealed agent at its own rev is immutable; without a rev it is revalidated; an unknown agent is 404', async () => {
+    await delegated()
+    await pa('a1', [], { ended: true, info: { status: 'completed', endedAt: 9000, durationMs: 8000, runStartedAt: null } })
+    const idx = (await get('/api/s/s1/a/a1')).json as { rev: number; sealed: boolean }
+    expect(idx.sealed).toBe(true)
+    const imm = await AG(`?rev=${idx.rev}`)
+    expect(imm.headers['cache-control']).toBe('public, max-age=31536000, immutable')
+    expect((imm.json as AgentChanges).rev).toBe(idx.rev)
+    expect(imm.headers.etag).toBeTruthy()
+    const plain = await AG()
+    expect(plain.headers['cache-control']).toBe('no-cache')
+    expect((await AG('', { 'if-none-match': plain.headers.etag! })).status).toBe(304)
+    expect((await AG(`?rev=${idx.rev - 1}`)).headers['cache-control']).toBe('no-cache')
+    expect((await get('/api/s/s1/changes/a/nobody')).status).toBe(404)
+    expect((await get('/api/s/s1/changes/a/a%20b')).status).toBe(400)
+    expect((await get('/api/s/nope/changes/a/a1')).status).toBe(404)
+  })
+
+  it("the turn's own changes stay Claude's: changes/t/<n> lists no agent edit and stays immutable", async () => {
+    await delegated()
+    const t = await T(1)
+    expect((t.json as TurnChanges).files.map(f => f.path)).toEqual(['/w/a'])
+    expect((t.json as TurnChanges).files[0]!.edits.map(e => e.call)).toEqual(['m1'])
+  })
+
+  it('changes/file includes the agent edits with agent set, after the main ones of the turn', async () => {
+    await delegated()
+    const r = await get('/api/s/s1/changes/file?path=/w/a')
+    expect(r.status).toBe(200)
+    const f = r.json as FileChanges
+    expect(f.turns.map(t => t.n)).toEqual([1])
+    expect(f.turns[0]!.edits.map(e => [e.call, e.agent])).toEqual([['m1', undefined], ['e1', 'a1'], ['e3', 'a1']])
+    expect(f.turns[0]!.edits[0]).not.toHaveProperty('agent')
+    expect(f.session).toMatchObject({ add: 3, del: 3 }) // A -> D across Claude's edit and the agent's two
+    // a file only the agent wrote is reachable too
+    const n = await get('/api/s/s1/changes/file?path=/w/n')
+    expect(n.status).toBe(200)
+    expect((n.json as FileChanges).turns[0]!.edits.map(e => [e.call, e.agent])).toEqual([['e2', 'a1']])
+    // the validator moves when the agent edits again
+    const tag = r.headers.etag!
+    await pa('a1', [asst('', editCall('e4', '/w/a', D, D + 'six\n'))])
+    expect((await get('/api/s/s1/changes/file?path=/w/a', { 'if-none-match': tag })).status).toBe(200)
   })
 })

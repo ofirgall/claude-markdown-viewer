@@ -10,6 +10,7 @@ import type { SessionStatus } from '../../../shared/status-protocol'
 import { mergeAnswerState, mergeControls } from './controls'
 import { connectEvents, type SseClient, type SseStatus } from './sse'
 import { sameOrigin, type Transport } from './transport'
+import { createAgents, type Agents, type VisibilitySource } from './agents'
 
 export type TurnRecord =
   | { state: 'unloaded' }
@@ -63,6 +64,8 @@ export interface Session {
   onActivity(fn: (e: { n: number; live: boolean; added: number }) => void): void
   /** A control answer's state (POST stop/controls): applied like an event when it is not older than what the page has. */
   applyControlsState(st: PublicControlsState): void
+  /** the session's agents (subagent-view): summaries from the event stream, indexes and runs on demand */
+  readonly agents: Agents
   close(): void
 }
 
@@ -76,6 +79,8 @@ export interface SessionOptions {
   reload?: () => void
   minDelay?: number
   maxDelay?: number
+  /** the document's visibility for the agents' live runs (tests) */
+  visibility?: VisibilitySource
 }
 
 export function createSession(id: string, opts: SessionOptions = {}): Session {
@@ -93,6 +98,7 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
   const activityFns: ((e: { n: number; live: boolean; added: number }) => void)[] = []
   let sse: SseClient | undefined
   let closed = false
+  const agents = createAgents(transport, { index: () => state.index, visibility: opts.visibility })
 
   // ---- fetching turns, a few at a time, latest request per turn wins
   const gen = new Map<number, number>()
@@ -258,7 +264,7 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
         reload: opts.reload,
         minDelay: opts.minDelay,
         maxDelay: opts.maxDelay,
-        onStatus: s => setState('status', s),
+        onStatus: s => { if (s === 'live' && state.status !== 'live') agents.onReconnect(); setState('status', s) },
         handlers: {
           index: applyIndex,
           turn: applyTurn,
@@ -273,6 +279,8 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
           controls: applyControls,
           worktree: () => worktreeFns.forEach(f => f()),
           status: applyStatus,
+          agents: agents.applyAgents,
+          agent: agents.applyAgent,
         },
       })
     } catch (e) {
@@ -309,8 +317,10 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
       const next = mergeAnswerState(state.controls, st)
       if (next && next !== state.controls) setState('controls', reconcile(next))
     },
+    agents,
     close() {
       closed = true
+      agents.close()
       clearTimeout(retry)
       sse?.close()
     },

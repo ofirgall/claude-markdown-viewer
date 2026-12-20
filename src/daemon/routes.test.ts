@@ -103,11 +103,16 @@ describe('4.1 pages, assets and headers', () => {
     }
   })
 
-  it('index carries the data protocol (session-status D6: minor 4)', async () => {
+  it('index carries the data protocol (subagent-view D11: minor 5)', async () => {
     await push({ session: 's1', messages: convo })
     const r = await get('/api/s/s1/index')
     expect(r.status).toBe(200)
-    expect(JSON.parse(r.body).protocol).toEqual({ major: 1, minor: 4 })
+    expect(JSON.parse(r.body).protocol).toEqual({ major: 1, minor: 5 })
+  })
+
+  it('index carries agents: { total: 0, running: 0 } for a session without agents (subagent-view D11)', async () => {
+    await push({ session: 's1', messages: convo })
+    expect(JSON.parse((await get('/api/s/s1/index')).body).agents).toEqual({ total: 0, running: 0 })
   })
 
   it('index: ETag = seq, 304 on If-None-Match, no-cache', async () => {
@@ -264,7 +269,7 @@ describe('4.2 SSE', () => {
     await c.wait(e => e.some(x => x.event === 'live'))
     expect(Date.now() - t0).toBeLessThan(100)
     const names = c.events.map(e => e.event)
-    expect(names).toEqual(['version', 'index', 'turn', 'live'])
+    expect(names).toEqual(['version', 'agents', 'index', 'turn', 'live'])
     const idx = c.events.find(e => e.event === 'index')!
     expect(idx.id).toBe('2')
     expect(idx.data.seq).toBe(2)
@@ -287,7 +292,7 @@ describe('4.2 SSE', () => {
     const c = await sse('/api/s/s1/events?since=2')
     await c.wait(e => e.filter(x => x.event === 'live').length === 2)
     await sleep(30)
-    expect(c.events.map(e => [e.event, e.id])).toEqual([['version', undefined], ['live', '3'], ['live', '4']])
+    expect(c.events.map(e => [e.event, e.id])).toEqual([['version', undefined], ['agents', undefined], ['live', '3'], ['live', '4']])
     c.close()
   })
 
@@ -299,7 +304,7 @@ describe('4.2 SSE', () => {
       const c = await sse(`/api/s/s1/events?since=${since}`)
       await c.wait(e => e.some(x => x.event === 'live'))
       const turns = c.events.filter(e => e.event === 'turn').map(e => e.data.n)
-      expect(c.events[1]!.event).toBe('index')
+      expect(c.events.slice(0, 3).map(e => e.event)).toEqual(['version', 'agents', 'index'])
       expect(turns).toEqual(since === 0 ? [1, 2] : [2])
       expect(c.events.at(-1)!.data).toMatchObject({ n: 3, fromItem: 0 })
       c.close()
@@ -322,10 +327,10 @@ describe('4.2 SSE', () => {
     w.close()
     const old = await sse('/api/s/s1/events?since=1')
     await old.wait(e => e.some(x => x.event === 'live'))
-    expect(old.events.map(e => e.event)).toEqual(['version', 'index', 'live']) // fresh: index + the live turn
+    expect(old.events.map(e => e.event)).toEqual(['version', 'agents', 'index', 'live']) // fresh: index + the live turn
     const recent = await sse('/api/s/s1/events?since=4')
     await sleep(30)
-    expect(recent.events.map(e => [e.event, e.id])).toEqual([['version', undefined], ['live', '5']]) // replayed from the ring: seq 5 only
+    expect(recent.events.map(e => [e.event, e.id])).toEqual([['version', undefined], ['agents', undefined], ['live', '5']]) // replayed from the ring: seq 5 only
     old.close(); recent.close()
   })
 

@@ -59,7 +59,8 @@ test('opens over a turn mid-conversation and returns by button, Esc and Back to 
   await expect(reviewEl(page)).toBeVisible()
   await page.keyboard.press('Escape')
   await same()
-  expect(page.url()).toContain('#turn-6')
+  // the address names the reader's turn (the wheel may have moved it off turn 6)
+  await expect.poll(() => new URL(page.url()).hash).toBe(`#turn-${before.cur}`)
 })
 
 test('reopening restores the scope, file, scroll and collapsed files; new output underneath does not move the review', async ({ page }) => {
@@ -124,7 +125,7 @@ test('scopes: turn stepping, working tree with its base, session by turn, subage
   await expect(page.getByTestId('rv-title')).toHaveText('Changes: Turn 8')
   await page.getByTestId('rv-turn-next').click()
   await expect(page.getByTestId('rv-title')).toHaveText('Changes: Turn 14')
-  await expect(page.getByTestId('rv-subagent')).toContainText('edits made by subagents are not listed here')
+  await expect(page.getByTestId('rv-subagent')).toHaveCount(0) // (subagent-view U16: subagents' edits are listed per agent, the note is gone)
   // the workspace is not a git repository: the git scope says so with a retry, the others still work
   await page.getByTestId('rv-scope-head').click()
   await expect(page.getByTestId('rv-unavailable')).toContainText(/not a git repository|not-a-repo/i)

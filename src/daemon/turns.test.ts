@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'vitest'
 import { buildTurn, clean, oneLine, sha1, splitTurns, toolLabel } from './turns'
-import { asst, results, tool, user } from './test-fixtures'
+import { asst, NOTICE_COMPLETED, NOTICE_FAILED, NOTICE_SHELL, NOTICE_STOPPED, results, tool, user } from './test-fixtures'
+import { mkdtemp } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { SessionStore } from './store.ts'
+import { search } from './search.ts'
+import type { AgentLookup } from './turns.ts'
 import { editCall } from './changes-fixtures'
 import { compose } from '../shared/attachment-block.ts'
 import { applyIngest, buildIndex, newState } from './ingest.ts'
@@ -232,5 +238,99 @@ describe('edit calls carry their change (change-review D2)', () => {
 
   test('a turn without edit calls is built as before (no marker)', () => {
     expect(buildTurn(1, [user('hi'), asst('yo', tool('b1', 'Bash', { command: 'ls' }, 'x'))]).turn.recorded).toBeUndefined()
+  })
+})
+
+describe('4.3 agent links in a built turn', () => {
+  test('Call.agent from ToolUseSummary.agentId; agents and agentCalls collected; a refused call has none', () => {
+    const b = buildTurn(1, [
+      user('go'),
+      asst('', { ...tool('A1', 'Agent', { description: 'd' }, 'ok'), agentId: 'ag1' }, tool('R', 'Agent', { description: 'x' }, 'refused', true), { ...tool('S', 'SendMessage', { to: 'ag1' }, 'ok'), agentId: 'ag1' },
+        tool('W', 'Workflow', { scriptPath: '/w' }, 'launched'), tool('B', 'Bash', { command: 'ls' }, 'o')),
+    ])
+    const calls = b.turn.items[0]!.kind === 'tools' ? b.turn.items[0]!.calls : []
+    expect(calls.map(c => c.agent)).toEqual(['ag1', undefined, 'ag1', undefined, undefined])
+    expect(calls.every((c, i) => (i === 0 || i === 2) === ('agent' in c))).toBe(true)
+    expect(b.agents).toEqual(['ag1'])
+    expect(b.agentCalls).toEqual(['A1', 'R', 'S', 'W'])
+  })
+  test('a turn without agent links keeps its previous hash', () => {
+    const b = buildTurn(1, [user('x'), asst('y', tool('t', 'Bash', { command: 'ls' }, 'o'))])
+    expect(b.agents).toEqual([])
+    expect(b.hash).toBe(sha1(JSON.stringify(['x', b.turn.items])))
+  })
+})
+
+describe('6.4 notice turns', () => {
+  const lookup: AgentLookup = id => ({
+    ad0fc96011231b37d: { description: 'bg long' },
+    a86f8a3bd679415f3: { description: 'bg stop probe' },
+    ab2be17125bef4925: { description: 'bg fail probe', name: undefined },
+  } as Record<string, { description: string; name?: string }>)[id]
+  const turn = (text: string, agents: AgentLookup | undefined = lookup) => buildTurn(1, [user(text), asst('ok')], undefined, undefined, agents)
+
+  test('completed, stopped and failed get a label, the status and the text; the raw block is not served', () => {
+    const c = turn(NOTICE_COMPLETED)
+    expect(c.turn.prompt).toBe('Background agent "bg long" finished')
+    expect(c.turn.notice).toEqual({ agent: 'ad0fc96011231b37d', status: 'completed', text: 'BG-FINISHED' })
+    const s = turn(NOTICE_STOPPED)
+    expect(s.turn.prompt).toBe('Background agent "bg stop probe" was stopped')
+    expect(s.turn.notice).toEqual({ agent: 'a86f8a3bd679415f3', status: 'stopped' })
+    const f = turn(NOTICE_FAILED)
+    expect(f.turn.prompt).toBe('Background agent "bg fail probe" failed')
+    expect(f.turn.notice).toMatchObject({ agent: 'ab2be17125bef4925', status: 'failed' })
+    expect(f.turn.notice!.text).toMatch(/^Agent terminated early due to an API error: There's an issue with the selected model/)
+    expect(f.turn.notice!.text).not.toMatch(/^failed/)
+    for (const t of [c, s, f]) expect(JSON.stringify(t.turn)).not.toContain('task-notification')
+  })
+
+  test('the name wins over the description; a long description is cut to 60 characters', () => {
+    expect(turn(NOTICE_COMPLETED, () => ({ name: 'auditor', description: 'bg long' })).turn.prompt).toBe('Background agent "auditor" finished')
+    const long = turn(NOTICE_COMPLETED, () => ({ description: 'x'.repeat(100) })).turn.prompt
+    expect(long).toBe(`Background agent "${'x'.repeat(59)}…" finished`)
+  })
+
+  test("a background shell command's notification, an unknown id and a block with other text stay as they are", () => {
+    const shell = turn(NOTICE_SHELL)
+    expect(shell.turn.notice).toBeUndefined()
+    expect(shell.turn.prompt).toBe(clean(NOTICE_SHELL))
+    expect(turn(NOTICE_COMPLETED, () => undefined).turn.notice).toBeUndefined()
+    expect(buildTurn(1, [user(NOTICE_COMPLETED), asst('ok')]).turn.prompt).toBe(clean(NOTICE_COMPLETED)) // no agent table: as before
+    expect(turn(`please look at\n${NOTICE_COMPLETED}`).turn.notice).toBeUndefined()
+    expect(turn(NOTICE_COMPLETED.replace('<status>completed', '<status>weird')).turn.notice).toBeUndefined()
+    expect(turn(`${NOTICE_COMPLETED}\n${NOTICE_STOPPED}`).turn.notice).toBeUndefined()
+  })
+
+  test('notice joins the hash only when present; a turn without one keeps its hash', () => {
+    const plain = buildTurn(1, [user('hello'), asst('ok')])
+    expect(plain.hash).toBe(sha1(JSON.stringify(['hello', plain.turn.items])))
+    const n = turn(NOTICE_COMPLETED)
+    expect(n.hash).not.toBe(turn(NOTICE_COMPLETED, () => undefined).hash)
+    expect(n.hash).toBe(sha1(JSON.stringify([n.turn.prompt, n.turn.items, null, n.turn.notice])))
+    // an attachment-only hash is unchanged by this change
+    const att = buildTurn(1, [user('hello'), asst('ok')], undefined, undefined, lookup)
+    expect(att.hash).toBe(plain.hash)
+  })
+
+  test('the index line carries the label and the agent; the prompts filter finds the label; several notices per agent are separate turns', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'mdp-notice-'))
+    const a = new SessionStore({ root })
+    await a.ingest({ session: 's', base: 0, from: 0, messages: [user('start'), asst('launching')] })
+    await a.ingestAgent({ session: 's', agent: 'ad0fc96011231b37d', base: 0, from: 0, messages: [], info: { call: 'toolu_01815kt22wFQg8bFBQxZWEav', type: 'general-purpose', description: 'bg long', background: true, kind: 'subagent', status: 'running', startedAt: 1 } })
+    // a daemon restart: the agents are loaded before the main push is applied (D12)
+    const b = new SessionStore({ root })
+    const r = await b.ingest({ session: 's', base: 1, from: 2, messages: [user(NOTICE_COMPLETED), asst('noted'), user(NOTICE_COMPLETED), asst('again'), user(NOTICE_SHELL), asst('shell')] })
+    expect(r.status).toBe(200)
+    const idx = (await b.index('s'))!
+    expect(idx.turns.map(t => [t.n, t.prompt, t.agent])).toEqual([
+      [1, 'start', undefined],
+      [2, 'Background agent "bg long" finished', 'ad0fc96011231b37d'],
+      [3, 'Background agent "bg long" finished', 'ad0fc96011231b37d'],
+      [4, oneLine(clean(NOTICE_SHELL), 400), undefined],
+    ])
+    expect((await b.turn('s', 2))!.notice).toEqual({ agent: 'ad0fc96011231b37d', status: 'completed', text: 'BG-FINISHED' })
+    expect(await search(b, 's', 'finished', ['prompts'])).toMatchObject({ total: 2, hits: [{ turn: 2 }, { turn: 3 }] })
+    // the index line of an old, unrelated turn is unchanged
+    expect(idx.turns[0]).not.toHaveProperty('agent')
   })
 })

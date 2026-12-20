@@ -68,3 +68,24 @@ describe('review.css in the embed', () => {
     }
   })
 })
+
+describe('agents.css in the embed (subagent-view U17)', () => {
+  const css = fs.readFileSync(path.resolve(import.meta.dirname, '../conversation/agents.css'), 'utf8')
+  const rules = ruleSelectors(css)
+  it('has rules (the parser found them)', () => {
+    expect(rules.length).toBeGreaterThan(80)
+  })
+  it('scopes every selector under the mount element', () => {
+    for (const r of rules) for (const s of splitSelectors(scopeSelectorList(r.sel, S))) expect(s.trim().startsWith(S), `${r.sel} → ${s}`).toBe(true)
+  })
+  it('every selector starts at an agents class (or the root with a state class): no rule on bare elements', () => {
+    for (const r of rules) {
+      for (const s of splitSelectors(r.sel)) {
+        const first = s.trim().split(/[\s>+~]+/)[0]!
+        expect(/^(body\.(layout-phone|agent-open|agents-open|turns-open)|\.(agent|agents|ag|av)-|\.user-prompt\.ag-notice|button\.ag-)/.test(first), s).toBe(true)
+        const parts = s.trim().split(/[\s>+~]+/)
+        for (const p of parts) expect(/^(table|button|mark|td|tr|pre|div|span|a|code)$/.test(p), `${s}: a bare ${p}`).toBe(false)
+      }
+    }
+  })
+})

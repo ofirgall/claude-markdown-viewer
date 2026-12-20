@@ -20,6 +20,8 @@ import {
   setFileUi, setListOpen, setViewedMark, turnOf, type ScopeKey,
 } from './state'
 import { listChanges, startCollapsed } from './model'
+import { partTitle, reviewTotals, totalSets, useAgentParts, type AgentPart } from './agents'
+import { revealAgentCall, revealAgentFromReview } from '../agents/reveal'
 
 const SPLIT_MIN = 900
 const LIST_MIN = 1000
@@ -62,9 +64,9 @@ export function ReviewView(p: { session: Session }) {
   /** turns that changed files (the turn scope's ‹ ›) */
   const changedTurns = createMemo(() => [...new Set((p.session.state.index?.files ?? []).flatMap(f => f.turns))].sort((a, b) => a - b))
 
-  // ---- the scroller's geometry
+  // ---- the scroller's geometry (Claude's own files: the agents' parts below them are not the list's, subagent-view U16)
   const line = () => box.getBoundingClientRect().top + bar.getBoundingClientRect().height
-  const sections = () => [...col.querySelectorAll<HTMLElement>('section.rv-file')]
+  const sections = () => [...col.querySelectorAll<HTMLElement>('.rv-files section.rv-file')]
   const sectionOf = (path: string) => sections().find(s => s.dataset.path === path)
 
   // ---- anchor: the row at the top of the view stays at the same place on the screen across updates (U9)
@@ -155,12 +157,16 @@ export function ReviewView(p: { session: Session }) {
     const t = untrack(target)
     void waitFor(() => (m.list().state !== 'loading' || m.list().files.length) && col.isConnected, 8000).then(() => {
       if (scope() !== s) return
-      if (t?.path) jumpTo(t.path)
+      if (t?.agent) jumpToAgent(t.agent, t.path)
+      else if (t?.path) jumpTo(t.path)
       else box.scrollTop = scopeUi(s).scroll
     })
   }))
   // a new target file on the same scope (an entry point naming a file)
-  createEffect(on(() => target()?.path, (path, was) => { if (path && was !== undefined && path !== was) jumpTo(path) }, { defer: true }))
+  createEffect(on(() => target()?.path, (path, was) => { if (path && was !== undefined && path !== was && !target()?.agent) jumpTo(path) }, { defer: true }))
+  // an agent's `Changes` on the same turn: its part comes into view (subagent-view U16)
+  createEffect(on(() => target()?.agent, (a, was) => { if (a && a !== was && was !== undefined) jumpToAgent(a, target()?.path) }, { defer: true }))
+  const parts = useAgentParts(p.session, scope, client, onChange)
 
   // focus into the review on open, the previous scope's scroll kept on close
   createEffect(on(() => !!target(), open => {
@@ -210,7 +216,7 @@ export function ReviewView(p: { session: Session }) {
       const s = scope()
       if (s) scopeUi(s).current = cur
     }, { root: box, rootMargin: `-${top + 2}px 0px 0px 0px`, threshold: [0, 1] })
-    queueMicrotask(() => { for (const s of col.querySelectorAll('.rv-sentinel')) io!.observe(s) })
+    queueMicrotask(() => { for (const s of col.querySelectorAll('.rv-files .rv-sentinel')) io!.observe(s) })
   })
   onCleanup(() => io?.disconnect())
 
@@ -230,6 +236,29 @@ export function ReviewView(p: { session: Session }) {
       if (tries++ < 20) setTimeout(put, 50)
     }
     put()
+  }
+  /** Bring an agent's part (or one of its files) under the bar, once it shows (subagent-view U16). */
+  function jumpToAgent(agent: string, path?: string): void {
+    userMoved()
+    const my = ++jumpTok
+    const find = () => {
+      const part = col.querySelector<HTMLElement>(`[data-agent-part="${CSS.escape(agent)}"]`)
+      if (!part || !path) return part
+      return [...part.querySelectorAll<HTMLElement>('section.rv-file')].find(x => x.dataset.path === path) ?? null
+    }
+    void waitFor(() => (my === jumpTok ? find() : null) || (my !== jumpTok ? 'gone' : null), 8000).then(el => {
+      if (!el || el === 'gone' || my !== jumpTok) return
+      let tries = 0
+      const put = () => {
+        if (my !== jumpTok) return
+        const e = find()
+        if (!e) return
+        const d = e.getBoundingClientRect().top - line()
+        if (Math.abs(d) >= 1) box.scrollTop += d
+        if (tries++ < 20) setTimeout(put, 50)
+      }
+      put()
+    })
   }
   /** The current file measured now (a key press acts on what is on screen, not on the observer's last word). */
   function measureCurrent(): string | undefined {
@@ -334,17 +363,8 @@ export function ReviewView(p: { session: Session }) {
   }
 
   // ---- totals
-  const totals = createMemo(() => {
-    let add = 0, del = 0, known = 0
-    for (const f of files()) {
-      const st = model()?.file(f.path)
-      const a = st?.state === 'ready' ? st.data.add : f.add
-      const d = st?.state === 'ready' ? st.data.del : f.del
-      if (a !== undefined && a >= 0) { add += a; del += d ?? 0; known++ }
-    }
-    return { add, del, known }
-  })
-  const viewedCount = () => files().filter(f => { const st = model()?.file(f.path); return st?.state === 'ready' && isViewed(fileKey(scope()!, f.path), st.data.sig) }).length
+  // Claude's files and the agents' parts together (live check bug 7)
+  const totals = createMemo(() => reviewTotals(totalSets(model(), scope(), files(), parts())))
   const ago = () => {
     const t = list().fetchedAt
     if (!t) return ''
@@ -405,9 +425,9 @@ export function ReviewView(p: { session: Session }) {
             <button type="button" class="rv-seg-btn" aria-pressed={scope() === 'g:branch'} data-testid="rv-scope-branch" onClick={() => retargetReview({ scope: 'g:branch' })}>Branch</button>
           </div>
           <span class="rv-totals" data-testid="rv-totals">
-            {files().length} file{files().length === 1 ? '' : 's'}
+            {totals().files} file{totals().files === 1 ? '' : 's'}
             <Show when={totals().known}> <span class="add">+{totals().add.toLocaleString('en-US')}</span> <span class="del">−{totals().del.toLocaleString('en-US')}</span></Show>
-            <span class="rv-dim" data-testid="rv-viewed-count"> · {viewedCount()} of {files().length} viewed</span>
+            <span class="rv-dim" data-testid="rv-viewed-count"> · {totals().viewed} of {totals().files} viewed</span>
           </span>
           <span class="rv-spacer" />
           <Show when={narrow() || !listOpen()}>
@@ -425,9 +445,6 @@ export function ReviewView(p: { session: Session }) {
           </Show>
         </div>
         <Show when={base() && list().base}>{b => <div class="rv-base rv-dim" data-testid="rv-base">Compared with {b().label}</div>}</Show>
-        <Show when={list().subagent}>
-          <div class="rv-base rv-dim" data-testid="rv-subagent">This turn ran a subagent: edits made by subagents are not listed here. <button type="button" class="rv-link" onClick={() => retargetReview({ scope: 'g:head' })}>See the working tree</button></div>
-        </Show>
         <Show when={dropdown() && narrow()}>
           <div class="rv-dropdown" data-testid="rv-dropdown" onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setDropdown(false) } }}>{listEl()}</div>
         </Show>
@@ -443,10 +460,13 @@ export function ReviewView(p: { session: Session }) {
               </div>
             </Match>
             <Match when={list().state === 'loading' && !files().length}><div class="rv-empty rv-dim" data-testid="rv-list-loading">Loading…</div></Match>
-            <Match when={!files().length}><div class="rv-empty rv-dim" data-testid="rv-no-changes">No changes in {scopeLabel().toLowerCase()}.</div></Match>
+            <Match when={!files().length && !parts().length}><div class="rv-empty rv-dim" data-testid="rv-no-changes">No changes in {scopeLabel().toLowerCase()}.</div></Match>
           </Switch>
           <Show when={list().state === 'error' && files().length}>
             <div class="rv-note rv-err" data-testid="rv-refresh-failed">{list().message} <button type="button" class="rv-btn" onClick={() => void refresh()}>Retry</button></div>
+          </Show>
+          <Show when={parts().length}>
+            <h3 class="rv-part-head" data-testid="rv-claude-head">Claude<span class="rv-dim"> · {files().length ? `${files().length} file${files().length === 1 ? '' : 's'}` : 'no files changed'}</span></h3>
           </Show>
           <div class="rv-files">
             <Show when={model()} keyed>{m => (
@@ -457,9 +477,53 @@ export function ReviewView(p: { session: Session }) {
               )}</For>
             )}</Show>
           </div>
+          <For each={parts()}>{part => (
+            <AgentPartView session={p.session} part={part} mode={mode()} shown={shown} absolute={absolute} scroller={() => box} onRendered={restore} />
+          )}</For>
         </div>
       </div>
       <div class="sr-only" role="status" aria-live="polite" data-testid="rv-live">{announce()}</div>
     </div>
+  )
+}
+
+/** One agent's part of a turn's review (subagent-view U16): a heading (`Explore: find usages · 2 files +14 −3`), then its files. */
+export function AgentPartView(p: {
+  session: Session; part: AgentPart; mode: 'unified' | 'split'; shown(path: string): string; absolute(path: string): string
+  scroller(): HTMLElement | undefined; onRendered(): void
+}) {
+  const sum = () => p.session.agents.state.agents[p.part.id]
+  const list = () => p.part.model.list()
+  const files = () => list().files
+  const paths = createMemo(() => files().map(f => f.path), undefined, { equals: (a, b) => a.length === b.length && a.every((x, i) => x === b[i]) })
+  const fileOf = (path: string) => files().find(f => f.path === path) ?? { path }
+  const totals = createMemo(() => {
+    let add = 0, del = 0
+    for (const f of files()) { const st = p.part.model.file(f.path); add += st?.state === 'ready' ? st.data.add : Math.max(0, f.add ?? 0); del += st?.state === 'ready' ? st.data.del : f.del ?? 0 }
+    return { add, del }
+  })
+  return (
+    <section class="rv-agent-part" data-testid="rv-agent-part" data-agent-part={p.part.id} aria-label={`Changes by ${partTitle(sum())}`}>
+      <h3 class="rv-part-head" data-testid="rv-agent-head">
+        <span class="rv-part-mark" aria-hidden="true">⚇</span> {partTitle(sum())}
+        <span class="rv-dim"> · {files().length} file{files().length === 1 ? '' : 's'}</span>
+        <Show when={files().length}> <span class="add">+{totals().add.toLocaleString('en-US')}</span> <span class="del">−{totals().del.toLocaleString('en-US')}</span></Show>
+        <button type="button" class="rv-btn rv-part-show" data-testid="rv-agent-show" disabled={sum()?.turn === undefined}
+          title={sum()?.turn === undefined ? 'not placed yet' : undefined} aria-label={`Show ${partTitle(sum())} in the conversation`}
+          onClick={() => void revealAgentFromReview(p.session, p.part.id)}>Show in conversation</button>
+      </h3>
+      <Switch>
+        <Match when={list().state === 'unavailable' || (list().state === 'error' && !files().length)}>
+          <div class="rv-note rv-dim" data-testid="rv-agent-unavailable">{list().notServed ? 'This agent\'s changes are not available through this app version.' : list().message || 'The agent\'s changes could not be loaded.'}
+            {' '}<button type="button" class="rv-btn" onClick={() => void p.part.model.refresh()}>Retry</button></div>
+        </Match>
+        <Match when={list().state === 'loading' && !files().length}><div class="rv-note rv-dim">Loading…</div></Match>
+      </Switch>
+      <For each={paths()}>{(path, i) => (
+        <FileDiff scope={p.part.model} scopeKey={p.part.model.key} file={fileOf(path)} index={i()} mode={p.mode} shown={p.shown(path)} absolute={p.absolute(path)}
+          scroller={() => p.scroller()!} onShowInConversation={(_n, c) => void revealAgentCall(p.session, p.part.id, c)}
+          onOpenTurn={() => {}} onRendered={p.onRendered} />
+      )}</For>
+    </section>
   )
 }

@@ -70,9 +70,9 @@ export function publicControls(s: ControlsState, home: string, epoch?: number): 
 
 // ---- requests
 
-export type ControlOp = 'stop' | 'mode' | 'model' | 'effort' | 'thinking' | 'commands'
+export type ControlOp = 'stop' | 'stop-agent' | 'mode' | 'model' | 'effort' | 'thinking' | 'commands'
 
-/** `POST /api/s/<id>/stop` body. */
+/** `POST /api/s/<id>/stop` and `POST /api/s/<id>/agents/<agent>/stop` body. */
 export interface StopBody { from?: Surface }
 /** `POST /api/s/<id>/controls` body. */
 export type ControlsBody =
@@ -81,22 +81,25 @@ export type ControlsBody =
   | { key: 'effort'; value: string; from?: Surface }
   | { key: 'thinking'; value: boolean; from?: Surface }
 export type StopResult = 'stopped' | 'idle'
+/** `stop-agent` (subagent-view D8): `POST /api/s/<id>/agents/<agent>/stop` answers `{ result }` */
+export type StopAgentResult = 'stopped' | 'not-running'
+export interface StopAgentAnswer { result: StopAgentResult }
 export type ControlsResult = 'done' | 'queued'
 export interface StopAnswer { result: StopResult }
 export interface ControlsAnswer { result: ControlsResult; state: PublicControlsState }
 
-/** One request on the control channel: a line of `GET /control/wait` (daemon → mod). `args` is the body's `{value, confirm?, from?}` for a key, `{from?}` for stop. */
+/** One request on the control channel: a line of `GET /control/wait` (daemon → mod). `args` is the body's `{value, confirm?, from?}` for a key, `{from?}` for stop, `{agent, from?}` for stop-agent. */
 export interface ControlRelay { id: string; op: ControlOp; args: Record<string, unknown> }
 /** The mod's answer: `POST /control/<id>/result` (mod → daemon). */
 export type ControlRelayResult =
-  | { session: string; ok: true; result: StopResult | ControlsResult | 'listed'; state?: ControlsState }
+  | { session: string; ok: true; result: StopResult | StopAgentResult | ControlsResult | 'listed'; state?: ControlsState }
   | { session: string; ok: false; error: { code: ControlErrorCode; message?: string }; state?: ControlsState }
 
-export type ControlErrorCode = 'unavailable' | 'timeout' | 'bad_value' | 'busy' | 'confirm_required' | 'mode_unavailable' | 'locked' | 'unsupported'
+export type ControlErrorCode = 'unavailable' | 'timeout' | 'bad_value' | 'busy' | 'confirm_required' | 'mode_unavailable' | 'locked' | 'unsupported' | 'not_found'
 /** HTTP status per code (D2). The 409 ones carry the current `state`. */
 export const CONTROL_ERROR_STATUS: Record<ControlErrorCode, number> = {
   unavailable: 503, timeout: 504, bad_value: 400,
-  busy: 409, confirm_required: 409, mode_unavailable: 409, locked: 409, unsupported: 409,
+  busy: 409, confirm_required: 409, mode_unavailable: 409, locked: 409, unsupported: 409, not_found: 404,
 }
 export interface ControlError { error: ControlErrorCode; message: string; state?: PublicControlsState }
 

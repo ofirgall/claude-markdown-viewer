@@ -1,4 +1,5 @@
-import { For, Match, Show, Switch, createResource, createSignal } from 'solid-js'
+import { For, Match, Show, Switch, createMemo, createResource, createSignal } from 'solid-js'
+import { Dynamic } from 'solid-js/web'
 import type { Attachment, Call } from '../../shared/model'
 import { fetchBlob, type BlobText } from './data/blobs'
 import { useTransport } from './data/transport'
@@ -6,6 +7,8 @@ import { Md } from './Md'
 import { EDIT_TOOLS } from './files'
 import { isToolOpen, setToolOpen } from './ui'
 import { InlineDiff, type InlineCtx } from './review/InlineDiff'
+import type { Session } from './data/session'
+import { agentCall } from './agents/slot'
 
 const kb = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`)
 
@@ -19,7 +22,7 @@ export function fence(text: string, lang: string): string {
 const full = (c: Call) => (c.label.startsWith(c.name) ? c.label : `${c.name} ${c.label}`)
 
 /** One side of a call (its input or its output), fetched when this is mounted (that is, when the call is open). */
-function BlobPart(p: { session: string; title: string; hash: string; lang: string }) {
+export function BlobPart(p: { session: string; title: string; hash: string; lang: string }) {
   const transport = useTransport()
   const [full, setFull] = createSignal(false)
   const [blob] = createResource(
@@ -112,8 +115,42 @@ function CallRow(p: { session: string; call: Call; attachments?: Attachment[]; r
   )
 }
 
+interface Segment { key: string; agent: boolean; calls: Call[] }
+/** A tools item's calls in order: runs of plain calls, and each call with an agent on its own (U1). Keys: `g:<first call id>`, `a:<call id>`. */
+export function segments(calls: readonly Call[], agents: boolean): Segment[] {
+  if (!agents || !calls.some(c => c.agent)) return [{ key: `g:${calls[0]?.id ?? ''}`, agent: false, calls: calls as Call[] }]
+  const out: Segment[] = []
+  for (const c of calls) {
+    if (c.agent) { out.push({ key: `a:${c.id}`, agent: true, calls: [c] }); continue }
+    const last = out.at(-1)
+    if (last && !last.agent) last.calls.push(c)
+    else out.push({ key: `g:${c.id}`, agent: false, calls: [c] })
+  }
+  return out
+}
+
+/**
+ * A tools item: consecutive plain calls fold into groups, and a call that started or resumed an agent stands between them as a row of
+ * its own (U1), when the daemon serves agents and the agents UI is loaded. Otherwise one group, as before.
+ */
+export function ToolGroup(p: { session: string; sess?: Session; depth?: number; calls: Call[]; attachments?: Attachment[]; review?: InlineCtx }) {
+  const on = () => !!p.sess?.agents.on() && !!agentCall()
+  const segs = createMemo(() => segments(p.calls, on()))
+  const keys = createMemo(() => segs().map(s => s.key), undefined, { equals: (a, b) => a.length === b.length && a.every((x, i) => x === b[i]) })
+  return (
+    <For each={keys()}>{k => {
+      const seg = () => segs().find(s => s.key === k) ?? { key: k, agent: false, calls: [] }
+      return (
+        <Show when={seg().agent} fallback={<Group session={p.session} calls={seg().calls} attachments={p.attachments} review={p.review} />}>
+          <Dynamic component={agentCall()} session={p.sess!} call={seg().calls[0]!} depth={p.depth ?? 0} attachments={p.attachments} review={p.review} />
+        </Show>
+      )
+    }}</For>
+  )
+}
+
 /** Consecutive tool calls folded into one group: count, tool names, failures and the running call in the summary. */
-export function ToolGroup(p: { session: string; calls: Call[]; attachments?: Attachment[]; review?: InlineCtx }) {
+function Group(p: { session: string; calls: Call[]; attachments?: Attachment[]; review?: InlineCtx }) {
   const key = () => `g:${p.calls[0]?.id ?? ''}`
   const open = () => isToolOpen(key())
   const names = () => {

@@ -1,7 +1,8 @@
 // The change routes (change-review D6, D12), read-only and session-scoped under /api/s/<id>/:
 //
 //   changes/t/<n>[.<rev>]?[rev=][&path=][&full=1][&ctx=all]   TurnChanges
-//   changes/file?path=[&ctx=all]                              FileChanges (the path must be in the session's edited files)
+//   changes/file?path=[&ctx=all]                              FileChanges (the path must be in the session's edited files); an agent's edits carry `agent`
+//   changes/a/<agent>?[rev=][&path=][&full=1][&ctx=all]   AgentChanges (subagent-view D9): a sealed agent at its own rev is immutable
 //
 // Hunks come from recorded change blobs and snapshots only: nothing here reads the workspace.
 import crypto from 'node:crypto'
@@ -9,7 +10,9 @@ import type { Daemon } from './lifecycle.ts'
 import { send, type Ctx } from './http.ts'
 import { IMMUTABLE, reply } from './compress.ts'
 import type { SessionStore } from './store.ts'
-import { fileChanges, turnChanges, type ChangeOpts, type ChangeSource } from './changes-view.ts'
+import type { Turn } from '../shared/model.ts'
+import { agentChanges, fileChanges, turnChanges, type ChangeOpts, type ChangeSource } from './changes-view.ts'
+import { agentIdOf } from './agents-routes.ts'
 
 const SID = '([A-Za-z0-9][A-Za-z0-9._-]{0,127})'
 const MAX_PATH = 4096
@@ -20,6 +23,12 @@ const sourceOf = (store: SessionStore, id: string): ChangeSource => ({
   turn: (n, rev) => store.turn(id, n, rev),
   blob: async h => (await store.blob(id, h))?.toString('utf8'),
   snap: h => store.snap(id, h),
+  // the agents attributed to a main turn, with their runs, for the file view (an agent's edits join the turn's in `changes/file`)
+  agents: async n => {
+    const out: { agent: string; runs: Turn[] }[] = []
+    for (const a of await store.agents(id)) if (a.turn === n && !a.statusOnly && a.edits) out.push({ agent: a.id, runs: await store.agentRuns(id, a.id) })
+    return out
+  },
 })
 
 /** The query keys the change routes take, checked: `full` only as `1`, `ctx` only as `all`. A string is an error answer. */
@@ -58,6 +67,26 @@ export function registerChanges(d: Daemon, o: ChangeRouteDeps): void {
     await reply(ctx.req, ctx.res, { type: 'application/json', body, cache: rev === undefined ? 'no-cache' : IMMUTABLE, etag })
   })
 
+  d.tcp.get(new RegExp(`^/api/s/${SID}/changes/a/([^/]+)$`), async ctx => {
+    const id = ctx.match![1]!
+    const agent = agentIdOf(ctx.match![2]!)
+    if (!agent) return bad(ctx, 'bad agent id')
+    const q = ctx.url.searchParams
+    const revQ = q.get('rev')
+    if (revQ !== null && !/^\d+$/.test(revQ)) return bad(ctx, 'bad rev')
+    const opts = options(ctx.url, true)
+    if (typeof opts === 'string') return bad(ctx, opts)
+    const sum = await store.agentSummary(id, agent)
+    if (!sum) return send(ctx.res, 404, 'not found')
+    const runs = sum.statusOnly ? [] : await store.agentRuns(id, agent)
+    const body = JSON.stringify(await agentChanges(agent, sum.rev, runs, sourceOf(store, id), opts))
+    // a running agent follows its pushes: never cached. A sealed one at its own rev never changes; without a rev it is revalidated.
+    if (!sum.sealed) return reply(ctx.req, ctx.res, { type: 'application/json', body, cache: 'no-store' })
+    const query = [...q].filter(([k]) => k !== 'rev').map(([k, v]) => `${k}=${v}`).sort().join('&')
+    const etag = `"${sum.rev}${query ? `.${crypto.createHash('sha1').update(query).digest('hex').slice(0, 8)}` : ''}"`
+    await reply(ctx.req, ctx.res, { type: 'application/json', body, cache: revQ !== null && Number(revQ) === sum.rev ? IMMUTABLE : 'no-cache', etag })
+  })
+
   d.tcp.get(new RegExp(`^/api/s/${SID}/changes/file$`), async ctx => {
     const id = ctx.match![1]!
     const path = ctx.url.searchParams.get('path')
@@ -69,7 +98,7 @@ export function registerChanges(d: Daemon, o: ChangeRouteDeps): void {
     if (!idx || !file) return send(ctx.res, 404, 'not found') // a path Claude never edited: nothing is read
     const body = JSON.stringify(await fileChanges(sourceOf(store, id), file, opts))
     // the answer depends only on the touching turns' revisions (a live turn's rev moves with every change) and the query
-    const key = JSON.stringify([path, opts.ctx ?? null, file.turns.map(t => idx.turns[t - 1]?.rev)])
+    const key = JSON.stringify([path, opts.ctx ?? null, file.turns.map(t => idx.turns[t - 1]?.rev), (await store.agents(id)).filter(a => a.turn !== undefined && file.turns.includes(a.turn)).map(a => [a.id, a.rev])])
     await reply(ctx.req, ctx.res, { type: 'application/json', body, cache: 'no-cache', etag: `"${crypto.createHash('sha1').update(key).digest('hex').slice(0, 16)}"` })
   })
 }

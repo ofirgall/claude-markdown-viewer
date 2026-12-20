@@ -62,6 +62,16 @@ describe('sameOrigin events', () => {
     FakeES.last.emit('controls', '{"available":false}', '9')
     expect(got).toEqual([['controls', '{"available":false}', '9']])
   })
+  it('listens for the agent and agents events (subagent-view)', () => {
+    expect(SSE_NAMES).toContain('agent')
+    expect(SSE_NAMES).toContain('agents')
+    const t = sameOrigin('s1', { EventSource: ES })
+    const got: unknown[] = []
+    t.events('events', (...a) => got.push(a), () => {})
+    FakeES.last.emit('agents', '{"agents":[]}')
+    FakeES.last.emit('agent', '{"id":"a1"}')
+    expect(got).toEqual([['agents', '{"agents":[]}', undefined], ['agent', '{"id":"a1"}', undefined]])
+  })
   it('reports offline and closes on error; unsubscribe closes and silences', () => {
     const t = sameOrigin('s1', { EventSource: ES })
     const on = vi.fn(), st = vi.fn()

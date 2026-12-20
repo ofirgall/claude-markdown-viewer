@@ -1,7 +1,7 @@
 // Assembling the change answers (change-review D3, D4, D6, D8, D12): a turn's changes per file, and a file's changes across
 // the session. Pure over a `ChangeSource`; the HTTP side is changes-routes.ts.
 import type {
-  EditChange, EditEntry, EditedFile, FileChanges, FileDiff, Hunk, NetWhy, Turn, TurnChanges, TurnFileChanges,
+  AgentChanges, EditChange, EditEntry, EditedFile, FileChanges, FileDiff, Hunk, NetWhy, Turn, TurnChanges, TurnFileChanges,
 } from '../shared/model.ts'
 import { EDIT_TOOLS } from './files.ts'
 import { EMPTY, LIMITS, countHunks, cutHunks, diffText, extractChange, hunkLines, validHunks } from './changes.ts'
@@ -10,6 +10,8 @@ export interface ChangeSource {
   turn(n: number, rev?: number): Promise<Turn | undefined>
   blob(hash: string): Promise<string | undefined>
   snap(hash: string): Promise<string | undefined>
+  /** the agents attributed to main turn `n` (subagent-view D9) with their runs; absent: the source knows no agents */
+  agents?(n: number): Promise<{ agent: string; runs: Turn[] }[]>
 }
 
 export interface ChangeOpts {
@@ -105,7 +107,7 @@ const diffOf = (path: string, status: 'added' | 'modified', full: Hunk[], b: Bud
   }
 }
 
-async function editEntry(e: EditChange, src: ChangeSource, o: ChangeOpts, b: Budget, limit: number): Promise<EditEntry> {
+async function editEntry(e: EditChange, src: ChangeSource, o: ChangeOpts, b: Budget, limit: number, agent?: string): Promise<EditEntry> {
   let hunks = e.hunks
   const snapshots = !!(e.before && e.after)
   if (o.ctx === 'all' && snapshots) {
@@ -121,15 +123,16 @@ async function editEntry(e: EditChange, src: ChangeSource, o: ChangeOpts, b: Bud
     ...(cut.omitted ? { omitted: true as const } : { hunks: cut.hunks }),
     ...(cut.truncated ? { truncated: cut.truncated } : {}),
     expandable: o.ctx !== 'all' && snapshots && !cut.truncated,
+    ...(agent ? { agent } : {}),
   }
 }
 
-async function fileEntry(path: string, edits: EditChange[], src: ChangeSource, o: ChangeOpts, b: Budget, limit: number): Promise<TurnFileChanges> {
+async function fileEntry(path: string, edits: EditChange[], src: ChangeSource, o: ChangeOpts, b: Budget, limit: number, owner?: ReadonlyMap<EditChange, string>): Promise<TurnFileChanges> {
   const status = edits[0]!.status
   const n = await net(edits, src, o.ctx)
   const netDiff = n.hunks ? diffOf(path, status, n.hunks, b, limit, !!n.expandable) : null
   const entries: EditEntry[] = []
-  for (const e of edits) entries.push(await editEntry(e, src, o, b, limit))
+  for (const e of edits) entries.push(await editEntry(e, src, o, b, limit, owner?.get(e)))
   const counts = netDiff ?? { add: entries.reduce((s, e) => s + e.add, 0), del: entries.reduce((s, e) => s + e.del, 0) }
   return {
     path, status, add: counts.add, del: counts.del, net: netDiff,
@@ -157,15 +160,41 @@ export async function turnChanges(src: ChangeSource, n: number, rev: number | un
   return { answer: { n: turn.n, rev: turn.rev, files }, sealed: turn.sealed }
 }
 
+/**
+ * `changes/a/<id>` (subagent-view D9): one agent's changes, per run that changed files, in the shape of a turn's. The answer's line budget is
+ * shared by the runs, so it is as large as a turn's. `rev` is the agent's rev.
+ */
+export async function agentChanges(id: string, rev: number, runs: readonly Turn[], src: ChangeSource, o: ChangeOpts = {}): Promise<AgentChanges> {
+  const { limit, budget } = budgets(o)
+  const out: AgentChanges['runs'] = []
+  for (const run of runs) {
+    const byPath = new Map<string, EditChange[]>()
+    for (const e of await editsOf(run, src)) {
+      if (o.path !== undefined && e.path !== o.path) continue
+      byPath.set(e.path, [...(byPath.get(e.path) ?? []), e])
+    }
+    if (!byPath.size) continue
+    const files: TurnFileChanges[] = []
+    for (const [path, edits] of byPath) files.push(await fileEntry(path, edits, src, o, budget, limit))
+    out.push({ k: run.n, rev: run.rev, files })
+  }
+  return { id, rev, runs: out }
+}
+
 /** `changes/file`: each turn's change to the file and the session net; `file` must come from the session's edited-files list. */
 export async function fileChanges(src: ChangeSource, file: EditedFile, o: ChangeOpts = {}): Promise<FileChanges> {
   const { limit, budget } = budgets({ ...o, path: file.path })
   const all: EditChange[] = []
   const perTurn: { turn: Turn; edits: EditChange[] }[] = []
+  const owner = new Map<EditChange, string>() // the agent of each edit an agent's run made
   for (const n of file.turns) {
     const turn = await src.turn(n)
     if (!turn) continue
+    // the main conversation's edits of the turn, then each agent attributed to it, in the order the source gives them (D9)
     const edits = (await editsOf(turn, src)).filter(e => e.path === file.path)
+    for (const a of (await src.agents?.(n)) ?? []) {
+      for (const run of a.runs) for (const e of (await editsOf(run, src)).filter(x => x.path === file.path)) { owner.set(e, a.agent); edits.push(e) }
+    }
     if (!edits.length) continue
     perTurn.push({ turn, edits })
     all.push(...edits)
@@ -184,7 +213,7 @@ export async function fileChanges(src: ChangeSource, file: EditedFile, o: Change
   const turnBudget = new Budget(LIMITS.answerLines)
   const turns: FileChanges['turns'] = []
   for (const { turn, edits } of perTurn) {
-    const { path: _p, ...rest } = await fileEntry(file.path, edits, src, turnOpts, turnBudget, LIMITS.fileLines)
+    const { path: _p, ...rest } = await fileEntry(file.path, edits, src, turnOpts, turnBudget, LIMITS.fileLines, owner)
     turns.push({ n: turn.n, rev: turn.rev, ...rest })
   }
   return { path: file.path, turns, session, ...(sessionWhy ? { sessionWhy } : {}), ...(outside ? { outside: true as const } : {}) }

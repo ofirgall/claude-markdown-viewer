@@ -9,7 +9,9 @@ import { ControlHttpError, createControlClient } from './control-client'
 import { createControls } from './controls'
 import { createModeKeys } from './mode-keys'
 import { createStatusCollector, createStatusReporter } from './status'
-import { createPusher, createThrottle, mirror, withDraft, type Draft, type PostResult, type PusherDeps } from './push'
+import { createPusher, createThrottle, mirror, withDraft, createLinks, createEditResults, EDIT_TOOLS, type Draft, type MirrorCtx, type PostResult, type PusherDeps } from './push'
+import { createAgents, isPaneAddress, type AgentListEntry, type Agents } from './agent-push'
+import { AGENTS_MINOR, PROTOCOL } from '../src/shared/ask-protocol'
 
 // Pushes the conversation to the preview daemon (dist/mdp.mjs) over its Unix
 // socket: the mod diffs $.session.messages() against what the daemon has
@@ -26,6 +28,7 @@ let pluginVersion = '0.0.0'
 let agentKey: string | undefined // the session's agents-bridge key (SPEC 5.2), when it runs in a host pane
 
 const sockPath = () => `${runDir}/ingest.sock`
+let agentsDaemonOk: boolean | undefined // the daemon's /health protocol speaks agents (subagent-view D4); undefined: not asked yet
 
 async function readVersion($: EngineInterface, root: string): Promise<string> {
   return $.fs.read(`${root}/.claude-plugin/plugin.json`).then(t => String(JSON.parse(t).version ?? '0.0.0'), () => '0.0.0')
@@ -40,6 +43,7 @@ async function ensureDaemon($: EngineInterface): Promise<typeof info> {
   if (r.exitCode !== 0) throw new Error(`mdp --ensure exited ${r.exitCode}: ${(r.stderr ?? '').trim().slice(0, 200)}`)
   const parsed = JSON.parse(r.stdout.trim().split('\n').at(-1) ?? '')
   info = { port: Number(parsed.port), token: String(parsed.token) }
+  agentsDaemonOk = undefined // the daemon may be a different one: ask its protocol again before the next agent push
   return info
 }
 
@@ -182,11 +186,15 @@ const optionsOf = () => {
 // `$` is only ever used as $.noun.event(...) inside a hook, so each hook
 // builds the pusher's dependencies from its own handle.
 const pusher = createPusher()
+// the links an Agent or SendMessage call has to its agent, and the results of subagents' edit calls (subagent-view D2, D9)
+const links = createLinks()
+const editResults = createEditResults()
+const mirrorCtx: MirrorCtx = { agentOf: (id, engine) => links.agentOf(id, engine), resultOf: id => editResults.get(id) }
 const DRAFT_PUSH_MS = 400 // design D3
 let draft: Draft | undefined // the streamed reply of the main loop's current step
 const depsOf = ($: EngineInterface): PusherDeps => ({
   session: async () => sessionId,
-  messages: async () => withDraft((await $.session.messages()).map(mirror), draft),
+  messages: async () => withDraft((await $.session.messages()).map(m => mirror(m, mirrorCtx)), draft),
   meta: async force => readMeta($, force),
   options: optionsOf,
   version: () => pluginVersion,
@@ -411,9 +419,16 @@ function controlsOf($: EngineInterface): NonNullable<typeof controlsCtx> | undef
       commandRun: a => $.command.run(a),
       commandList: () => $.command.list(),
       abort: turnId => $.turn.abort({ turnId }),
+      agentList: async () => (await $.agent.list()).map(a => ({ id: a.id, status: a.status })),
+      // the flat input: a nested `input` is refused (subagent-view D8); `task_id` is always the engine's id, never a name
+      taskStop: async taskId => {
+        const r = await $.tool.call({ tool: 'TaskStop', task_id: taskId })
+        return 'deny' in r && typeof r.deny === 'string' ? { deny: r.deny } : undefined
+      },
       settings: async () => (await $.settings.read()) as Record<string, unknown>,
     },
     keys,
+    agents: { tracked: id => agentsCtx?.agents.tracked(id), afterStop: id => agentsCtx ? agentsCtx.agents.afterStop(id) : Promise.resolve() },
     session: () => sessionId,
     reportState: (session, state) => client.reportState(session, state),
     reportCommands: (session, commands) => client.reportCommands(session, commands),
@@ -480,6 +495,73 @@ function statusOf($: EngineInterface): NonNullable<typeof statusCtx> | undefined
   return (statusCtx = { collector, reporter })
 }
 
+// ---- agents (agent-push.ts, subagent-view D3, D4): each subagent's own transcript and summary, pushed to the daemon's
+// POST /ingest/agent. Built like the controls: from a context that lives as long as the session, since its throttled pushes outlive
+// the hook that asked for them. `$` is the latest hook's handle.
+let agentsCtx: { agents: Agents } | undefined
+
+async function agentsDaemonSpeaks($: EngineInterface): Promise<boolean> {
+  if (agentsDaemonOk !== undefined) return agentsDaemonOk
+  const r = await $.http.fetch('http://mdp/health', { method: 'GET', socketPath: sockPath(), timeoutMs: 1_500 })
+  if (r.status !== 200) throw new Error(`health: status ${r.status}`)
+  let protocol: { major?: unknown; minor?: unknown } | undefined
+  try { protocol = (JSON.parse(r.text) as { protocol?: typeof protocol }).protocol } catch { /* not JSON: not a daemon that speaks agents */ }
+  return (agentsDaemonOk = protocol?.major === PROTOCOL.major && typeof protocol.minor === 'number' && protocol.minor >= AGENTS_MINOR)
+}
+
+function agentsOf($: EngineInterface): Agents | undefined {
+  if (!runDir) return undefined // session.start has not run: the daemon's socket is unknown
+  if (agentsCtx) return agentsCtx.agents
+  const log = (line: string) => void $.ui.log(`markdown-preview: ${line}`, { to: 'debug' })
+  const agents = createAgents({
+    session: () => sessionId,
+    messages: async id => {
+      const m = await $.session.messages({ agentId: id })
+      if ('deny' in m) return undefined // a pane teammate, a workflow's agent, or one the session has no transcript of
+      return (m as Parameters<typeof mirror>[0][]).map(x => mirror(x, mirrorCtx))
+    },
+    list: async () => (await $.agent.list()) as readonly AgentListEntry[],
+    post: async body => {
+      const r = await $.http.fetch('http://mdp/ingest/agent', {
+        method: 'POST', socketPath: sockPath(), headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), timeoutMs: 10_000,
+      })
+      let json: { seq?: number; error?: string } = {}
+      try { json = JSON.parse(r.text) } catch { /* not JSON: the status says it */ }
+      return { status: r.status, seq: json.seq, error: json.error } satisfies PostResult
+    },
+    daemonOk: () => agentsDaemonSpeaks($),
+    reensure: async () => { await ensureDaemon($) },
+    now: () => Date.now(),
+    after: (f, ms) => afterOf($)(f, ms),
+    sealed: id => editResults.release(id),
+    log,
+  })
+  agentsCtx = { agents }
+  return agents
+}
+
+/** Forget every agent (a new conversation): the spawn map, the captured results and the pushers' state. */
+async function adoptAgents($: EngineInterface, ag: Agents): Promise<void> {
+  try {
+    const [list, main] = await Promise.all([$.agent.list(), $.session.messages()])
+    await ag.adopt(list as readonly AgentListEntry[], callOfIn(main as Parameters<typeof callOfIn>[0]))
+  } catch (err) {
+    $.ui.log(`markdown-preview: agents not adopted: ${String(err)}`, { to: 'debug' })
+  }
+}
+
+function resetAgents() {
+  links.reset()
+  editResults.clear()
+  agentsCtx?.agents.reset()
+}
+
+/** The tool use in the main transcript that started an agent (adoption: its call id). */
+const callOfIn = (messages: readonly { toolUses: readonly { tool_use_id: string; agentId?: string }[] }[]) => (id: string): string | undefined => {
+  for (const m of messages) for (const u of m.toolUses) if (u.agentId === id) return u.tool_use_id
+  return undefined
+}
+
 export const register: Register = (on, options) => {
   settings = options ?? {}
   on('session.start', async ($, e, next) => {
@@ -514,6 +596,9 @@ export const register: Register = (on, options) => {
     if (c) { c.controls.reset(); c.client.bind(sessionId); void c.controls.sendCommands() }
     const st = statusOf($)
     if (st) { st.reporter.reset(); void st.collector.start().then(() => st.reporter.request()) }
+    resetAgents()
+    const ag = agentsOf($)
+    if (ag) void adoptAgents($, ag) // agents already running: after a reload of the mods
     return started
   })
 
@@ -524,6 +609,7 @@ export const register: Register = (on, options) => {
     await queueClient?.endSession(sessionId).catch(() => {})
     bridge?.stop()
     controlsCtx?.client.unbind() // the daemon's controls for this session become unavailable
+    resetAgents()
     return next(e)
   })
 
@@ -531,7 +617,7 @@ export const register: Register = (on, options) => {
   // Bind the new id, push it, and register it with the bridge again (session.end stopped the client).
   on('session.load', async ($, e, next) => {
     // the old conversation, read before the swap, so its seal never carries the new one's messages
-    const before = sessionId ? await $.session.messages().then(m => m.map(mirror), () => undefined) : undefined
+    const before = sessionId ? await $.session.messages().then(m => m.map(x => mirror(x, mirrorCtx)), () => undefined) : undefined
     const loaded = await next(e)
     if (!loaded.id) return loaded
     if (loaded.id !== sessionId) {
@@ -541,6 +627,9 @@ export const register: Register = (on, options) => {
       await queueClient?.endSession(sessionId).catch(() => {})
       sessionId = loaded.id
       pusher.reset()
+      resetAgents()
+      const ag = agentsOf($)
+      if (ag) void adoptAgents($, ag)
       void pusher.request(depsOf($))
       const st = statusOf($)
       if (st) { st.reporter.reset(); void st.collector.start().then(() => st.reporter.request()) } // a new conversation: the model, layers and directory again
@@ -593,6 +682,40 @@ export const register: Register = (on, options) => {
     return { text: fallback ? 'Opened the preview in the browser.' : `Open ${url} in your browser.` }
   })
 
+  // the engine starts an agent (a subagent, a background agent, a teammate, a workflow's agent, a resume): record the link from
+  // the call to it (D2) and register it for its own pushes (D3, D4). Observed only: the answer goes through unchanged.
+  on('agent.spawn', async ($, e, next) => {
+    const r = await next(e)
+    if ('deny' in r || !r.agentId) return r // a denied spawn: no entry, the call stays a plain failed call
+    const agents = agentsOf($)
+    if (!agents) return r
+    const id = r.agentId
+    const workflow = e.workflow !== undefined
+    // a workflow's agents share the Workflow call's id: a link would name only the last one
+    if (e.tool_use_id && !workflow) links.spawn(e.tool_use_id, id)
+    if (e.resume) {
+      // the agent runs again; its next turn.start is its next run. One the mod did not see start is taken up from here.
+      if (!agents.has(id)) {
+        agents.register({
+          id, type: e.subagentType, description: e.description, ...(e.name ? { name: e.name } : {}), model: r.model,
+          background: true, kind: e.isTeammate ? 'teammate' : 'subagent', ...(isPaneAddress(id) ? { statusOnly: true } : {}),
+          startedAt: Date.now(),
+        })
+      } else agents.touch(id)
+      return r
+    }
+    agents.register({
+      id, ...(e.tool_use_id ? { call: e.tool_use_id } : {}), ...(e.parentAgentId && agents.has(e.parentAgentId) ? { parent: e.parentAgentId } : {}),
+      type: e.subagentType, description: e.description, ...(e.name ? { name: e.name } : {}), model: r.model,
+      background: e.background, kind: workflow ? 'workflow' : e.isTeammate ? 'teammate' : 'subagent',
+      // a workflow's agents and a teammate in a pane of its own (its id is its address) have no transcript to read (D3)
+      ...(workflow || (e.isTeammate && isPaneAddress(id)) ? { statusOnly: true } : {}),
+      ...(e.fork || e.subagentType === 'fork' ? { fork: true } : {}),
+      ...(workflow ? {} : { prompt: e.prompt }), startedAt: Date.now(),
+    })
+    return r
+  })
+
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
     const a = asksOf($)
     return a ? a.hooks.question(e, next) : next(e)
@@ -604,12 +727,19 @@ export const register: Register = (on, options) => {
 
   on('tool.call', async ($, e, next) => {
     void asksOf($)?.hooks.flush()
-    void pusher.request(depsOf($)) // the call shows as running
+    // a call in an agent's loop goes to that agent's pusher (an agent no spawn registered causes no push); the main transcript is not pushed for it
+    const agents = e.agentId === undefined ? undefined : agentsOf($)
+    if (e.agentId === undefined) void pusher.request(depsOf($)) // the call shows as running
+    else agents?.touch(e.agentId)
     try {
-      return await next(e)
+      const r = await next(e)
+      // a subagent's transcript stores no result for its edit calls: keep the engine's, for the daemon's located diff (D9)
+      if (agents?.has(e.agentId) && EDIT_TOOLS.has(e.tool) && !('deny' in r) && !r.isError) editResults.set(e.agentId!, e.tool_use_id, r.result)
+      return r
     } finally {
       asksOf($)?.hooks.finished(e) // ran or refused: its permission dialog is gone
-      void pusher.request(depsOf($))
+      if (e.agentId === undefined) void pusher.request(depsOf($))
+      else agents?.touch(e.agentId)
     }
   })
 
@@ -656,13 +786,24 @@ export const register: Register = (on, options) => {
     const started = await next(e)
     controlsOf($)?.controls.turnStart(e)
     if (e.agentId === undefined) void pusher.request(depsOf($)) // the prompt shows at once
+    else agentsOf($)?.turnStart(e.agentId, e.text) // the agent's run starts (its first task, a resume, a wake)
     return started
   })
 
   // The reply as it streams: text chunks feed a draft message, pushed at most every 400 ms.
   // Chunks are only read, never altered.
   on('turn.step', async function* ($, e, next) {
-    if (e.agentId !== undefined) return yield* next(e)
+    if (e.agentId !== undefined) {
+      // an agent's step: its transcript changed at the step's start (the previous step's results) and at its end. No draft (D4).
+      const agents = agentsOf($)
+      if (!agents?.has(e.agentId)) return yield* next(e)
+      if (e.index > 0) agents.touch(e.agentId)
+      const sub = next(e)
+      try {
+        for await (const c of sub) yield c
+        return await sub.result
+      } finally { agents.touch(e.agentId) }
+    }
     controlsOf($)?.controls.turnStep(e) // the effort in force
     statusOf($)?.collector.noteStep(e) // the model and effort of this request, before it is made (status.ts)
     // the previous step's tool results are recorded by now (not yet when tool.call's hook returns): show them done
@@ -724,6 +865,7 @@ export const register: Register = (on, options) => {
     const done = await next(e)
     controlsOf($)?.controls.turnComplete(e)
     if (e.agentId === undefined) statusOf($)?.reporter.request()
+    else agentsOf($)?.turnComplete(e.agentId, { reason: e.reason, durationMs: e.durationMs }) // seal its run; its status and duration
     if (e.agentId === undefined) {
       void asksOf($)?.hooks.turnEnded(sessionId, 'turn-ended')
       void pusher.request(depsOf($), { ended: true })

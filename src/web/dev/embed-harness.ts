@@ -93,7 +93,18 @@ const statusOf = (over: Record<string, unknown> = {}) => {
     ...over,
   }
 }
+// the agents (subagent-view 13.1): with `fake.agents` set before mount, the index reports agents, the last turn holds an Agent call linked
+// to `ag1` (running) and the stream sends the session's agents; `fake.agentRoutes404` answers 404 for `a/<id>…` (a host that does not forward them)
+const AG_IN = 'a'.repeat(40), AG_OUT = 'b'.repeat(40)
+const agentSummaries = () => fake.agentList.map(a => ({ ...a }))
+const agentOf = (id: string) => agentSummaries().find(a => a.id === id)
 const fake = {
+  agents: false,
+  agentRoutes404: false,
+  agentList: [
+    { id: 'ag1', call: 'toolu_AG', turn: 6, type: 'Explore', description: 'audit the routes', background: false, kind: 'subagent', status: 'running', startedAt: Date.now() - 5000, runs: 1, rev: 1, sealed: false, live: { k: 1, rev: 1 }, model: 'claude-haiku-5-5' },
+    { id: 'ag2', call: 'toolu_AG2', turn: 6, type: 'Plan', description: 'plan the fix', background: false, kind: 'subagent', status: 'completed', startedAt: Date.now() - 9000, endedAt: Date.now() - 2000, durationMs: 7000, runs: 1, rev: 2, sealed: true, model: 'claude-haiku-5-5' },
+  ] as Record<string, any>[],
   status: undefined as undefined | Record<string, unknown>,
   statusOf,
   protocol: { major: 1, minor: 0 } as { major: number; minor: number } | undefined,
@@ -141,6 +152,7 @@ const fake = {
       ...(fake.review ? { protocol: { major: 1, minor: 3 } } : fake.protocol ? { protocol: fake.protocol } : {}),
       ...(fake.controls ? { controls: fake.controls } : {}),
       ...(fake.status ? { status: fake.status } : {}),
+      ...(fake.agents ? { agents: { total: fake.agentList.length, running: fake.agentList.filter(a => a.status === 'running').length } } : {}),
     }
   },
 }
@@ -204,10 +216,13 @@ const transport = {
     if (t) {
       const n = Number(t[1])
       const atts = fake.turnImage && n === N ? { attachments: [{ id: TURN_IMAGE, name: 'photo.png', kind: 'image', mediaType: 'image/png', size: 1000 }] } : {}
+      const agentCalls = fake.agents && n === N
+        ? [{ kind: 'tools', calls: fake.agentList.map(a => ({ id: a.call, name: 'Agent', label: `Agent — ${a.description}`, status: 'done', inRef: AG_IN, outRef: AG_OUT, inBytes: 40, outBytes: 20, agent: a.id })) }]
+        : []
       const edit = fake.review && n === N
         ? [{ kind: 'tools', calls: [{ id: 'ed1', name: 'Edit', label: `Edit — ${REVIEW_PATH}`, status: 'done', inRef: 'd'.repeat(40), outRef: 'e'.repeat(40), inBytes: 10, outBytes: 10, change: { ref: CHANGE_REF, add: 2, del: 1 } }] }]
         : []
-      return json({ n, rev: 1, sealed: true, prompt: `Prompt of turn ${n}`, failed: false, items: [{ kind: 'text', md: turnMd(n) }, ...edit], ...atts })
+      return json({ n, rev: 1, sealed: true, prompt: `Prompt of turn ${n}`, failed: false, items: [{ kind: 'text', md: turnMd(n) }, ...edit, ...agentCalls], ...atts })
     }
     const a = /^attachments\/([0-9a-f]{32})$/.exec(path)
     if (a) {
@@ -216,6 +231,19 @@ const transport = {
       return b ? new Response(b, { status: 200, headers: { 'content-type': b.type || 'application/octet-stream' } }) : new Response('', { status: 404 })
     }
     if (path === 'draft') return json({ text: '', rev: 0 })
+    if (fake.agents) {
+      if (path === `blob/${AG_IN}`) return new Response('{"description":"audit the routes","prompt":"Audit every route"}', { status: 200 })
+      if (path === `blob/${AG_OUT}`) return new Response('The audit report: all routes checked.', { status: 200 })
+      if (path === 'agents') return json({ agents: agentSummaries() })
+      const ag = /^a\/([^/?]+)(\/r\/(\d+))?/.exec(path)
+      if (ag) {
+        const a = agentOf(decodeURIComponent(ag[1]!))
+        if (fake.agentRoutes404 || !a) return new Response('', { status: 404 })
+        const line = { n: 1, rev: a.rev, sealed: a.sealed, prompt: `Task of ${a.description}`, failed: false, counts: { code: 0, diagrams: 0 }, items: 2 }
+        if (!ag[2]) return json({ ...a, runList: [line] })
+        return json({ n: 1, rev: a.rev, sealed: a.sealed, prompt: `Task of ${a.description}`, failed: false, items: [{ kind: 'text', md: `Step one of ${a.description}.` }, { kind: 'text', md: 'Step two.' }] })
+      }
+    }
     if (fake.review) {
       if (path === `blob/${CHANGE_REF}`) return json(editChange)
       const ch = /^changes\/t\/(\d+)/.exec(path)
@@ -227,7 +255,11 @@ const transport = {
   events(_path: string, on: (t: string, d: string, id?: string) => void, onState: (s: string) => void) {
     const s = { on, onState, open: true }
     fake.streams.push(s)
-    queueMicrotask(() => { if (s.open) onState('live') })
+    queueMicrotask(() => {
+      if (!s.open) return
+      onState('live')
+      if (fake.agents) on('agents', JSON.stringify({ agents: agentSummaries() }))
+    })
     return () => { s.open = false }
   },
 }

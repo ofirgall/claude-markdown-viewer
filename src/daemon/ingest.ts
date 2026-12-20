@@ -6,7 +6,7 @@ import type {
 import type { SessionMessage } from '../shared/messages.ts'
 import { analyzeTurn } from './text.ts'
 import { deriveFiles, EDIT_TOOLS } from './files.ts'
-import { buildTurn, hashMessage, oneLine, splitTurns, type MemoEntry } from './turns.ts'
+import { buildTurn, hashMessage, oneLine, splitTurns, type AgentLookup, type MemoEntry } from './turns.ts'
 import { attachmentLabel } from '../shared/attachment-block.ts'
 
 /** An index entry plus what ingest needs to recompute: not served to pages. */
@@ -15,6 +15,10 @@ export interface TurnRecord extends IndexTurn {
   /** index of the turn's first message */
   start: number
   editPaths: string[]
+  /** the agents its calls link to (`Call.agent`); absent on records stored before agents (subagent-view D5) */
+  agents?: string[]
+  /** ids of its Agent, Task, Workflow and SendMessage calls and linked calls: a workflow agent's turn is found by matching its `call` here */
+  agentCalls?: string[]
 }
 
 export interface SessionState {
@@ -68,10 +72,13 @@ export function titleOf(s: Pick<SessionState, 'meta'>): string {
   return name ? `Conversation · ${name}` : 'Conversation'
 }
 
-const publicTurn = ({ n, rev, sealed, prompt, attachments, failed, counts, items }: TurnRecord): IndexTurn =>
-  ({ n, rev, sealed, prompt, ...(attachments ? { attachments } : {}), failed, counts, items })
+export const publicTurn = ({ n, rev, sealed, prompt, attachments, failed, counts, items, agent }: TurnRecord): IndexTurn =>
+  ({ n, rev, sealed, prompt, ...(attachments ? { attachments } : {}), failed, counts, items, ...(agent ? { agent } : {}) })
 
-export function buildIndex(s: SessionState): SessionIndex {
+/** The edits an agent's runs made, attributed to the main turn that holds its outermost Agent call (subagent-view D9). */
+export interface AgentEdits { agent: string; turn: number; editPaths: readonly string[] }
+
+export function buildIndex(s: SessionState, agentEdits?: readonly AgentEdits[]): SessionIndex {
   return {
     id: s.id,
     seq: s.seq,
@@ -80,7 +87,7 @@ export function buildIndex(s: SessionState): SessionIndex {
     options: s.options,
     turnCount: s.records.length,
     turns: s.records.map(publicTurn),
-    files: deriveFiles(s.records.map(r => ({ n: r.n, editPaths: r.editPaths }))),
+    files: deriveFiles(s.records.map(r => ({ n: r.n, editPaths: r.editPaths })), agentEdits),
   }
 }
 
@@ -89,7 +96,7 @@ export function buildIndex(s: SessionState): SessionIndex {
 function indexSig(s: SessionState): string {
   return JSON.stringify([
     titleOf(s), s.meta ?? null, s.options,
-    s.records.map(r => r.sealed ? publicTurn(r) : [r.n, r.prompt, r.attachments, r.failed, r.counts]),
+    s.records.map(r => r.sealed ? publicTurn(r) : [r.n, r.prompt, r.attachments, r.failed, r.counts, r.agent]),
     deriveFiles(s.records.map(r => ({ n: r.n, editPaths: r.editPaths }))),
   ])
 }
@@ -108,7 +115,7 @@ function indexSig(s: SessionState): string {
  * - Idempotent: a push that changes nothing returns the current seq and an empty
  *   change summary and does not bump seq.
  */
-export function applyIngest(s: SessionState, body: IngestBody, sessionsRoot?: string): Outcome {
+export function applyIngest(s: SessionState, body: IngestBody, sessionsRoot?: string, agents?: AgentLookup, agentRun = false): Outcome {
   if (!Array.isArray(body.messages) || !Number.isInteger(body.from) || body.from < 0) {
     return { result: { status: 400, error: 'bad ingest body' }, writes: noWrites() }
   }
@@ -151,7 +158,7 @@ export function applyIngest(s: SessionState, body: IngestBody, sessionsRoot?: st
     const regionStart = from === 0 ? 0 : s.liveStart
     const region = from === 0 ? messages : s.tail.slice(0, from - s.liveStart).concat(messages)
     const firstN = from === 0 ? 1 : oldRecords.length
-    const groups = splitTurns(region, regionStart)
+    const groups = splitTurns(region, regionStart, agentRun)
     const known = new Set<string>()
     for (const it of oldLive?.items ?? []) if (it.kind === 'tools') for (const c of it.calls) {
       known.add(c.inRef)
@@ -162,7 +169,7 @@ export function applyIngest(s: SessionState, body: IngestBody, sessionsRoot?: st
     const memo = { prev: memos.get(s) ?? new Map<string, MemoEntry>(), next: new Map<string, MemoEntry>() }
     groups.forEach((g, i) => {
       const n = firstN + i
-      const b = buildTurn(n, g.messages, sessionsRoot === undefined ? undefined : { sessionsRoot, sid: s.id }, memo)
+      const b = buildTurn(n, g.messages, sessionsRoot === undefined ? undefined : { sessionsRoot, sid: s.id }, memo, agents, agentRun)
       const old = oldRecords[n - 1]
       if (old && old.hash === b.hash) {
         records.push({ ...old, start: g.start })
@@ -177,6 +184,8 @@ export function applyIngest(s: SessionState, body: IngestBody, sessionsRoot?: st
         prompt: oneLine(b.turn.prompt || attachmentLabel(b.turn.attachments ?? []), 400),
         ...(b.turn.attachments ? { attachments: b.turn.attachments.length } : {}),
         counts, items: b.turn.items.length, hash: b.hash, start: g.start, editPaths: b.editPaths,
+        ...(b.turn.notice ? { agent: b.turn.notice.agent } : {}),
+        ...(b.agents.length ? { agents: b.agents } : {}), ...(b.agentCalls.length ? { agentCalls: b.agentCalls } : {}),
       })
       built.set(n, b.turn)
       for (const [h, text] of b.blobs) if (!(oldLive?.n === n && known.has(h))) writes.blobs.set(h, text)

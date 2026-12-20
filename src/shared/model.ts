@@ -22,6 +22,8 @@ export interface Call {
   attachment?: string
   /** a successful edit call's recorded change (change-review D2): the blob `ref` holds an `EditChange`; `add`/`del` are its line counts */
   change?: { ref: string; add: number; del: number }
+  /** an Agent call that started an agent, or a SendMessage call that resumed one: that agent's id (subagent-view D1, D2) */
+  agent?: string
 }
 
 /** A file attached to a prompt (prompt-attachments): what a turn, a queued send and an upload answer carry. */
@@ -54,6 +56,11 @@ export interface Turn {
    * has none (failed, staged, wrote nothing). Absent on turns stored before: their edit calls are reconstructed from input.
    */
   recorded?: true
+  /**
+   * Set on a turn a finished background agent opened: its prompt is one `<task-notification>` for an agent of the session (subagent-view D12).
+   * `prompt` is then the daemon's label; the raw block is never served. Absent on every other turn.
+   */
+  notice?: { agent: string; status: 'completed' | 'failed' | 'stopped'; text?: string }
 }
 
 export interface TurnCounts {
@@ -74,6 +81,8 @@ export interface IndexTurn {
   counts: TurnCounts
   /** number of items in the turn */
   items: number
+  /** set on a notice turn (`Turn.notice`): the agent it is about */
+  agent?: string
 }
 
 export interface EditedFile {
@@ -81,7 +90,58 @@ export interface EditedFile {
   turns: number[]
   edits: number
   isMarkdown: boolean
+  /** the agents whose runs edited it (subagent-view D9); absent when only the main conversation did */
+  agents?: string[]
 }
+
+// ---- Agents (subagent-view D1, D4, D5, D7)
+
+export type AgentStatus = 'running' | 'waiting' | 'idle' | 'completed' | 'failed' | 'stopped' | 'unknown'
+
+/** One agent of a session: a subagent, a background agent, a teammate or a workflow-script agent. */
+export interface AgentSummary {
+  /** the engine's id (a teammate in a pane of its own: its address, with an `@`) */
+  id: string
+  /** tool_use_id of the call that started it (a workflow agent: the Workflow call, shared by its run) */
+  call: string
+  /** the agent whose run holds that call; absent: the main conversation */
+  parent?: string
+  /** the main turn holding the outermost Agent call; absent until known */
+  turn?: number
+  /** subagentType (general-purpose, Explore, a plugin's) */
+  type: string
+  description: string
+  name?: string
+  /** the resolved id, e.g. claude-haiku-5-5 */
+  model?: string
+  background: boolean
+  kind: 'subagent' | 'teammate' | 'workflow'
+  /** no runs are recorded: a workflow-script agent, or a teammate in its own pane (D3) */
+  statusOnly?: true
+  status: AgentStatus
+  /** ms epoch */
+  startedAt: number
+  endedAt?: number
+  /** start of the unsealed run (a resume or a wake): the page's elapsed time counts from here */
+  runStartedAt?: number
+  /** sum of its runs' turn durations */
+  durationMs?: number
+  runs: number
+  /** the agent's own seq (D4) */
+  rev: number
+  /** the last run is sealed and the status is an ended one */
+  sealed: boolean
+  /** the unsealed run, if any */
+  live?: { k: number; rev: number }
+  /** successful edit calls over its runs */
+  edits?: number
+}
+
+/** `GET a/<id>`: the summary and one index line per run (`IndexTurn`, `n` = the run's number k). */
+export interface AgentIndex extends AgentSummary { runList: IndexTurn[] }
+
+/** `index.agents`: the counts the chip and the header button show before the first `agents` event. */
+export interface AgentCounts { total: number; running: number }
 
 export interface SessionMeta {
   title: string | null
@@ -120,6 +180,11 @@ export interface SessionIndex {
   controls?: ControlsView
   /** the session's status (GET index only; the daemon's last report with the derived figures): session-status D5. Absent when the session never reported one */
   status?: SessionStatus
+  /**
+   * How many agents the session started and how many run now (subagent-view D5, D11). Served copies only, like `working`; never stored.
+   * Present on every served index once the daemon speaks agents: a page detects the feature by its presence, never by the protocol number.
+   */
+  agents?: AgentCounts
 }
 
 /** A piece of a turn's text; item is the index into Turn.items, -1 for the prompt. */
@@ -199,6 +264,10 @@ export interface SseEvents {
   controls: ControlsView
   /** the session's status changed (status-protocol.ts); sticky, so a reconnect gets the current one */
   status: SessionStatus
+  /** one agent's summary changed (subagent-view D7); broadcast, not buffered, no `id:` */
+  agent: AgentSummary
+  /** every agent of the session, sent on each subscribe right after `version` (subagent-view D7) */
+  agents: { agents: AgentSummary[]; truncated?: true }
   /** the session's workspace may have changed (an edit or Bash call completed); at most one per second per session (change-review D9) */
   worktree: Record<string, never>
   /** theme options or the custom CSS changed: re-link theme.css/custom.css */
@@ -285,6 +354,8 @@ export interface EditEntry {
   omitted?: true
   /** `ctx=all` would give this edit with full context (its before and after content is known) */
   expandable?: boolean
+  /** the agent whose run made this edit (`changes/file` only, subagent-view D9); absent for the main conversation's */
+  agent?: string
 }
 
 /** One file's changes in one turn. `add`/`del` are the net counts when `net` is given, else the sum over `edits`. */
@@ -302,6 +373,9 @@ export interface TurnFileChanges {
 
 /** `GET changes/t/<n>`: files in first-edit order, edits in call order. */
 export interface TurnChanges { n: number; rev: number; files: TurnFileChanges[] }
+
+/** `GET changes/a/<id>`: one agent's changes, per run that changed files (subagent-view D9). `rev` is the agent's rev. */
+export interface AgentChanges { id: string; rev: number; runs: { k: number; rev: number; files: TurnFileChanges[] }[] }
 
 /** `GET changes/file?path=`: each touching turn in order, and the session net. */
 export interface FileChanges {

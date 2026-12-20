@@ -14,6 +14,7 @@ import '../conversation/conversation.css'
 import '../conversation/controls.css'
 import '../conversation/phone.css'
 import '../conversation/review.css'
+import '../conversation/agents.css'
 import './embed.css'
 import { PROTOCOL, type Ask, type AskKind, type Protocol } from '../../shared/ask-protocol'
 import { App } from '../conversation/App'
@@ -157,7 +158,7 @@ export function mountConversation(el: HTMLElement, options: MountOptions): Unmou
     for (const v of ['--composer-h', '--ask-h', '--status-h', '--header-h', '--kb']) root.style.removeProperty(v)
     ;(window as any).__list = undefined
     el.replaceChildren()
-    el.classList.remove('mdp-embed', 'cv', 'layout-phone', 'turns-open', 'files-pinned', 'files-visible', 'file-open', 'review-open', 'mmd-locked')
+    el.classList.remove('mdp-embed', 'cv', 'layout-phone', 'turns-open', 'files-pinned', 'files-visible', 'file-open', 'review-open', 'mmd-locked', 'agent-open', 'agents-open')
     el.removeAttribute('data-theme')
     el.style.removeProperty('--w')
     for (const a of ['class', 'style']) if (!el.getAttribute(a)) el.removeAttribute(a) // no empty attributes left on the host's element

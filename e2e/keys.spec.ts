@@ -1,5 +1,6 @@
 import { test, expect, type Page } from './test'
-import { asst, user } from './fixtures'
+import { asst, tool, user } from './fixtures'
+import { AgentPusher, foreground, manySteps } from './agent-stub'
 import type { SessionMessage } from '../src/shared/messages'
 import { bigSession } from './fixtures/big'
 import { atBottom, headerH, open, settle, setup, teardown, topOf, type Ctx } from './list-helpers'
@@ -388,5 +389,63 @@ test.describe('control keys', () => {
     await expect(page.getByTestId('mode-chip')).toBeFocused()
     await page.keyboard.press('Tab')
     await expect(page.getByTestId('model-chip')).toBeFocused()
+  })
+})
+
+// ---- the agents keys (subagent-view 10.5): A toggles the list; arrows, Enter and Esc in it; the agent view owns the scrolling keys
+test.describe('agents keys', () => {
+  let stub: BridgeStub
+  test.beforeEach(async ({ page }) => {
+    await c.d.kill()
+    stub = await createBridgeStub({ dir: c.dirs.bridgeDir })
+    c.d = await startDaemon(c.dirs, { webRoot: path.join(c.dirs.base, 'web') })
+    const m = session()
+    // turn 2 delegates to three agents, the second with many steps (its view scrolls)
+    m.splice(3, 1, asst(m[3]!.text, ...['a1', 'a2', 'a3'].map((a, i) => ({ ...tool(`toolu_${a}`, 'Agent', { description: `agent ${i + 1}` }, 'done'), agentId: a }))))
+    await open(page, c, m, '#turn-5')
+    stubPlugin(stub, 'list-1', ['read', 'fill', 'submit'])
+    const ap = new AgentPusher(c.d, 'list-1')
+    const t0 = Date.now() - 60_000
+    await foreground(ap, 'a1', 'toolu_a1', { description: 'agent 1', startedAt: t0 + 3 })
+    await ap.start('a2', 'toolu_a2', [user('Long task'), ...manySteps(60)], { description: 'agent 2', startedAt: t0 + 2 })
+    await ap.end('a2')
+    await foreground(ap, 'a3', 'toolu_a3', { description: 'agent 3', startedAt: t0 + 1 })
+    await expect(page.getByTestId('agents-btn')).toContainText('3')
+    await settle(page, 400)
+  })
+  test.afterEach(async () => { await stub.dispose() })
+
+  test('A, ↓, Enter opens the second entry\'s view with the focus inside; Esc closes it and restores the focus', async ({ page }) => {
+    await page.keyboard.press('A')
+    await expect(page.getByTestId('agents-panel')).toHaveClass(/open/)
+    const entries = page.getByTestId('agent-entry-open')
+    await expect(entries.first()).toBeFocused()
+    await page.keyboard.press('ArrowDown')
+    await expect(entries.nth(1)).toBeFocused()
+    await expect(entries.nth(1)).toContainText('agent 2')
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('agent-view')).toBeVisible()
+    await expect(page.getByTestId('agent-view-title')).toContainText('agent 2')
+    expect(await page.evaluate(() => !!document.activeElement?.closest('[data-testid=agent-view]'))).toBe(true)
+    // j scrolls the view, not the page
+    await expect(page.getByTestId('agent-view')).toContainText('Long step 60.')
+    const pageY = await y(page)
+    await page.keyboard.press('j')
+    await expect.poll(() => page.getByTestId('agent-view').evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+    expect(await y(page)).toBe(pageY)
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('agent-view')).toBeHidden()
+    await expect(entries.nth(1)).toBeFocused()
+    // Esc in the list closes it and gives the focus back
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('agents-panel')).not.toHaveClass(/open/)
+  })
+
+  test('A typed in the composer is a letter', async ({ page }) => {
+    await page.keyboard.press('i')
+    await expect(page.getByTestId('composer-input')).toBeFocused()
+    await page.keyboard.type('A')
+    await expect(page.getByTestId('composer-input')).toHaveValue('A')
+    await expect(page.getByTestId('agents-panel')).not.toHaveClass(/open/)
   })
 })

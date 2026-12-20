@@ -11,6 +11,7 @@ import { prefs } from '../prefs'
 import { currentTurn, openFile, searchOpen, setSearchOpen, setToolOpen } from '../ui'
 import { barBottom, headerH, sectionEl, stable, START_GAP, waitFor } from '../viewport'
 import { clearFallbackMarks, clearMarks, findMatches, hasHighlights, paint, rectOf, type Match } from './matches'
+import { setRawOpen, setRowOpen } from '../agents/state'
 
 export type Scope = 'turn' | 'all'
 export const KINDS: SearchKind[] = ['prompts', 'responses', 'tools', 'code', 'diagrams']
@@ -34,6 +35,9 @@ export function toggleKind(k: SearchKind): void {
   prefs.set('cp-search-in', JSON.stringify(next))
   setKindsSignal(next)
 }
+
+/** The session has agents: the bar says that their own steps are not searched (subagent-view U11). */
+export const hasAgents = (): boolean => (session?.state.index?.agents?.total ?? 0) > 0
 
 export function openSearch(): void { if (openFile()) return; /* off while a file shows */ setSearchOpen(true); setFocusTick(t => t + 1) }
 export function closeSearch(): void { setSearchOpen(false) }
@@ -116,20 +120,25 @@ async function openToolHits(t: number, q: string, my: number): Promise<void> {
     try { return (await fetchBlob(transport!, session!.id, ref)).text.toLowerCase().includes(q) } catch { return false }
   }
   let opened = false
+  // an Agent call is a row of its own when the daemon serves agents (subagent-view U1): a match in its task or report opens the row and
+  // its raw part (U11); the agent's own steps are not searched
+  const agentRows = !!session.state.index?.agents
   for (const it of rec.turn.items) {
     if (it.kind !== 'tools') continue
     const flags = await Promise.all(it.calls.map(async c => `${c.name} ${c.label}`.toLowerCase().includes(q) || (await has(c.inRef)) || (await has(c.outRef))))
     if (my !== stepGen) return
     const calls = it.calls.filter((_, i) => flags[i])
     if (!calls.length) continue
-    setToolOpen(`g:${it.calls[0]!.id}`, true)
-    for (const c of calls) setToolOpen(`c:${c.id}`, true)
+    for (const c of calls) {
+      if (agentRows && c.agent) { setRowOpen(c.id, true); setRawOpen(c.id, true) }
+      else { setToolOpen(`g:${it.calls[0]!.id}`, true); setToolOpen(`c:${c.id}`, true) }
+    }
     opened = true
   }
   if (!opened) return
   await waitFor(() => {
     const s = sectionEl(t)
-    return s && [...s.querySelectorAll('details.tool-call[open] .call-part')].every(p => p.querySelector('.md-block')) ? s : null
+    return s && [...s.querySelectorAll('details.tool-call[open] .call-part, .ag-raw[open] .call-part')].every(p => p.querySelector('.md-block')) ? s : null
   }, 4000, () => my !== stepGen)
 }
 

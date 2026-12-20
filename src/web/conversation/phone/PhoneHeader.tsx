@@ -9,6 +9,7 @@ import { embedded, filesPinned, searchOpen, setFilesPinned, setTurnsOpen, toggle
 import { BranchIcon, FilesIcon, MoonIcon, PrIcon, SearchIcon, SunIcon, TurnsIcon } from '../icons'
 import { Chip, branchUrl } from '../Header'
 import { canReview, openReview } from '../review/state'
+import { setAgentsListOpen } from '../agents/state'
 
 export function PhoneHeader(p: { session: Session }) {
   const idx = () => p.session.state.index
@@ -52,6 +53,12 @@ export function PhoneHeader(p: { session: Session }) {
           <div class="ph-more" data-testid="more-menu" role="menu">
             <Show when={canReview(p.session.state)}>
               <button type="button" class="btn btn-text" data-testid="review-btn" onClick={() => { setMore(false); setFilesPinned(false); setTurnsOpen(false); openReview() }}><span aria-hidden="true">±</span><span>Review changes</span></button>
+            </Show>
+            <Show when={p.session.agents.on() && p.session.agents.total() > 0}>
+              {/* the agents list's way in (subagent-view U7, U8): a row here, nothing in the header's row */}
+              <button type="button" class="btn btn-text" data-testid="more-agents" onClick={() => { setMore(false); setFilesPinned(false); setTurnsOpen(false); setAgentsListOpen(true) }}>
+                <span aria-hidden="true">⚇</span><span>Agents · {p.session.agents.running() ? `${p.session.agents.running()} running` : p.session.agents.total()}</span>
+              </button>
             </Show>
             <button type="button" class="btn btn-text" classList={{ active: toolsOpen() }} data-testid="tools-btn" onClick={() => { toggleAllTools(); setMore(false) }}>{toolsOpen() ? 'Collapse tool calls' : 'Expand tool calls'}</button>
             <button type="button" class="btn btn-text" data-testid="theme-btn" onClick={() => { toggleTheme(); setMore(false) }}>

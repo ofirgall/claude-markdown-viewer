@@ -15,6 +15,7 @@
   /* the status line (session-status "Look"): tones of the context fill, and each limit's quiet (account) and strong (this session) tone */
   --st-ok:#3fb950;--st-warn:#d29922;--st-hot:#f0883e;--st-crit:#f85149;
   --st-5h:#006e87;--st-5h-own:#00ebff;--st-wk:#2346a0;--st-wk-own:#5faaff;
+  --agent-rule:#3d4f6a;--ag-run:#58a6ff;--ag-ok:#3fb950;--ag-stop:#d29922;--ag-fail:var(--err-fg);--ag-idle:var(--fg-muted);
 }
 [data-theme="light"] {
   --bg:#fff;--panel:#f6f8fa;--stroke:#d0d7de;--fg:#1f2328;--fg-muted:#656d76;
@@ -31,6 +32,7 @@
   --diff-add-fg:#1a7f37;--diff-del-fg:#cf222e;--diff-gutter:#6e7781;
   --st-ok:#1a7f37;--st-warn:#9a6700;--st-hot:#bc4c00;--st-crit:#d1242f;
   --st-5h:#9bd8e3;--st-5h-own:#0e7490;--st-wk:#b3c8f2;--st-wk-own:#1d4ed8;
+  --agent-rule:#b6c2d1;--ag-run:#0969da;--ag-ok:#1a7f37;--ag-stop:#9a6700;--ag-fail:var(--err-fg);--ag-idle:var(--fg-muted);
 }
 *,*::before,*::after{box-sizing:border-box}
 [hidden]{display:none!important}

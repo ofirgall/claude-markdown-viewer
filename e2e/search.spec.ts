@@ -1,7 +1,8 @@
 import { test, expect, type Page } from './test'
 import { asst, tool, user } from './fixtures'
 import type { SessionMessage } from '../src/shared/messages'
-import { open, settle, setup, teardown, type Ctx } from './list-helpers'
+import { open, settle, setup, teardown, SESSION, type Ctx } from './list-helpers'
+import { AgentPusher, agentCall } from './agent-stub'
 import { bigSession } from './fixtures/big'
 
 let c: Ctx
@@ -258,4 +259,61 @@ test('searching and stepping through a 2 MB session causes no long task over 50 
   expect(await currentVisible(page)).toBe(true)
   const long = await page.evaluate(() => (window as any).__long as number[])
   expect(long.filter(d => d > 50)).toEqual([])
+})
+
+// ---- agents (subagent-view 11.3, U11): an Agent call's task and report are searched as tool text; the agent's own steps are not
+async function agentSession(page: Page) {
+  const m = session().slice(0, 10)
+  m.push(user('Delegate the survey'), asst('Delegating.', agentCall('toolu_A', 'a1', { description: 'survey', subagent_type: 'Explore', prompt: 'Survey the zoo' }, 'Final report: the capybara enclosure is fine.')), asst('Done.'))
+  const p = await open(page, c, m)
+  const ap = new AgentPusher(c.d, SESSION)
+  await ap.start('a1', 'toolu_A', [user('Survey the zoo'), asst('Looking.', tool('a1-b', 'Bash', { command: 'ls pens' }, 'okapi-nested pen list')), asst('Final report: the capybara enclosure is fine.')], { description: 'survey' })
+  await ap.end('a1')
+  await settle(page, 300)
+  return p
+}
+
+test('agents: a match in an agent\'s report steps to it with the row and its raw part open', async ({ page }) => {
+  await agentSession(page)
+  await page.keyboard.press('/')
+  await page.getByTestId('search-scope').setChecked(true, { force: true })
+  await expect(page.getByTestId('search-agents-note')).toHaveText('Agents\' steps are not searched.')
+  await input(page).fill('capybara')
+  await expect.poll(() => cur(page)).toBe(6)
+  const r = page.locator('[data-agent-call="toolu_A"]')
+  await expect(r.getByTestId('agent-row')).toHaveAttribute('aria-expanded', 'true')
+  await expect(r.getByTestId('agent-raw')).toHaveAttribute('open', '')
+  await expect(r.getByTestId('agent-raw').getByTestId('call-output')).toContainText('capybara')
+  // the report also shows as the agent's last step: only the raw part's copy is a match
+  await expect(count(page)).toHaveText('1/1')
+  await expect.poll(() => hl(page, 'search-current')).toEqual(['capybara'])
+  await expect.poll(() => currentVisible(page)).toBe(true)
+})
+
+test('agents: text only in an agent\'s own steps finds nothing, and the bar says steps are not searched', async ({ page }) => {
+  await agentSession(page)
+  // the agent open, its nested call's output on the page
+  await page.locator('[data-agent-call="toolu_A"]').getByTestId('agent-row').click()
+  const body = page.locator('[data-agent-call="toolu_A"]').getByTestId('agent-body')
+  await body.getByTestId('tool-group').locator('summary').first().click()
+  await body.locator('[data-call="a1-b"] > summary').click()
+  await expect(body.locator('[data-call="a1-b"]').getByTestId('call-output')).toContainText('okapi-nested')
+  for (const all of [false, true]) {
+    await page.keyboard.press('/')
+    await page.getByTestId('search-scope').setChecked(all, { force: true })
+    await input(page).fill('okapi-nested')
+    await expect(count(page)).toHaveText('0/0')
+    await expect(page.getByTestId('search-agents-note')).toBeVisible()
+    expect(await hl(page, 'search-hit')).toEqual([])
+    await page.keyboard.press('Escape')
+  }
+})
+
+test('agents: the note is absent in a session without agents', async ({ page }) => {
+  await open(page, c, session())
+  await settle(page, 300)
+  await page.keyboard.press('/')
+  await input(page).fill('quokka')
+  await expect(count(page)).not.toHaveText('')
+  await expect(page.getByTestId('search-agents-note')).toHaveCount(0)
 })
