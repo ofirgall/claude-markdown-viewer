@@ -1,5 +1,6 @@
 // Swipe navigation (phone): a quick, mostly horizontal swipe on the conversation goes to the previous or next turn.
-// A swipe that starts inside something that scrolls sideways (code, tables, diagrams) belongs to that thing.
+// A swipe that starts inside something that scrolls sideways (code, tables, diagrams, the composer's attachment tray)
+// belongs to that thing; one in the attachment viewer belongs to the viewer.
 import { nextTurn, prevTurn } from '../keys'
 import { overlayOpen, openFile, turnsOpen } from '../ui'
 import { formOpen } from '../asks/state'
@@ -12,7 +13,7 @@ const MAX_MS = 700
 /** True when a horizontal gesture starting at `el` belongs to a diagram, a code block (and its copy button), a table, a field, or anything else that scrolls sideways. */
 export function startsInScroller(el: Element | null, stop: Element | null = null): boolean {
   for (let e = el; e && e !== stop && e !== document.body; e = e.parentElement) {
-    if (e.matches('.mermaid-block, .code-wrap, pre, table, input, textarea, select, .ctl-pop, .cl-list, .composer')) return true
+    if (e.matches('.mermaid-block, .code-wrap, pre, table, input, textarea, select, .ctl-pop, .cl-list, .composer, .composer-tray, .att-viewer')) return true
     if (e.scrollWidth > e.clientWidth + 1) {
       const ox = getComputedStyle(e).overflowX
       if (ox === 'auto' || ox === 'scroll') return true

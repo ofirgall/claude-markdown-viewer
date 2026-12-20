@@ -19,7 +19,7 @@ import { App } from '../conversation/App'
 import { askTitle } from '../conversation/asks/forms'
 import { openAsk } from '../conversation/asks/state'
 import { createSessionRoot, type Session } from '../conversation/data/session'
-import { TransportProvider, type Transport, type TransportState } from '../conversation/data/transport'
+import { TransportProvider, type Transport, type TransportState, type UploadOptions } from '../conversation/data/transport'
 import { gone, resetDraft } from '../conversation/draft'
 import { resetControls } from '../conversation/controls/state'
 import { setHostActions, type HeaderAction } from '../conversation/host'
@@ -32,7 +32,7 @@ import { disposeWorker } from '../render/md'
 
 export { fetchEvents } from '../conversation/data/fetch-events'
 export { SSE_NAMES } from '../conversation/data/transport'
-export type { Transport, TransportState, HeaderAction, Layout, Protocol }
+export type { Transport, TransportState, UploadOptions, HeaderAction, Layout, Protocol }
 
 /** The data protocol major this build speaks (shared/ask-protocol.ts). Another major shows the "update" notice. */
 export const SUPPORTED_PROTOCOL_MAJOR = PROTOCOL.major

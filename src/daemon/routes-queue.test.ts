@@ -11,6 +11,7 @@ import { sockRequest } from './socket.ts'
 import { sockPathOf } from './run.ts'
 import { asst, user } from './test-fixtures.ts'
 import { PROTOCOL } from '../shared/ask-protocol.ts'
+import { compose } from '../shared/attachment-block.ts'
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 let dir: string, web: string, d: Daemon, routes: Routes, logged: string[]
@@ -108,6 +109,63 @@ function sse(p: string, o: Opts = {}) {
   }
 }
 
+
+describe('queued sends with attachments (prompt-attachments D10)', () => {
+  const root = () => path.join(dir, 's')
+  const photo = () => { const id = 'd'.repeat(32); return { id, name: 'whiteboard.jpg', kind: 'image' as const, mediaType: 'image/jpeg', size: 4096, path: `${root()}/s1/attachments/${id}.jpg` } }
+  const strip = ({ path: _p, ...a }: ReturnType<typeof photo>) => a
+
+  it('counts the attachments and previews the typed text alone', async () => {
+    const text = compose('what is this board?', [photo()])
+    await queued('a', text, { preview: text }) // the mod previews what it submitted: the block included
+    const [q] = await pending()
+    expect(q).toMatchObject({ id: 'a', preview: 'what is this board?', attachments: 1 })
+    expect(JSON.stringify(q)).not.toContain('mdp-attachments')
+  })
+
+  it('an attachment-only send previews as the names', async () => {
+    await queued('a', compose('', [photo()]))
+    expect((await pending())[0]).toMatchObject({ preview: 'whiteboard.jpg', attachments: 1 })
+  })
+
+  it('a send without attachments has no count and is as before', async () => {
+    await queued('a', 'plain')
+    expect(await pending()).toEqual([{ id: 'a', preview: 'plain', at: 1000 }])
+  })
+
+  it('a look-alike block with a path outside the session stays text', async () => {
+    const bad = compose('hi', [{ ...photo(), path: `/etc/${'d'.repeat(32)}.jpg` }])
+    await queued('a', bad)
+    const [q] = await pending()
+    expect(q.attachments).toBeUndefined()
+    expect(q.preview).toContain('hi')
+  })
+
+  it('a dropped send carries its text without the block and its attachments', async () => {
+    const text = compose('please look', [photo()])
+    await queued('a', text)
+    const s = sse('/api/s/s1/events')
+    await s.until(() => s.frames.length > 0)
+    await settle('a', 'dropped', { reason: 'session ended' })
+    expect(await s.until(() => s.named('queue').some(f => f.data.ended))).toBe(true)
+    const ended = s.named('queue').find(f => f.data.ended)!.data.ended
+    expect(ended).toEqual({ id: 'a', state: 'dropped', reason: 'session ended', text: 'please look', attachments: [strip(photo())] })
+    expect(JSON.stringify(ended)).not.toContain('mdp-attachments')
+    s.close()
+  })
+
+  it('a failed send reported with its text (block included) is parsed the same way; entered carries neither', async () => {
+    const s = sse('/api/s/s1/events')
+    await s.until(() => s.frames.length > 0)
+    await queued('a', 'x'); await settle('a', 'failed', { text: compose('', [photo()]) })
+    await queued('b', 'y'); await settle('b', 'entered', { text: compose('y', [photo()]) })
+    expect(await s.until(() => s.named('queue').filter(f => f.data.ended).length === 2)).toBe(true)
+    const [f, e] = s.named('queue').filter(f => f.data.ended).map(f => f.data.ended)
+    expect(f).toEqual({ id: 'a', state: 'failed', attachments: [strip(photo())] }) // no typed text, so none
+    expect(e).toEqual({ id: 'b', state: 'entered' })
+    s.close()
+  })
+})
 
 describe('queued sends', () => {
   it('lists pending sends on the index, oldest first, and an entered one leaves', async () => {

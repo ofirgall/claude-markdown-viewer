@@ -17,6 +17,19 @@ export interface Call {
   outRef?: string
   inBytes: number
   outBytes: number
+  /** a `Read` of one of its turn's attachments (prompt-attachments U13): that attachment's id; the label then names the file, not its storage path */
+  attachment?: string
+}
+
+/** A file attached to a prompt (prompt-attachments): what a turn, a queued send and an upload answer carry. */
+export interface Attachment {
+  /** first 32 hex chars of the SHA-256 of the stored bytes; meaningful only inside its session */
+  id: string
+  /** sanitized original name: no path segments, control characters, quotes or angle brackets */
+  name: string
+  kind: 'image' | 'pdf' | 'text'
+  mediaType: string
+  size: number
 }
 
 export type Item = { kind: 'text'; md: string } | { kind: 'tools'; calls: Call[] }
@@ -27,8 +40,10 @@ export interface Turn {
   /** the session seq at which this turn's content last changed; strictly increasing per session */
   rev: number
   sealed: boolean
-  /** the cleaned prompt, whole */
+  /** the cleaned prompt, whole; without the daemon's attachment block (see `attachments`) */
   prompt: string
+  /** the files the prompt was sent with, from its attachment block; absent when none */
+  attachments?: Attachment[]
   items: Item[]
   failed: boolean
 }
@@ -43,8 +58,10 @@ export interface IndexTurn {
   n: number
   rev: number
   sealed: boolean
-  /** one line, at most 400 chars */
+  /** one line, at most 400 chars; for a prompt with attachments and no text, a label from their names (`a.jpg`, `a.jpg + 2 more`) */
   prompt: string
+  /** how many attachments the prompt carries; absent when none */
+  attachments?: number
   failed: boolean
   counts: TurnCounts
   /** number of items in the turn */

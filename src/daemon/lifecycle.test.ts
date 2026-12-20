@@ -9,6 +9,8 @@ import { createDaemon, ensure, newer, type Daemon } from './lifecycle.ts'
 import { AlreadyRunning } from './lock.ts'
 import { probe, sockRequest } from './socket.ts'
 import { readInfo, sockPathOf } from './run.ts'
+import { registerRoutes } from './routes.ts'
+import { SessionStore } from './store.ts'
 
 const MAIN = path.join(path.dirname(fileURLToPath(import.meta.url)), 'main.ts')
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
@@ -182,6 +184,16 @@ describe('2.4 idle exit', () => {
     const d = await start({ idleMs: 150 })
     const t0 = Date.now()
     await d.closed
+    expect(Date.now() - t0).toBeLessThan(1500)
+    expect(await probe(sockPathOf(dir), 200)).toBe(false)
+  })
+
+  it('the attachment sweep timer does not keep it alive', async () => {
+    const d = await start({ idleMs: 150 })
+    const routes = registerRoutes(d, { store: new SessionStore({ root: path.join(dir, 'sessions') }), webRoot: dir, attachments: { sweepMs: 20 } })
+    const t0 = Date.now()
+    await d.closed
+    routes.close()
     expect(Date.now() - t0).toBeLessThan(1500)
     expect(await probe(sockPathOf(dir), 200)).toBe(false)
   })

@@ -11,6 +11,9 @@ import { Composer } from './Composer'
 import { FilesPanel } from './FilesPanel'
 import { FileView } from './FileView'
 import { AskLayer } from './asks/AskLayer'
+import { AttachmentViewer } from './attachments/Viewer'
+import { DropTarget } from './attachments/DropTarget'
+import { resetMedia } from './attachments/media'
 import { closeSearch } from './search/state'
 import { useLayout } from './layout'
 import { PhoneHeader } from './phone/PhoneHeader'
@@ -24,6 +27,7 @@ export function App(p: { session: Session }) {
   createEffect(() => { appRoot().classList.toggle('files-pinned', filesPinned()) })
   createEffect(() => { appRoot().classList.toggle('file-open', !!openFile()); if (openFile()) closeSearch() })
   onCleanup(() => appRoot().classList.remove('turns-open', 'files-pinned', 'file-open'))
+  onCleanup(resetMedia) // every attachment object URL goes with the conversation (U11, U17)
   initSearch(p.session, useTransport())
   // the desktop's keymap is not installed on the phone; its touch counterpart is the swipe handler
   onMount(() => onCleanup(phone() ? installSwipe() : installKeys(p.session)))
@@ -42,6 +46,9 @@ export function App(p: { session: Session }) {
       <ConversationList session={p.session} />
       <Composer session={p.session} />
       <AskLayer session={p.session} />
+      <AttachmentViewer />
+      {/* file drags over the page attach to the composer (desktop only, U7) */}
+      <Show when={!phone()}><DropTarget /></Show>
     </>
   )
 }

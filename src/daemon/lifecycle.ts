@@ -35,6 +35,8 @@ export interface Daemon {
   port: number
   token: string
   runDir: string
+  /** extra fields `/health` reports (registerRoutes sets `sessionsRoot`: the root of the session store, where attachments live) */
+  health: Record<string, unknown>
   touch(): void
   sseClientOpened(): void
   sseClientClosed(): void
@@ -94,12 +96,13 @@ export async function createDaemon(opts: DaemonOptions): Promise<Daemon> {
     return closed
   }
 
-  sock.get('/health', ({ res }) => send(res, 200, { version: opts.version, pid: process.pid, port, protocol: PROTOCOL }))
+  const healthExtra: Record<string, unknown> = {}
+  sock.get('/health', ({ res }) => send(res, 200, { version: opts.version, pid: process.pid, port, protocol: PROTOCOL, ...healthExtra }))
   sock.post('/admin/exit', ({ res }) => { send(res, 200, { ok: true }); res.once('finish', () => void close()) })
 
   arm()
   return {
-    tcp, sock, port, token, runDir, closed, close,
+    tcp, sock, port, token, runDir, closed, close, health: healthExtra,
     touch: arm,
     sseClientOpened() { sse++ },
     sseClientClosed() { sse = Math.max(0, sse - 1); arm() },

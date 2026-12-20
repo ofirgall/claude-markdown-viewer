@@ -1,13 +1,13 @@
 #!/usr/bin/env node
-import fs from "node:fs";
+import fs, { existsSync } from "node:fs";
 import path, { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import http from "node:http";
-import crypto, { createHash } from "node:crypto";
+import crypto, { createHash, randomBytes } from "node:crypto";
 import net from "node:net";
-import os, { homedir } from "node:os";
-import { access, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import os, { homedir, tmpdir } from "node:os";
+import { access, chmod, mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import zlib from "node:zlib";
 import { promisify } from "node:util";
 // src/daemon/http.ts
@@ -281,7 +281,7 @@ async function acquire(server, sockPath) {
 // src/shared/ask-protocol.ts
 var PROTOCOL$1 = {
 	major: 1,
-	minor: 1
+	minor: 2
 };
 var ASK_KINDS = [
 	"question",
@@ -396,11 +396,13 @@ async function createDaemon(opts) {
 		resolveClosed();
 		return closed;
 	};
+	const healthExtra = {};
 	sock.get("/health", ({ res }) => send(res, 200, {
 		version: opts.version,
 		pid: process.pid,
 		port,
-		protocol: PROTOCOL$1
+		protocol: PROTOCOL$1,
+		...healthExtra
 	}));
 	sock.post("/admin/exit", ({ res }) => {
 		send(res, 200, { ok: true });
@@ -415,6 +417,7 @@ async function createDaemon(opts) {
 		runDir,
 		closed,
 		close,
+		health: healthExtra,
 		touch: arm,
 		sseClientOpened() {
 			sse++;
@@ -558,7 +561,7 @@ function analyzeTurn(turn) {
 		code: [],
 		diagrams: []
 	};
-	text.prompts = parts(turn.prompt, -1, text, counts);
+	text.prompts = parts(turn.attachments?.length ? `${turn.prompt}\n${turn.attachments.map((a) => a.name).join("\n")}` : turn.prompt, -1, text, counts);
 	turn.items.forEach((it, i) => {
 		if (it.kind !== "text") return;
 		const p = parts(it.md, i, text, counts);
@@ -619,10 +622,94 @@ async function readEditedMarkdown(files, path) {
 		return;
 	}
 }
+// src/shared/attachment-block.ts
+var BLOCK_OPEN = "<mdp-attachments>";
+var BLOCK_CLOSE = "</mdp-attachments>";
+var BLOCK_INSTRUCTION = "The user attached these files to this message. Read each one with the Read tool before answering.";
+/**
+* An original file name made safe to show and to quote in the block: no path segments, no control characters or line
+* breaks, no quotes or angle brackets (so it cannot close the quote, the block or a line), at most 120 characters,
+* never empty. Idempotent.
+*/
+function sanitizeName(raw) {
+	let s = String(raw ?? "");
+	s = s.split(/[\\/]/).pop() ?? "";
+	s = s.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g, " ").replace(/"/g, "'").replace(/</g, "‹").replace(/>/g, "›").replace(/\s+/g, " ").trim();
+	s = [...s].slice(0, 120).join("").trim();
+	if (!s || /^\.+$/.test(s)) return "file";
+	return s;
+}
+/** `a.jpg`, `a.jpg + 2 more`: the label of a prompt that has attachments and no text. */
+function attachmentLabel(atts) {
+	if (!atts.length) return "";
+	return atts.length === 1 ? atts[0].name : `${atts[0].name} + ${atts.length - 1} more`;
+}
+/** The prompt text followed by the block. With no attachments the text is returned as it is. */
+function compose(text, attachments) {
+	if (!attachments.length) return text;
+	const block = [
+		BLOCK_OPEN,
+		BLOCK_INSTRUCTION,
+		...attachments.map((a) => `- "${sanitizeName(a.name)}" (${a.mediaType}, ${a.size} bytes): ${a.path}`),
+		BLOCK_CLOSE
+	].join("\n");
+	const typed = text.trimEnd();
+	return typed.trim() ? `${typed}\n\n${block}` : block;
+}
+var KIND_OF_EXT = {
+	png: "image",
+	jpg: "image",
+	gif: "image",
+	webp: "image",
+	pdf: "pdf",
+	txt: "text"
+};
+var ITEM = /^- "([^"\n]*)" \(([a-z]+\/[a-z0-9.+-]+), (\d{1,12}) bytes\): (\/\S.*)$/;
+var FILE = /^([0-9a-f]{32})\.([a-z]+)$/;
+/**
+* Recognize a trailing attachment block in a (cleaned) prompt. It is accepted only when the block is at the very end,
+* has the fixed instruction line and at least one item, and every path is exactly
+* `<sessionsRoot>/<sid>/attachments/<32 hex>.<ext>`; anything else (a look-alike, a block mid-text, a path outside the
+* session's directory) returns undefined and the prompt stays as written.
+*/
+function parse$1(text, sessionsRoot, sid) {
+	const end = text.trimEnd();
+	if (!end.endsWith("</mdp-attachments>")) return void 0;
+	const at = end.lastIndexOf(BLOCK_OPEN);
+	if (at < 0 || at > 0 && !end.slice(0, at).endsWith("\n\n")) return void 0;
+	const lines = end.slice(at + 17, end.length - 18).split("\n");
+	if (lines.length < 4 || lines[0] !== "" || lines[1] !== "The user attached these files to this message. Read each one with the Read tool before answering." || lines.at(-1) !== "") return void 0;
+	const dir = `${sessionsRoot.replace(/\/+$/, "")}/${sid}/attachments/`;
+	const attachments = [];
+	for (const line of lines.slice(2, -1)) {
+		const m = ITEM.exec(line);
+		if (!m || !m[4].startsWith(dir)) return void 0;
+		const f = FILE.exec(m[4].slice(dir.length));
+		const kind = f && KIND_OF_EXT[f[2]];
+		if (!f || !kind) return void 0;
+		attachments.push({
+			id: f[1],
+			name: m[1],
+			kind,
+			mediaType: m[2],
+			size: Number(m[3])
+		});
+	}
+	return {
+		text: end.slice(0, at).trimEnd(),
+		attachments
+	};
+}
 // src/daemon/turns.ts
 var sha1 = (s) => createHash("sha1").update(s).digest("hex");
-/** Strip system reminders and command wrapper tags from a prompt. */
-var clean = (s) => s.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").replace(/<\/?(command-name|command-message|command-args|local-command-stdout)>/g, "").trim();
+var PLUGIN_FRAME = /^The [\w.@/-]+ plugin sent a message:[ \t]*\n?([\s\S]*?)\s*This is how Claude Code surfaces a prompt a plugin submits[\s\S]*$/;
+/** The text a plugin submitted, without Claude Code's framing; other prompts unchanged. */
+var unframe = (s) => {
+	const m = PLUGIN_FRAME.exec(s);
+	return m ? m[1] : s;
+};
+/** Strip system reminders, command wrapper tags and the plugin-prompt framing from a prompt. */
+var clean = (s) => unframe(s.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").replace(/<\/?(command-name|command-message|command-args|local-command-stdout)>/g, "").trim()).trim();
 var oneLine$1 = (s, max = 70) => {
 	const line = s.replace(/\s+/g, " ").trim();
 	return line.length > max ? `${line.slice(0, max - 1)}…` : line;
@@ -671,18 +758,34 @@ function buildCall(t, r, blobs) {
 	}
 	return call;
 }
+/** A prompt split into its typed text and the attachments of a trailing, valid attachment block. */
+function splitPrompt(cleaned, scope) {
+	const b = scope && parse$1(cleaned, scope.sessionsRoot, scope.sid);
+	return b ? {
+		prompt: b.text,
+		attachments: b.attachments
+	} : { prompt: cleaned };
+}
 /** Model one turn (rev 0, unsealed: the caller stamps those) from its messages. */
-function buildTurn(n, messages) {
+function buildTurn(n, messages, scope) {
 	const results = /* @__PURE__ */ new Map();
 	for (const m of messages) for (const r of m.toolResults ?? []) results.set(r.tool_use_id, r);
 	let prompt = "";
+	let attachments;
 	const items = [];
 	const blobs = /* @__PURE__ */ new Map();
 	const editPaths = [];
 	let failed = false;
+	const attachmentRead = (t) => {
+		const fp = t.input?.file_path;
+		if (!attachments || !scope || t.tool !== "Read" || typeof fp !== "string") return void 0;
+		const m = /^([0-9a-f]{32})\.[a-z]+$/.exec(fp.slice(fp.lastIndexOf("/") + 1));
+		if (!m || fp !== `${scope.sessionsRoot}/${scope.sid}/attachments/${m[0]}`) return void 0;
+		return attachments.find((a) => a.id === m[1]);
+	};
 	messages.forEach((m, i) => {
 		if (m.role === "user") {
-			if (i === 0) prompt = clean(m.text);
+			if (i === 0) ({prompt, attachments} = splitPrompt(clean(m.text), scope));
 			return;
 		}
 		const text = m.text.trim();
@@ -692,6 +795,11 @@ function buildTurn(n, messages) {
 		});
 		for (const t of m.toolUses ?? []) {
 			const call = buildCall(t, results.get(t.tool_use_id), blobs);
+			const att = attachmentRead(t);
+			if (att) {
+				call.attachment = att.id;
+				call.label = `${t.tool} — ${oneLine$1(att.name, 80)}`;
+			}
 			const last = items.at(-1);
 			if (last?.kind === "tools") last.calls.push(call);
 			else items.push({
@@ -711,12 +819,17 @@ function buildTurn(n, messages) {
 			rev: 0,
 			sealed: false,
 			prompt,
+			...attachments ? { attachments } : {},
 			items,
 			failed
 		},
 		blobs,
 		editPaths,
-		hash: sha1(JSON.stringify([prompt, items]))
+		hash: sha1(JSON.stringify(attachments ? [
+			prompt,
+			items,
+			attachments
+		] : [prompt, items]))
 	};
 }
 // src/daemon/ingest.ts
@@ -741,11 +854,12 @@ function titleOf(s) {
 	const name = s.meta?.workspace.split("/").filter(Boolean).at(-1);
 	return name ? `Conversation · ${name}` : "Conversation";
 }
-var publicTurn = ({ n, rev, sealed, prompt, failed, counts, items }) => ({
+var publicTurn = ({ n, rev, sealed, prompt, attachments, failed, counts, items }) => ({
 	n,
 	rev,
 	sealed,
 	prompt,
+	...attachments ? { attachments } : {},
 	failed,
 	counts,
 	items
@@ -773,6 +887,7 @@ function indexSig(s) {
 		s.records.map((r) => r.sealed ? publicTurn(r) : [
 			r.n,
 			r.prompt,
+			r.attachments,
 			r.failed,
 			r.counts
 		]),
@@ -796,7 +911,7 @@ function indexSig(s) {
 * - Idempotent: a push that changes nothing returns the current seq and an empty
 *   change summary and does not bump seq.
 */
-function applyIngest(s, body) {
+function applyIngest(s, body, sessionsRoot) {
 	if (!Array.isArray(body.messages) || !Number.isInteger(body.from) || body.from < 0) return {
 		result: {
 			status: 400,
@@ -848,7 +963,10 @@ function applyIngest(s, body) {
 		const records = oldRecords.slice(0, firstN - 1);
 		groups.forEach((g, i) => {
 			const n = firstN + i;
-			const b = buildTurn(n, g.messages);
+			const b = buildTurn(n, g.messages, sessionsRoot === void 0 ? void 0 : {
+				sessionsRoot,
+				sid: s.id
+			});
 			const old = oldRecords[n - 1];
 			if (old && old.hash === b.hash) {
 				records.push({
@@ -864,8 +982,9 @@ function applyIngest(s, body) {
 				n,
 				rev: nextSeq,
 				sealed: false,
-				prompt: oneLine$1(b.turn.prompt, 400),
 				failed: b.turn.failed,
+				prompt: oneLine$1(b.turn.prompt || attachmentLabel(b.turn.attachments ?? []), 400),
+				...b.turn.attachments ? { attachments: b.turn.attachments.length } : {},
 				counts,
 				items: b.turn.items.length,
 				hash: b.hash,
@@ -1009,7 +1128,7 @@ var SessionStore = class {
 		};
 		const l = await this.load(body.session);
 		const run = l.queue.then(async () => {
-			const { result, writes } = applyIngest(l.state, body);
+			const { result, writes } = applyIngest(l.state, body, this.root);
 			if (writes.dirty) await this.persist(l, writes);
 			return result;
 		});
@@ -2015,10 +2134,11 @@ var preview = (s) => {
 };
 function registerQueue(d, o) {
 	const sessions = /* @__PURE__ */ new Map();
-	const list = (session) => [...sessions.get(session)?.values() ?? []].map(({ id, preview, at }) => ({
+	const list = (session) => [...sessions.get(session)?.values() ?? []].map(({ id, preview, at, files }) => ({
 		id,
 		preview,
-		at
+		at,
+		...files.length ? { attachments: files.length } : {}
 	}));
 	let chain = Promise.resolve();
 	const emit = (session, ended) => {
@@ -2040,7 +2160,13 @@ function registerQueue(d, o) {
 			error: "bad_request",
 			message: "session, id and state (queued|entered|dropped|failed) are required"
 		});
-		const text = typeof b.text === "string" ? b.text.slice(0, MAX_TEXT) : void 0;
+		const scope = {
+			sessionsRoot: o.store.root,
+			sid: session
+		};
+		const split = typeof b.text === "string" ? splitPrompt(b.text, scope) : void 0;
+		const text = split?.prompt.slice(0, MAX_TEXT);
+		const files = split?.attachments ?? [];
 		const map = sessions.get(session) ?? /* @__PURE__ */ new Map();
 		const had = map.get(id);
 		if (state === "queued") {
@@ -2050,11 +2176,13 @@ function registerQueue(d, o) {
 			});
 			if (map.size >= MAX_PENDING) map.delete(map.keys().next().value);
 			const at = typeof b.at === "number" && Number.isFinite(b.at) ? b.at : Date.now();
+			const shown = files.length ? text || attachmentLabel(files) : typeof b.preview === "string" && b.preview ? b.preview : text ?? "";
 			map.set(id, {
 				id,
-				preview: typeof b.preview === "string" && b.preview ? preview(b.preview) : preview(text ?? ""),
+				preview: preview(shown),
 				at,
-				text: text ?? ""
+				text: text ?? "",
+				files
 			});
 			sessions.set(session, map);
 			o.log(`queue queued session=${session} id=${id}`);
@@ -2073,8 +2201,9 @@ function registerQueue(d, o) {
 		};
 		if (typeof b.reason === "string" && b.reason) ended.reason = b.reason.slice(0, 300);
 		if (state !== "entered") {
-			const full = text ?? had?.text;
+			const full = text ?? had?.text, atts = split ? files : had?.files;
 			if (full) ended.text = full;
+			if (atts?.length) ended.attachments = atts;
 		}
 		o.log(`queue ${state} session=${session} id=${id}${ended.reason ? ` reason=${ended.reason}` : ""}`);
 		emit(session, ended);
@@ -2963,6 +3092,481 @@ function registerPaths(d, o) {
 		rootOf: (s) => roots.get(s)
 	};
 }
+// src/daemon/sniff.ts
+var u16be = (b, i) => b.readUInt16BE(i);
+var u16le = (b, i) => b.readUInt16LE(i);
+var ascii = (b, s, e) => b.toString("latin1", s, e);
+function png(b) {
+	if (b.length >= 24 && ascii(b, 12, 16) === "IHDR") return {
+		width: b.readUInt32BE(16),
+		height: b.readUInt32BE(20)
+	};
+	return {};
+}
+function gif(b) {
+	return b.length >= 10 ? {
+		width: u16le(b, 6),
+		height: u16le(b, 8)
+	} : {};
+}
+function jpeg(b) {
+	let i = 2;
+	while (i + 4 <= b.length) {
+		if (b[i] !== 255) return {};
+		const m = b[i + 1];
+		if (m === 255) {
+			i++;
+			continue;
+		}
+		if (m === 1 || m >= 208 && m <= 217) {
+			i += 2;
+			continue;
+		}
+		if (m === 218) return {};
+		const len = u16be(b, i + 2);
+		if (m >= 192 && m <= 207 && m !== 196 && m !== 200 && m !== 204) return i + 9 <= b.length ? {
+			height: u16be(b, i + 5),
+			width: u16be(b, i + 7)
+		} : {};
+		i += 2 + len;
+	}
+	return {};
+}
+function webp(b) {
+	if (b.length < 30) return {};
+	const type = ascii(b, 12, 16);
+	const d = 20;
+	if (type === "VP8 " && b[23] === 157 && b[24] === 1 && b[25] === 42) return {
+		width: u16le(b, 26) & 16383,
+		height: u16le(b, 28) & 16383
+	};
+	if (type === "VP8L" && b[d] === 47) return {
+		width: 1 + (b[21] | (b[22] & 63) << 8),
+		height: 1 + (b[22] >> 6 | b[23] << 2 | (b[24] & 15) << 10)
+	};
+	if (type === "VP8X") return {
+		width: 1 + (b[24] | b[25] << 8 | b[26] << 16),
+		height: 1 + (b[27] | b[28] << 8 | b[29] << 16)
+	};
+	return {};
+}
+var HEIC_BRANDS = /* @__PURE__ */ new Set([
+	"heic",
+	"heix",
+	"hevc",
+	"hevx",
+	"heim",
+	"heis",
+	"hevm",
+	"hevs",
+	"mif1",
+	"msf1"
+]);
+function sniff(b) {
+	if (b.length === 0) return {
+		ok: false,
+		reason: "empty",
+		message: "The file is empty."
+	};
+	const has = (...bytes) => b.length >= bytes.length && bytes.every((x, i) => b[i] === x);
+	if (has(137, 80, 78, 71, 13, 10, 26, 10)) return {
+		ok: true,
+		kind: "image",
+		mediaType: "image/png",
+		ext: "png",
+		...png(b)
+	};
+	if (has(255, 216, 255)) return {
+		ok: true,
+		kind: "image",
+		mediaType: "image/jpeg",
+		ext: "jpg",
+		...jpeg(b)
+	};
+	if (b.length >= 6 && (ascii(b, 0, 6) === "GIF87a" || ascii(b, 0, 6) === "GIF89a")) return {
+		ok: true,
+		kind: "image",
+		mediaType: "image/gif",
+		ext: "gif",
+		...gif(b)
+	};
+	if (b.length >= 12 && ascii(b, 0, 4) === "RIFF" && ascii(b, 8, 12) === "WEBP") return {
+		ok: true,
+		kind: "image",
+		mediaType: "image/webp",
+		ext: "webp",
+		...webp(b)
+	};
+	if (b.length >= 5 && ascii(b, 0, 5) === "%PDF-") return {
+		ok: true,
+		kind: "pdf",
+		mediaType: "application/pdf",
+		ext: "pdf"
+	};
+	if (b.length >= 12 && ascii(b, 4, 8) === "ftyp") {
+		if (HEIC_BRANDS.has(ascii(b, 8, 12))) return {
+			ok: true,
+			kind: "image",
+			mediaType: "image/heic",
+			ext: "heic",
+			heic: true
+		};
+		return {
+			ok: false,
+			reason: "binary",
+			message: "This kind of file cannot be attached. Claude can read images, PDFs and text."
+		};
+	}
+	if (has(255, 254) || has(254, 255)) return {
+		ok: false,
+		reason: "utf16",
+		message: "UTF-16 text is not supported; save it as UTF-8."
+	};
+	if (!b.includes(0)) try {
+		new TextDecoder("utf-8", { fatal: true }).decode(b);
+		return {
+			ok: true,
+			kind: "text",
+			mediaType: "text/plain",
+			ext: "txt"
+		};
+	} catch {}
+	return {
+		ok: false,
+		reason: "binary",
+		message: "This kind of file cannot be attached. Claude can read images, PDFs and text."
+	};
+}
+// src/daemon/attachments.ts
+var MiB = 1048576;
+var LIMITS = {
+	file: 20 * MiB,
+	session: 200 * MiB,
+	global: 2048 * MiB,
+	perSend: 10,
+	unsentMs: 864e5,
+	sentMs: 2592e6,
+	tmpMs: 36e5
+};
+/** how much of an oversized body is read and thrown away so the client gets its answer instead of a reset */
+var DRAIN = 64 * MiB;
+/** Answered as `{ error: code, message, reason? }` with `status`. */
+var AttachmentError = class extends Error {
+	status;
+	code;
+	reason;
+	constructor(status, code, message, reason) {
+		super(message);
+		this.status = status;
+		this.code = code;
+		this.reason = reason;
+	}
+	body() {
+		return {
+			error: this.code,
+			message: this.message,
+			...this.reason ? { reason: this.reason } : {}
+		};
+	}
+};
+var HeicError = class extends Error {
+	why;
+	constructor(why) {
+		super(`heic ${why}`);
+		this.why = why;
+	}
+};
+var SIPS = "/usr/bin/sips";
+/** macOS `sips` with a fixed argv (no shell) and a timeout. */
+function sipsConverter(sips = SIPS, timeoutMs = 2e4) {
+	return async (input) => {
+		if (!existsSync(sips)) throw new HeicError("absent");
+		const dir = await mkdtemp(join(tmpdir(), "mdp-heic-"));
+		try {
+			const src = join(dir, "in.heic"), out = join(dir, "out.jpg");
+			await writeFile(src, input, { mode: 384 });
+			await new Promise((resolve, reject) => {
+				execFile(sips, [
+					"-s",
+					"format",
+					"jpeg",
+					src,
+					"--out",
+					out
+				], {
+					timeout: timeoutMs,
+					killSignal: "SIGKILL",
+					windowsHide: true
+				}, (err) => {
+					if (!err) return resolve();
+					reject(new HeicError(err.killed ? "timeout" : "failed"));
+				});
+			});
+			return await readFile(out);
+		} catch (e) {
+			throw e instanceof HeicError ? e : new HeicError("failed");
+		} finally {
+			await rm(dir, {
+				recursive: true,
+				force: true
+			});
+		}
+	};
+}
+var EXT = {
+	"image/png": "png",
+	"image/jpeg": "jpg",
+	"image/gif": "gif",
+	"image/webp": "webp",
+	"application/pdf": "pdf",
+	"text/plain": "txt"
+};
+var ATTACHMENT_ID = /^[0-9a-f]{32}$/;
+var Attachments = class {
+	limits;
+	now;
+	convert;
+	chains = /* @__PURE__ */ new Map();
+	sweeping;
+	store;
+	constructor(store, opts = {}) {
+		this.store = store;
+		this.limits = {
+			...LIMITS,
+			...opts.limits
+		};
+		this.now = opts.now ?? Date.now;
+		this.convert = opts.convertHeic ?? sipsConverter();
+	}
+	dir(sid) {
+		return join(this.store.dir(sid), "attachments");
+	}
+	/** absolute path of the stored file of an entry */
+	pathOf(sid, e) {
+		return join(this.dir(sid), `${e.id}.${EXT[e.mediaType] ?? "bin"}`);
+	}
+	/** run `fn` after everything queued before it for the session */
+	chain(sid, fn) {
+		const run = (this.chains.get(sid) ?? Promise.resolve()).then(fn);
+		const tail = run.catch(() => {});
+		this.chains.set(sid, tail);
+		tail.then(() => {
+			if (this.chains.get(sid) === tail) this.chains.delete(sid);
+		});
+		return run;
+	}
+	async readManifest(sid) {
+		try {
+			const v = JSON.parse(await readFile(join(this.dir(sid), "manifest.json"), "utf8"));
+			return Array.isArray(v?.entries) ? v.entries : [];
+		} catch {
+			return [];
+		}
+	}
+	async writeManifest(sid, entries) {
+		const file = join(this.dir(sid), "manifest.json");
+		const tmp = `${file}.${randomBytes(4).toString("hex")}.tmp`;
+		await writeFile(tmp, JSON.stringify({ entries }), { mode: 384 });
+		await rename(tmp, file);
+	}
+	/**
+	* Store one upload. `body` is the request's byte stream: it is written to a temp file while hashed and counted, sniffed,
+	* converted when HEIC, then renamed into place (or discarded when the bytes are already stored). Throws AttachmentError;
+	* a refused upload leaves nothing stored.
+	*/
+	async put(sid, rawName, body) {
+		if (!await this.store.has(sid)) throw new AttachmentError(404, "not_found", "Unknown session.");
+		const dir = this.dir(sid);
+		await mkdir(dir, {
+			recursive: true,
+			mode: 448
+		});
+		await chmod(dir, 448).catch(() => {});
+		const tmp = join(dir, `.tmp-${randomBytes(8).toString("hex")}`);
+		try {
+			const fh = await open(tmp, "w", 384);
+			const hash = createHash("sha256");
+			let size = 0, over = false;
+			try {
+				for await (const c of body) {
+					size += c.length;
+					if (size > this.limits.file) {
+						over = true;
+						if (size > this.limits.file + DRAIN) break;
+						continue;
+					}
+					hash.update(c);
+					await fh.write(c);
+				}
+			} finally {
+				await fh.close();
+			}
+			if (over) throw new AttachmentError(413, "too_large", `That file is larger than the ${this.limits.file / MiB} MiB limit.`, "file_limit");
+			let bytes = await readFile(tmp);
+			let sniffed = sniff(bytes);
+			let digest = hash.digest("hex");
+			let name = sanitizeName(rawName);
+			if (!sniffed.ok) throw new AttachmentError(415, "unsupported", sniffed.message, sniffed.reason);
+			if (sniffed.heic) {
+				try {
+					bytes = await this.convert(bytes);
+				} catch (e) {
+					const why = e instanceof HeicError ? e.why : "failed";
+					throw new AttachmentError(415, "unsupported", why === "absent" ? "HEIC is not supported here." : "The HEIC photo could not be converted.", why === "absent" ? "heic_unsupported" : "heic_failed");
+				}
+				sniffed = sniff(bytes);
+				if (!sniffed.ok || sniffed.heic || sniffed.mediaType !== "image/jpeg") throw new AttachmentError(415, "unsupported", "The HEIC photo could not be converted.", "heic_failed");
+				await writeFile(tmp, bytes, { mode: 384 });
+				digest = createHash("sha256").update(bytes).digest("hex");
+				name = sanitizeName(name.replace(/\.(heic|heif)$/i, ".jpg"));
+			}
+			const id = digest.slice(0, 32);
+			const { kind, mediaType, ext } = sniffed;
+			const entry = {
+				id,
+				name,
+				kind,
+				mediaType,
+				size: bytes.length,
+				...sniffed.width && sniffed.height ? {
+					width: sniffed.width,
+					height: sniffed.height
+				} : {},
+				uploadedAt: this.now()
+			};
+			return await this.chain(sid, async () => {
+				const entries = await this.readManifest(sid);
+				const final = join(dir, `${id}.${ext}`);
+				const have = entries.find((e) => e.id === id);
+				if (have && existsSync(final)) {
+					have.uploadedAt = entry.uploadedAt;
+					await this.writeManifest(sid, entries);
+					return pub(have);
+				}
+				if (entries.reduce((n, e) => n + e.size, 0) + entry.size > this.limits.session) throw new AttachmentError(413, "quota", `This session's attachments would pass ${this.limits.session / MiB} MiB.`, "session_quota");
+				await rename(tmp, final);
+				await this.writeManifest(sid, [...entries.filter((e) => e.id !== id), entry]);
+				return pub(entry);
+			});
+		} finally {
+			await rm(tmp, { force: true });
+		}
+	}
+	/** The entry and the path of its file, when both exist. */
+	async get(sid, id) {
+		if (!ATTACHMENT_ID.test(id)) return void 0;
+		const entry = (await this.readManifest(sid)).find((e) => e.id === id);
+		if (!entry) return void 0;
+		const file = this.pathOf(sid, entry);
+		return existsSync(file) ? {
+			entry,
+			file
+		} : void 0;
+	}
+	/** The entries (with their paths) for a send's ids, in order and without repeats; throws on any that this session does not have. */
+	async resolve(sid, ids) {
+		const entries = await this.readManifest(sid);
+		const out = [];
+		const missing = [];
+		for (const id of new Set(ids)) {
+			const e = entries.find((x) => x.id === id);
+			const path = e && this.pathOf(sid, e);
+			if (e && path && existsSync(path)) out.push({
+				...e,
+				path
+			});
+			else missing.push(id);
+		}
+		if (missing.length) throw new AttachmentError(400, "bad_request", `Unknown attachment${missing.length > 1 ? "s" : ""}: ${missing.join(", ")}.`, "unknown_attachment");
+		return out;
+	}
+	/** A send carried these: they are kept for the sent retention from now. */
+	async markSent(sid, ids) {
+		await this.chain(sid, async () => {
+			const entries = await this.readManifest(sid);
+			const at = this.now();
+			let changed = false;
+			for (const e of entries) if (ids.includes(e.id)) {
+				e.lastSentAt = at;
+				changed = true;
+			}
+			if (changed) await this.writeManifest(sid, entries);
+		});
+	}
+	/** The retention rules (D6). One sweep at a time. */
+	sweep() {
+		return this.sweeping ??= this.runSweep().finally(() => {
+			this.sweeping = void 0;
+		});
+	}
+	async runSweep() {
+		const L = this.limits;
+		const sent = [];
+		let total = 0;
+		for (const sid of await this.store.list()) await this.chain(sid, async () => {
+			const dir = this.dir(sid);
+			const names = await readdir(dir).catch(() => void 0);
+			if (!names) return;
+			const now = this.now();
+			const entries = await this.readManifest(sid);
+			const keep = [];
+			const files = /* @__PURE__ */ new Set(["manifest.json"]);
+			for (const e of entries) {
+				const file = this.pathOf(sid, e);
+				if ((e.lastSentAt === void 0 ? now - e.uploadedAt > L.unsentMs : now - e.lastSentAt > L.sentMs) || !existsSync(file)) {
+					await rm(file, { force: true });
+					continue;
+				}
+				keep.push(e);
+				files.add(`${e.id}.${EXT[e.mediaType]}`);
+			}
+			for (const n of names) {
+				if (files.has(n)) continue;
+				const st = await stat(join(dir, n)).catch(() => void 0);
+				if (!st) continue;
+				if ((n.startsWith(".tmp-") || n.endsWith(".tmp")) && now - st.mtimeMs <= L.tmpMs) continue;
+				await rm(join(dir, n), {
+					recursive: true,
+					force: true
+				});
+			}
+			if (keep.length !== entries.length) await this.writeManifest(sid, keep);
+			for (const e of keep) {
+				total += e.size;
+				if (e.lastSentAt !== void 0) sent.push({
+					sid,
+					id: e.id,
+					at: e.lastSentAt,
+					size: e.size
+				});
+			}
+		});
+		if (total <= L.global) return;
+		sent.sort((a, b) => a.at - b.at);
+		for (const s of sent) {
+			if (total <= L.global) break;
+			await this.chain(s.sid, async () => {
+				const entries = await this.readManifest(s.sid);
+				const e = entries.find((x) => x.id === s.id);
+				if (!e) return;
+				await rm(this.pathOf(s.sid, e), { force: true });
+				await this.writeManifest(s.sid, entries.filter((x) => x.id !== s.id));
+			});
+			total -= s.size;
+		}
+	}
+};
+var pub = (e) => ({
+	id: e.id,
+	name: e.name,
+	kind: e.kind,
+	mediaType: e.mediaType,
+	size: e.size,
+	...e.width ? {
+		width: e.width,
+		height: e.height
+	} : {}
+});
 // src/daemon/bridge-error.ts
 var BridgeError = class BridgeError extends Error {
 	code;
@@ -3699,6 +4303,7 @@ function registerRoutes(d, o) {
 		} catch {}
 		return h.digest("hex").slice(0, 16);
 	};
+	d.health.sessionsRoot = store.root;
 	const hub = new SseHub({
 		heartbeatMs: o.heartbeatMs,
 		ring: o.ring,
@@ -3961,6 +4566,55 @@ function registerRoutes(d, o) {
 		timeoutMs: o.controlsTimeoutMs,
 		home: o.controlsHome
 	});
+	const attachments = new Attachments(store, o.attachments);
+	const sweep = () => attachments.sweep().catch((e) => plog(`attachments sweep failed: ${e instanceof Error ? e.message : String(e)}`));
+	sweep();
+	const sweepTimer = setInterval(sweep, o.attachments?.sweepMs ?? 216e5);
+	sweepTimer.unref();
+	d.tcp.post(new RegExp(`^/api/s/${SID}/attachments$`), async (ctx) => {
+		if (!guard(ctx, true)) return;
+		const id = ctx.match[1];
+		const t0 = Date.now();
+		try {
+			const r = await attachments.put(id, ctx.url.searchParams.get("name") ?? "file", ctx.req);
+			plog(`page attachment.upload session=${id}: 201 kind=${r.kind} size=${r.size} in ${Date.now() - t0} ms`);
+			send(ctx.res, 201, r);
+		} catch (e) {
+			if (!(e instanceof AttachmentError)) throw e;
+			plog(`page attachment.upload session=${id}: ${e.status} ${e.code}${e.reason ? ` ${e.reason}` : ""} in ${Date.now() - t0} ms`);
+			send(ctx.res, e.status, e.body());
+		}
+	});
+	d.tcp.get(new RegExp(`^/api/s/${SID}/attachments/([0-9a-f]{32})$`), async ({ req, res, match }) => {
+		const id = match[1];
+		const got = await attachments.get(id, match[2]);
+		if (!got) return send(res, 404, {
+			error: "not_found",
+			message: "That attachment is not stored (it may have been removed)."
+		});
+		const { entry, file } = got;
+		let body;
+		try {
+			body = await fs.promises.readFile(file);
+		} catch {
+			return send(res, 404, {
+				error: "not_found",
+				message: "That attachment is not stored (it may have been removed)."
+			});
+		}
+		const image = entry.kind === "image";
+		await reply(req, res, {
+			type: image ? entry.mediaType : entry.kind === "pdf" ? "application/pdf" : "text/plain; charset=utf-8",
+			body,
+			compress: false,
+			cache: "private, max-age=31536000, immutable",
+			headers: {
+				"x-content-type-options": "nosniff",
+				"content-security-policy": "default-src 'none'; sandbox",
+				"content-disposition": image ? "inline" : `attachment; filename*=UTF-8''${encodeURIComponent(entry.name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`
+			}
+		});
+	});
 	if (bridge) {
 		d.tcp.get(new RegExp(`^/api/s/${SID}/draft$`), async (ctx) => {
 			if (!guard(ctx, false)) return;
@@ -3988,7 +4642,49 @@ function registerRoutes(d, o) {
 				message: "mode must be submit or steer; text a string"
 			});
 			const id = ctx.match[1], text = b.text;
-			await timed(`${mode}${text === void 0 ? "" : ` len=${text.length}`}`, id, ctx.res, () => mode === "steer" ? bridge.steer(id, text) : bridge.submit(id, text));
+			let ids = [];
+			if (b.attachments !== void 0) {
+				if (!Array.isArray(b.attachments) || b.attachments.some((x) => typeof x !== "string" || !ATTACHMENT_ID.test(x))) return send(ctx.res, 400, {
+					error: "bad_request",
+					message: "attachments must be an array of attachment ids",
+					reason: "bad_attachments"
+				});
+				ids = [...new Set(b.attachments)];
+				if (b.attachments.length > attachments.limits.perSend) return send(ctx.res, 400, {
+					error: "bad_request",
+					message: `A message can carry at most ${attachments.limits.perSend} attachments.`,
+					reason: "too_many_attachments"
+				});
+			}
+			let items = [];
+			if (ids.length) try {
+				items = await attachments.resolve(id, ids);
+			} catch (e) {
+				if (!(e instanceof AttachmentError)) throw e;
+				plog(`page ${mode} session=${id}: ${e.status} ${e.code} ${e.reason ?? ""}`.trimEnd());
+				return send(ctx.res, e.status, e.body());
+			}
+			let typed = text;
+			if (items.length && typed === void 0) try {
+				typed = (await bridge.draftGet(id)).text;
+			} catch (e) {
+				return bridgeFail(ctx.res, e);
+			}
+			if (items.length && typed.trimStart().startsWith("/")) {
+				plog(`page ${mode} session=${id}: 400 bad_request command_with_attachments`);
+				return send(ctx.res, 400, {
+					error: "bad_request",
+					message: "Commands can't take attachments.",
+					reason: "command_with_attachments"
+				});
+			}
+			const label = `${mode}${text === void 0 ? "" : ` len=${text.length}`}${items.length ? ` attachments=${items.length}` : ""}`;
+			await timed(label, id, ctx.res, async () => {
+				const send_ = items.length ? compose(typed, items) : text;
+				const out = await (mode === "steer" ? bridge.steer(id, send_) : bridge.submit(id, send_));
+				if (items.length) await attachments.markSent(id, items.map((i) => i.id)).catch((e) => plog(`attachments markSent failed: ${e instanceof Error ? e.message : String(e)}`));
+				return out;
+			});
 		});
 	}
 	const notFound = (res) => send(res, 404, "not found");
@@ -4199,6 +4895,7 @@ function registerRoutes(d, o) {
 	return {
 		paths,
 		controls,
+		attachments,
 		hub,
 		docs,
 		emitFile(session, p, content) {
@@ -4211,6 +4908,7 @@ function registerRoutes(d, o) {
 		close() {
 			clearInterval(timer);
 			clearInterval(fileTimer);
+			clearInterval(sweepTimer);
 			docs.close();
 			hub.close();
 		}

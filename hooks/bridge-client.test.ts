@@ -312,6 +312,17 @@ describe('answering the bridge', () => {
     c.stop()
   })
 
+  it('submits and steers a text that ends in an attachment block as it is: text, nothing else', async () => {
+    const text = 'look at this\n\n[Attached files — read each with the Read tool]\n- /data/sessions/s1/attachments/0123456789abcdef0123456789abcdef.png (image/png, shot.png)'
+    const { r, c } = await start()
+    r.streams[0]!.push(req('d1', 'submit', { agent: 'a', text })); await tick()
+    r.streams[0]!.push(req('d2', 'steer', { agent: 'a', text })); await tick()
+    expect(r.prompt.submit).toHaveBeenNthCalledWith(1, { text })
+    expect(r.prompt.submit).toHaveBeenNthCalledWith(2, { text, wait: false })
+    expect(replies(r).map(x => x.result)).toEqual([{ applied: true }, { applied: true }])
+    c.stop()
+  })
+
   it('steer submits without waiting for idle, and a failing submit is only logged', async () => {
     const log = vi.fn()
     const { r, c } = await start({ log })

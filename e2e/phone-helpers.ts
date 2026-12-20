@@ -68,3 +68,13 @@ export async function pinch(page: Page, a0: Pt, b0: Pt, a1: Pt, b1: Pt, steps = 
   await send(cdp, 'touchEnd', [])
   await cdp.detach()
 }
+
+/** One finger down and up at `at`, `times` times in a row (a double-tap is 2), quicker than any double-tap window. */
+export async function touchTap(page: Page, at: Pt, times = 1): Promise<void> {
+  const cdp = await cdpOf(page)
+  for (let i = 0; i < times; i++) {
+    await send(cdp, 'touchStart', [at])
+    await send(cdp, 'touchEnd', [])
+  }
+  await cdp.detach()
+}

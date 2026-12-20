@@ -71,10 +71,11 @@ function parts(md: string, item: number, text: TurnText, counts: TurnCounts) {
 }
 
 /** Counts and plain text of a turn (prompt and assistant text; tool text is in blobs). */
-export function analyzeTurn(turn: Pick<Turn, 'prompt' | 'items'>): { counts: TurnCounts; text: TurnText } {
+export function analyzeTurn(turn: Pick<Turn, 'prompt' | 'items' | 'attachments'>): { counts: TurnCounts; text: TurnText } {
   const counts: TurnCounts = { code: 0, diagrams: 0 }
   const text: TurnText = { prompts: '', responses: [], code: [], diagrams: [] }
-  text.prompts = parts(turn.prompt, -1, text, counts)
+  // a turn's attachment names are searchable with its prompt; the block's paths are not in the prompt any more
+  text.prompts = parts(turn.attachments?.length ? `${turn.prompt}\n${turn.attachments.map(a => a.name).join('\n')}` : turn.prompt, -1, text, counts)
   turn.items.forEach((it, i) => {
     if (it.kind !== 'text') return
     const p = parts(it.md, i, text, counts)

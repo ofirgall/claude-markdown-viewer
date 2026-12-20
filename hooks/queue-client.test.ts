@@ -34,6 +34,21 @@ describe('queue client', () => {
     expect(r.client.pendingIds('s1')).toEqual([])
   })
 
+  it('a text that ends in an attachment block is reported like any text: whole to put back, one-line preview', async () => {
+    const block = '[Attached files — read each with the Read tool]\n- /data/sessions/s1/attachments/0123456789abcdef0123456789abcdef.png (image/png, shot.png)'
+    const text = `look at this\n\n${block}`
+    const r = rig()
+    const d = deferred()
+    r.client.track('s1', text, d.promise)
+    await tick()
+    expect(r.posts[0]).toMatchObject({ path: '/queue', body: { session: 's1', state: 'queued', text } })
+    expect(r.posts[0]!.body.preview).toBe(text.replace(/\s+/g, ' ').trim().slice(0, 120))
+    expect(Object.keys(r.posts[0]!.body).sort()).toEqual(['at', 'id', 'preview', 'session', 'state', 'text'])
+    d.resolve({ text })
+    await tick()
+    expect(states(r)).toEqual(['queued', 'entered'])
+  })
+
   it('a send that enters before it was reported leaves no trace', async () => {
     const r = rig({ now: () => new Promise(() => {}) })
     r.client.track('s1', 'quick', Promise.resolve({}))

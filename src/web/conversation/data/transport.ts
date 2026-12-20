@@ -17,6 +17,17 @@ export interface Transport {
    * and `since=`, is the caller's (sse.ts). Returns an unsubscribe that closes the stream and silences it.
    */
   events(path: string, on: (type: string, data: string, id?: string) => void, onState: (s: TransportState) => void): () => void
+  /**
+   * Optional (prompt-attachments U3): POST `body` unchanged to `path` (`attachments?name=<encoded>`), with the blob's type as
+   * `Content-Type`, reporting how much was sent and stopping on `signal`. Resolves with the answer (any status); rejects on a
+   * network error (a `TypeError`) or an abort (an `AbortError`). A transport without it offers no attaching.
+   */
+  upload?(path: string, body: Blob, o?: UploadOptions): Promise<Response>
+}
+
+export interface UploadOptions {
+  signal?: AbortSignal
+  onProgress?(sent: number, total: number): void
 }
 
 const TransportContext = createContext<Transport>()
@@ -30,6 +41,49 @@ export function useTransport(): Transport {
 export interface SameOriginDeps {
   fetch?: typeof fetch
   EventSource?: typeof EventSource
+  XMLHttpRequest?: typeof XMLHttpRequest
+}
+
+const abortError = () => new DOMException('The upload was aborted.', 'AbortError')
+
+/** Response headers of an XHR as a Headers object (`getAllResponseHeaders` is CRLF-separated `name: value` lines). */
+function xhrHeaders(raw: string): Headers {
+  const h = new Headers()
+  for (const line of raw.trim().split(/[\r\n]+/)) {
+    const i = line.indexOf(':')
+    if (i > 0) { try { h.append(line.slice(0, i).trim(), line.slice(i + 1).trim()) } catch { /* a header the Headers class refuses */ } }
+  }
+  return h
+}
+
+/**
+ * `fetch` has no upload progress (request streams are not in Safari), so uploads use XMLHttpRequest and wrap the answer
+ * in a Response. Same origin: the cookie goes along; `x-mdp` as on every other request.
+ */
+export function xhrUpload(X: typeof XMLHttpRequest, url: string, body: Blob, o: UploadOptions = {}, headers: Record<string, string> = {}): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    if (o.signal?.aborted) return reject(abortError())
+    const xhr = new X()
+    const onAbort = () => xhr.abort()
+    const done = () => o.signal?.removeEventListener('abort', onAbort)
+    xhr.open('POST', url)
+    xhr.withCredentials = false // same-origin requests carry the cookie anyway; never another origin's
+    for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v)
+    if (body.type) xhr.setRequestHeader('content-type', body.type)
+    xhr.responseType = 'text'
+    xhr.upload.onprogress = (e: ProgressEvent) => o.onProgress?.(e.loaded, e.lengthComputable ? e.total : body.size)
+    xhr.onload = () => {
+      done()
+      const status = xhr.status >= 200 && xhr.status <= 599 ? xhr.status : 500
+      const nobody = status === 204 || status === 205 || status === 304
+      resolve(new Response(nobody ? null : xhr.responseText, { status, statusText: xhr.statusText, headers: xhrHeaders(xhr.getAllResponseHeaders()) }))
+    }
+    xhr.onerror = () => { done(); reject(new TypeError('The upload failed: the viewer is not reachable.')) }
+    xhr.ontimeout = xhr.onerror
+    xhr.onabort = () => { done(); reject(abortError()) }
+    o.signal?.addEventListener('abort', onAbort, { once: true })
+    xhr.send(body)
+  })
 }
 
 /** `/api/s/<id>/<path>` on the page's own origin, with the daemon's cookie; events through EventSource. */
@@ -64,6 +118,9 @@ export function sameOrigin(sessionId: string, deps: SameOriginDeps = {}): Transp
         onState('offline')
       }
       return stop
+    },
+    upload(path, body, o) {
+      return xhrUpload(deps.XMLHttpRequest ?? XMLHttpRequest, url(path), body, o, { 'x-mdp': '1' })
     },
   }
 }

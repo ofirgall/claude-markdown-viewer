@@ -49,6 +49,12 @@ const si = window.setInterval.bind(window), ci = window.clearInterval.bind(windo
 w.setInterval = (...a: Parameters<typeof setInterval>) => { const id = si(...a) as unknown as number; intervals.add(id); return id }
 w.clearInterval = (id: number) => { intervals.delete(id); ci(id) }
 
+// object URLs made and not revoked (attachment thumbnails, the viewer)
+const urlsHeld = new Set<string>()
+const mk = URL.createObjectURL.bind(URL), rv = URL.revokeObjectURL.bind(URL)
+URL.createObjectURL = (o: Blob | MediaSource) => { const u = mk(o); urlsHeld.add(u); return u }
+URL.revokeObjectURL = (u: string) => { urlsHeld.delete(u); rv(u) }
+
 // ---- the fake daemon behind the transport
 const para = (k: number, i: number) => `Paragraph ${i} of turn ${k}. ` + 'lorem ipsum dolor sit amet consectetur '.repeat(10)
 const mermaid = '```mermaid\ngraph TD\n  A[Start] --> B{Cached?}\n  B -- yes --> C[Reuse]\n```'
@@ -82,6 +88,19 @@ const fake = {
   ],
   /** paths answers wait this long (ms) */
   pathsDelay: 0,
+  // ---- attachments (prompt-attachments 10.1): `upload` is on the transport only while `withUpload` is set at mount
+  withUpload: false,
+  /** the status an upload answers (201 stores it; 404 is a host without the route) */
+  uploadStatus: 201,
+  /** uploads report half their bytes, then wait for `releaseUploads()` */
+  holdUploads: false,
+  uploads: [] as { path: string; size: number; type: string; aborted: boolean; done: boolean }[],
+  held: [] as (() => void)[],
+  releaseUploads() { for (const r of fake.held.splice(0)) r() },
+  /** stored attachments (id → bytes), served at `attachments/<id>` through `fetch` */
+  stored: new Map<string, Blob>(),
+  /** the last turn's prompt carries this image attachment (set before mount) */
+  turnImage: false,
   fetched: [] as string[],
   posts: [] as { path: string; body: string }[],
   streams: [] as { on: (t: string, d: string, id?: string) => void; onState: (s: string) => void; open: boolean }[],
@@ -91,13 +110,45 @@ const fake = {
     return {
       id: 'embed-1', seq: 10, title: 'Embedded conversation', meta: { title: 'Embedded conversation', id: 'embed-1', workspace: '/w/repo', branch: 'main', repoUrl: null, pr: null },
       options: {}, turnCount: N, files: [],
-      turns: Array.from({ length: N }, (_, i) => ({ n: i + 1, rev: 1, sealed: true, prompt: `Prompt of turn ${i + 1}`, failed: false, counts: { code: 1, diagrams: i + 1 === 4 ? 1 : 0 }, items: 1 })),
+      turns: Array.from({ length: N }, (_, i) => ({ n: i + 1, rev: 1, sealed: true, prompt: `Prompt of turn ${i + 1}`, failed: false, counts: { code: 1, diagrams: i + 1 === 4 ? 1 : 0 }, items: 1, ...(fake.turnImage && i + 1 === N ? { attachments: 1 } : {}) })),
       prompt: { reachable: true, ops: { read: 'plugin', fill: 'plugin', submit: 'plugin', steer: null } },
       asks: [] as unknown[],
       ...(fake.protocol ? { protocol: fake.protocol } : {}),
       ...(fake.controls ? { controls: fake.controls } : {}),
     }
   },
+}
+const TURN_IMAGE = 'a'.repeat(32)
+async function pngBlob(w: number, h: number): Promise<Blob> {
+  const c = document.createElement('canvas')
+  c.width = w; c.height = h
+  const g = c.getContext('2d')!
+  g.fillStyle = '#c84'; g.fillRect(0, 0, w, h)
+  g.fillStyle = '#248'; g.fillRect(0, h * 0.4, w, h * 0.2)
+  return new Promise(r => c.toBlob(b => r(b!), 'image/png'))
+}
+const hex32 = async (b: Blob) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', await b.arrayBuffer()))].map(x => x.toString(16).padStart(2, '0')).join('').slice(0, 32)
+/** The optional upload: progress as the host reports it, abort on the signal, the daemon's answer as a Response. */
+async function upload(path: string, body: Blob, o: { signal?: AbortSignal; onProgress?(sent: number, total: number): void } = {}): Promise<Response> {
+  const rec = { path, size: body.size, type: body.type, aborted: false, done: false }
+  fake.uploads.push(rec)
+  const abort = () => new DOMException('aborted', 'AbortError')
+  if (o.signal?.aborted) { rec.aborted = true; throw abort() }
+  o.onProgress?.(Math.round(body.size / 2), body.size)
+  await new Promise<void>((resolve, reject) => {
+    o.signal?.addEventListener('abort', () => { rec.aborted = true; reject(abort()) }, { once: true })
+    if (fake.holdUploads) fake.held.push(resolve)
+    else setTimeout(resolve, 30)
+  })
+  o.onProgress?.(body.size, body.size)
+  rec.done = true
+  if (fake.uploadStatus === 404) return new Response('', { status: 404 })
+  if (fake.uploadStatus !== 201) return json({ error: 'unsupported', message: 'Refused' }, fake.uploadStatus)
+  const id = await hex32(body)
+  fake.stored.set(id, body)
+  const name = new URLSearchParams(path.split('?')[1] ?? '').get('name') ?? 'file'
+  const kind = body.type.startsWith('image/') ? 'image' : body.type === 'application/pdf' ? 'pdf' : 'text'
+  return json({ id, name, kind, mediaType: body.type || 'text/plain', size: body.size }, 201)
 }
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } })
 const transport = {
@@ -124,7 +175,17 @@ const transport = {
     }
     if (path === 'index') return json(fake.index())
     const t = /^t\/(\d+)/.exec(path)
-    if (t) { const n = Number(t[1]); return json({ n, rev: 1, sealed: true, prompt: `Prompt of turn ${n}`, failed: false, items: [{ kind: 'text', md: turnMd(n) }] }) }
+    if (t) {
+      const n = Number(t[1])
+      const atts = fake.turnImage && n === N ? { attachments: [{ id: TURN_IMAGE, name: 'photo.png', kind: 'image', mediaType: 'image/png', size: 1000 }] } : {}
+      return json({ n, rev: 1, sealed: true, prompt: `Prompt of turn ${n}`, failed: false, items: [{ kind: 'text', md: turnMd(n) }], ...atts })
+    }
+    const a = /^attachments\/([0-9a-f]{32})$/.exec(path)
+    if (a) {
+      if (a[1] === TURN_IMAGE && !fake.stored.has(TURN_IMAGE)) fake.stored.set(TURN_IMAGE, await pngBlob(240, 160))
+      const b = fake.stored.get(a[1]!)
+      return b ? new Response(b, { status: 200, headers: { 'content-type': b.type || 'application/octet-stream' } }) : new Response('', { status: 404 })
+    }
     if (path === 'draft') return json({ text: '', rev: 0 })
     return new Response('', { status: 404 })
   },
@@ -145,6 +206,7 @@ w.__host = {
   fake, events, clicks, transport,
   workers: () => ({ made: workersMade, ended: workersEnded }),
   intervals: () => intervals.size,
+  objectUrls: () => urlsHeld.size,
   observers: () => observing.size,
   observerInfo: () => [...observing.values()],
   /** listeners added since mount() that are still there (and reachable) */
@@ -161,7 +223,7 @@ w.__host = {
     base = [...listeners]
     handle = mod.mountConversation(document.getElementById('host')!, {
       session: 'embed-1',
-      transport,
+      transport: fake.withUpload ? { ...transport, upload } : transport,
       actions: [{ id: 'terminal', label: 'Terminal', onClick: () => clicks.push('terminal') }, { id: 'back', label: 'Back', placement: 'start', onClick: () => clicks.push('back') }],
       on: {
         turn: (n: number, total: number) => events.push({ turn: [n, total] }),

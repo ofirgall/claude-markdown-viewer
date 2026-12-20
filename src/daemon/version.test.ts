@@ -15,7 +15,7 @@ test('plugin.json, marketplace.json and package.json carry one version', () => {
   expect(json('.claude-plugin/marketplace.json').plugins[0].version).toBe(v)
 })
 
-// The data protocol is additions-only within a major version. Minor 1: composer-controls (controls, Stop, commands, paths).
-test('the data protocol is 1.1', () => {
-  expect(PROTOCOL).toEqual({ major: 1, minor: 1 })
+// The data protocol is additions-only within a major version. Minor 1: composer-controls (controls, Stop, commands, paths). Minor 2: prompt-attachments (uploads, Turn.attachments).
+test('the data protocol is 1.2', () => {
+  expect(PROTOCOL).toEqual({ major: 1, minor: 2 })
 })

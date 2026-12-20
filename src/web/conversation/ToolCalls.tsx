@@ -1,5 +1,5 @@
 import { For, Match, Show, Switch, createResource, createSignal } from 'solid-js'
-import type { Call } from '../../shared/model'
+import type { Attachment, Call } from '../../shared/model'
 import { fetchBlob, type BlobText } from './data/blobs'
 import { useTransport } from './data/transport'
 import { Md } from './Md'
@@ -46,7 +46,10 @@ function BlobPart(p: { session: string; title: string; hash: string; lang: strin
   )
 }
 
-function CallRow(p: { session: string; call: Call }) {
+/** The attachment a call reads (U13): the daemon marks a Read of one of its turn's attachments. */
+const readOf = (c: Call, atts: Attachment[] | undefined) => (c.attachment ? atts?.find(a => a.id === c.attachment) : undefined)
+
+function CallRow(p: { session: string; call: Call; attachments?: Attachment[] }) {
   const key = () => `c:${p.call.id}`
   const open = () => isToolOpen(key())
   let el!: HTMLDetailsElement
@@ -59,7 +62,10 @@ function CallRow(p: { session: string; call: Call }) {
       onToggle={() => setToolOpen(key(), el.open)}
     >
       <summary>
-        <b>{p.call.name}</b> <span class="call-label">{p.call.label.startsWith(p.call.name) ? p.call.label.slice(p.call.name.length) : p.call.label}</span>
+        <b>{p.call.name}</b>{' '}
+        <Show when={readOf(p.call, p.attachments)} fallback={<span class="call-label">{p.call.label.startsWith(p.call.name) ? p.call.label.slice(p.call.name.length) : p.call.label}</span>}>
+          {a => <><span class="call-label" data-testid="call-att-name">{a().name}</span><span class="call-att" data-testid="call-att">attachment</span></>}
+        </Show>
         <Show when={p.call.status !== 'done'}><span class="call-status">{p.call.status}</span></Show>
       </summary>
       <Show when={open()}>
@@ -76,7 +82,7 @@ function CallRow(p: { session: string; call: Call }) {
 }
 
 /** Consecutive tool calls folded into one group: count, tool names, failures and the running call in the summary. */
-export function ToolGroup(p: { session: string; calls: Call[] }) {
+export function ToolGroup(p: { session: string; calls: Call[]; attachments?: Attachment[] }) {
   const key = () => `g:${p.calls[0]?.id ?? ''}`
   const open = () => isToolOpen(key())
   const names = () => {
@@ -96,7 +102,7 @@ export function ToolGroup(p: { session: string; calls: Call[] }) {
       </summary>
       <Show when={open()}>
         <div class="tool-calls">
-          <For each={p.calls}>{c => <CallRow session={p.session} call={c} />}</For>
+          <For each={p.calls}>{c => <CallRow session={p.session} call={c} attachments={p.attachments} />}</For>
         </div>
       </Show>
     </details>

@@ -88,7 +88,7 @@ export class SessionStore {
     if (!isSessionId(body?.session)) return { status: 400, error: 'bad session id' }
     const l = await this.load(body.session)
     const run = l.queue.then(async () => {
-      const { result, writes } = applyIngest(l.state, body)
+      const { result, writes } = applyIngest(l.state, body, this.root)
       if (writes.dirty) await this.persist(l, writes)
       return result
     })

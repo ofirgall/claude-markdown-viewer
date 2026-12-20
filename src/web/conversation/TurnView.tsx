@@ -3,6 +3,8 @@ import type { IndexTurn, Item, Turn } from '../../shared/model'
 import type { Session } from './data/session'
 import { Md } from './Md'
 import { ToolGroup } from './ToolCalls'
+import { PromptAttachments } from './attachments/PromptAttachments'
+import { PaperclipGlyph } from './attachments/glyphs'
 
 /** Prompts the reader opened ("Show less" closes them again): kept while the page is open, keyed by turn number. */
 const openPrompts = new Set<number>()
@@ -52,7 +54,7 @@ function UserPrompt(p: { n: number; entry: IndexTurn; turn: Turn | undefined; on
     setOpen(next)
   }
   return (
-    <div class="user-prompt" classList={{ collapsed: cut() !== null && !open(), expandable: cut() !== null }} data-testid="user-prompt">
+    <div class="user-prompt" classList={{ collapsed: cut() !== null && !open(), expandable: cut() !== null, 'no-text': !!p.turn?.attachments && !p.turn.prompt }} data-testid="user-prompt">
       <div ref={box} class="prompt-body" style={{ '--prompt-cut': cut() === null ? undefined : `${cut()}px` }}>
         <Show when={p.turn} fallback={<div class="prompt-text">{p.entry.prompt}</div>}>
           {t => <Md class="prompt-text" text={t().prompt} onSettled={settled} />}
@@ -61,7 +63,17 @@ function UserPrompt(p: { n: number; entry: IndexTurn; turn: Turn | undefined; on
       <Show when={cut() !== null}>
         <button type="button" class="prompt-more" data-testid="prompt-more" aria-expanded={open()} onClick={toggle}>{open() ? 'Show less' : 'Read more'}</button>
       </Show>
+      <Show when={p.turn?.attachments}>{a => <PromptAttachments attachments={a()} />}</Show>
     </div>
+  )
+}
+
+/** A paperclip and the number of a prompt's attachments (turns list, sticky bar; prompt-attachments U12). */
+export function AttCount(p: { n: number | undefined }) {
+  return (
+    <Show when={p.n}>
+      {n => <span class="att-count" data-testid="att-count" role="img" aria-label={`${n()} attachment${n() === 1 ? '' : 's'}`} title={`${n()} attachment${n() === 1 ? '' : 's'}`}><PaperclipGlyph />{n() > 1 ? n() : ''}</span>}
+    </Show>
   )
 }
 
@@ -91,6 +103,7 @@ export function TurnView(p: { session: Session; entry: IndexTurn; onReady: () =>
       <div class="sticky-prompt" data-testid="sticky-prompt" title="Back to the start of this turn" onClick={p.onBar}>
         <span class="sp-n">{p.entry.n}</span>
         <span class="sp-text" data-testid="sticky-text">{p.entry.prompt}</span>
+        <AttCount n={p.entry.attachments} />
       </div>
       <UserPrompt n={p.entry.n} entry={p.entry} turn={turn()} onSettled={once()} />
       <div class="turn-items">
@@ -101,7 +114,7 @@ export function TurnView(p: { session: Session; entry: IndexTurn; onReady: () =>
               <div class="assistant-msg"><Md text={(item() as Extract<Item, { kind: 'text' }>).md} onSettled={once()} /></div>
             </Match>
             <Match when={item().kind === 'tools'}>
-              <ToolGroup session={p.session.id} calls={(item() as Extract<Item, { kind: 'tools' }>).calls} />
+              <ToolGroup session={p.session.id} calls={(item() as Extract<Item, { kind: 'tools' }>).calls} attachments={turn()?.attachments} />
             </Match>
           </Switch>
         )}</Index>

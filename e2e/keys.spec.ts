@@ -379,8 +379,12 @@ test.describe('control keys', () => {
     await expect(page.getByTestId('composer-input')).toHaveValue('mM')
     await expect(page.getByTestId('mode-picker')).toHaveCount(0)
     await expect(page.getByTestId('model-picker')).toHaveCount(0)
-    // the chips follow the field in the tab order
+    // the tools follow the field in the tab order: attach (when this daemon takes uploads), then the chips
     await page.keyboard.press('Tab')
+    if (await page.getByTestId('attach-button').count()) {
+      await expect(page.getByTestId('attach-button')).toBeFocused()
+      await page.keyboard.press('Tab')
+    }
     await expect(page.getByTestId('mode-chip')).toBeFocused()
     await page.keyboard.press('Tab')
     await expect(page.getByTestId('model-chip')).toBeFocused()

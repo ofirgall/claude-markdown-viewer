@@ -3,6 +3,7 @@
 import { batch, createSignal } from 'solid-js'
 import type { Session } from './data/session'
 import type { Transport } from './data/transport'
+import { addReady, clearAttachments, count as attachmentCount, busy as attachmentsBusy, hasFailed, readyIds, resetAttachments } from './attachments/state'
 
 export interface Conflict { mine: string; theirs: string; rev: number }
 type Ops = NonNullable<Session['state']['prompt']>['ops']
@@ -16,7 +17,7 @@ export const [conflict, setConflict] = createSignal<Conflict | null>(null)
 export const [problem, setProblem] = createSignal<string | null>(null)
 export const [sending, setSending] = createSignal(false)
 /** sends that never entered Claude (dropped or failed), newest last; each says why */
-export interface UnsentNote { id: string; preview: string; reason: string }
+export interface UnsentNote { id: string; preview: string; reason: string; /** attachments it carried that were not put back (the composer had its own) */ kept?: number }
 export const [unsent, setUnsent] = createSignal<UnsentNote[]>([])
 export const dismissUnsent = (id: string): void => { setUnsent(l => l.filter(n => n.id !== id)) }
 
@@ -44,9 +45,13 @@ export function initComposer(s: Session, t: Transport): void {
   offQueue = s.onQueueEnded(e => {
     if (e.state === 'entered') return
     const preview = (e.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 120)
+    // its attachments come back as ready chips (no upload: the ids stay valid), unless the composer holds its own (U10)
+    const atts = e.attachments ?? []
+    const kept = atts.length && attachmentCount() ? atts.length : 0
     batch(() => {
-      setUnsent(l => [...l.filter(n => n.id !== e.id), { id: e.id, preview, reason: e.reason || (e.state === 'failed' ? 'it failed' : 'it was dropped') }].slice(-5))
+      setUnsent(l => [...l.filter(n => n.id !== e.id), { id: e.id, preview, reason: e.reason || (e.state === 'failed' ? 'it failed' : 'it was dropped'), ...(kept ? { kept } : {}) }].slice(-5))
       if (e.text && !text().trim()) { setText(e.text); setElsewhere(false) }
+      if (atts.length && !kept) addReady(atts)
     })
   })
   s.onDraft(e => {
@@ -115,17 +120,44 @@ const REASON: Record<string, string> = {
   bad_request: 'Nothing to send',
 }
 
-/** Send the text as the next prompt (or steer the running turn). Success clears the composer; failure keeps the text. */
+/** A slash command cannot take attachments (the daemon refuses it too): the text, after leading spaces, starts with `/`. */
+export const isCommandText = (t: string): boolean => t.trimStart().startsWith('/')
+
+/** Why the composer cannot send now, for the Send button's note; null when it can (or has simply nothing to send). */
+export function blocked(): string | null {
+  if (!attachmentCount()) return null
+  if (hasFailed()) return 'Remove or retry the failed attachment to send'
+  if (isCommandText(text())) return "Commands can't take attachments"
+  return null
+}
+/** There is something to send: text, or at least one attachment. */
+export const sendable = (): boolean => !!text().trim() || attachmentCount() > 0
+
+/** A send pressed while attachments were still uploading (U9): it goes when they are all ready; a failure calls it off. */
+export const [waitingSend, setWaitingSend] = createSignal<'submit' | 'steer' | null>(null)
+
+/**
+ * Send the text, with the composer's attachments, as the next prompt (or steer the running turn). Success clears the text
+ * and the chips; failure keeps both. With attachments still uploading the send waits for them (U9); with one failed, or
+ * on a slash command, it does not go.
+ */
 export async function send(mode: 'submit' | 'steer'): Promise<void> {
   if (!session || sending()) return
   if (mode === 'steer' && !canSteer()) return
   const t = text()
-  if (!t.trim()) return
+  const n = attachmentCount()
+  if (!t.trim() && !n) return
+  if (blocked()) return
+  if (n && attachmentsBusy()) { setWaitingSend(mode); return }
+  setWaitingSend(null)
+  const ids = readyIds()
   setSending(true); setProblem(null)
   try {
-    const r = await api('submit', { method: 'POST', body: JSON.stringify({ text: t, mode }) })
+    // `text` always present with attachments, also empty, so the daemon never substitutes the draft (D8)
+    const r = await api('submit', { method: 'POST', body: JSON.stringify(ids.length ? { text: t, mode, attachments: ids } : { text: t, mode }) })
     const d = await r.json().catch(() => ({}))
-    if (r.ok) batch(() => { rev = d.rev ?? rev; synced = d.text ?? ''; setText(synced); setConflict(null); setElsewhere(false) })
+    if (r.ok) batch(() => { rev = d.rev ?? rev; synced = d.text ?? ''; setText(synced); setConflict(null); setElsewhere(false); if (ids.length) clearAttachments() })
+    else if (d.reason && d.message) setProblem(String(d.message))
     else setProblem(`${REASON[d.error] ?? `Failed (${r.status})`}${d.message ? `: ${d.message}` : ''}`)
   } catch { setProblem('Could not send: the viewer is not reachable.') } finally { setSending(false) }
 }
@@ -159,7 +191,8 @@ export function installComposerSync(): () => void {
 
 /** Forget everything about the session (the embed's unmount; a mounted conversation starts from a clean composer). */
 export function resetDraft(): void {
-  batch(() => { setText(''); setFocused(false); setElsewhere(false); setConflict(null); setProblem(null); setSending(false); setGone(false); setUnsent([]) })
+  batch(() => { setText(''); setFocused(false); setElsewhere(false); setConflict(null); setProblem(null); setSending(false); setGone(false); setUnsent([]); setWaitingSend(null) })
+  resetAttachments() // uploads stop, thumbnails are released (the reload copy stays)
   offQueue?.(); offQueue = undefined
   session = undefined; transport = undefined; el = undefined; rev = 0; synced = ''; writing = null
 }

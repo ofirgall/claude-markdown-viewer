@@ -3,6 +3,7 @@ import { agentKeyFromEnv, createBridgeClient, type Ensured } from './bridge-clie
 import { AskHttpError, createAskClient } from './ask-client'
 import { createAskHooks, type AskHooks } from './ask-hooks'
 import { createDialogTracker, createKeyDelivery } from './ask-keys'
+import { createAttachmentRead } from './attachment-read'
 import { createQueueClient } from './queue-client'
 import { ControlHttpError, createControlClient } from './control-client'
 import { createControls } from './controls'
@@ -284,6 +285,22 @@ let askHooks: AskHooks | undefined
 let askClient: ReturnType<typeof createAskClient> | undefined
 let dialogs: ReturnType<typeof createDialogTracker> | undefined
 
+// The daemon's sessions root (/health `sessionsRoot`), asked over the ingest socket and kept once known.
+let sessionsRoot: string | undefined
+let attachmentReadHook: ReturnType<typeof createAttachmentRead> | undefined
+function attachmentRead($: EngineInterface) {
+  return attachmentReadHook ??= createAttachmentRead({
+    sessionId: () => sessionId,
+    root: async () => {
+      if (sessionsRoot) return sessionsRoot
+      const r = await $.http.fetch('http://mdp/health', { method: 'GET', socketPath: sockPath(), timeoutMs: 1_500 })
+      const root = r.status === 200 ? (JSON.parse(r.text) as { sessionsRoot?: unknown }).sessionsRoot : undefined
+      return (sessionsRoot = typeof root === 'string' && root.startsWith('/') ? root : undefined)
+    },
+    realpath: async p => (await $.fs.stat(p, { resolve: true }).catch(() => undefined))?.realPath,
+  })
+}
+
 function asksOf($: EngineInterface): { hooks: AskHooks; client: NonNullable<typeof askClient>; dialogs: NonNullable<typeof dialogs> } | undefined {
   if (!runDir) return undefined // session.start has not run: the daemon's socket is unknown
   if (!askHooks || !askClient || !dialogs) {
@@ -535,6 +552,13 @@ export const register: Register = (on, options) => {
   on('tool.check', async ($, e, next) => {
     const a = asksOf($)
     return a ? a.hooks.check(e, next) : next(e)
+  })
+
+  // Read of this session's own attachments never asks (prompt-attachments D2). Registered AFTER the hook above, so it
+  // is the inner one: it sees the engine's verdict first, and the hook above sees our allow, so no ask is published.
+  on('tool.check', { tool: 'Read' }, async ($, e, next) => {
+    const settle = await attachmentRead($).decide(e as { input?: unknown; ceiling?: string })
+    return settle ? settle(await next(e)) : next(e)
   })
 
   // the only signal that a dialog is open: its render carries the call's id (ask-keys.ts)

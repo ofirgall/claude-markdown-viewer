@@ -7,6 +7,7 @@ import type { SessionMessage } from '../shared/messages.ts'
 import { analyzeTurn } from './text.ts'
 import { deriveFiles } from './files.ts'
 import { buildTurn, hashMessage, oneLine, splitTurns } from './turns.ts'
+import { attachmentLabel } from '../shared/attachment-block.ts'
 
 /** An index entry plus what ingest needs to recompute: not served to pages. */
 export interface TurnRecord extends IndexTurn {
@@ -62,8 +63,8 @@ export function titleOf(s: Pick<SessionState, 'meta'>): string {
   return name ? `Conversation · ${name}` : 'Conversation'
 }
 
-const publicTurn = ({ n, rev, sealed, prompt, failed, counts, items }: TurnRecord): IndexTurn =>
-  ({ n, rev, sealed, prompt, failed, counts, items })
+const publicTurn = ({ n, rev, sealed, prompt, attachments, failed, counts, items }: TurnRecord): IndexTurn =>
+  ({ n, rev, sealed, prompt, ...(attachments ? { attachments } : {}), failed, counts, items })
 
 export function buildIndex(s: SessionState): SessionIndex {
   return {
@@ -83,7 +84,7 @@ export function buildIndex(s: SessionState): SessionIndex {
 function indexSig(s: SessionState): string {
   return JSON.stringify([
     titleOf(s), s.meta ?? null, s.options,
-    s.records.map(r => r.sealed ? publicTurn(r) : [r.n, r.prompt, r.failed, r.counts]),
+    s.records.map(r => r.sealed ? publicTurn(r) : [r.n, r.prompt, r.attachments, r.failed, r.counts]),
     deriveFiles(s.records.map(r => ({ n: r.n, editPaths: r.editPaths }))),
   ])
 }
@@ -102,7 +103,7 @@ function indexSig(s: SessionState): string {
  * - Idempotent: a push that changes nothing returns the current seq and an empty
  *   change summary and does not bump seq.
  */
-export function applyIngest(s: SessionState, body: IngestBody): Outcome {
+export function applyIngest(s: SessionState, body: IngestBody, sessionsRoot?: string): Outcome {
   if (!Array.isArray(body.messages) || !Number.isInteger(body.from) || body.from < 0) {
     return { result: { status: 400, error: 'bad ingest body' }, writes: noWrites() }
   }
@@ -154,7 +155,7 @@ export function applyIngest(s: SessionState, body: IngestBody): Outcome {
     const records = oldRecords.slice(0, firstN - 1)
     groups.forEach((g, i) => {
       const n = firstN + i
-      const b = buildTurn(n, g.messages)
+      const b = buildTurn(n, g.messages, sessionsRoot === undefined ? undefined : { sessionsRoot, sid: s.id })
       const old = oldRecords[n - 1]
       if (old && old.hash === b.hash) {
         records.push({ ...old, start: g.start })
@@ -164,7 +165,10 @@ export function applyIngest(s: SessionState, body: IngestBody): Outcome {
       changedN.add(n)
       const { counts } = analyzeTurn(b.turn)
       records.push({
-        n, rev: nextSeq, sealed: false, prompt: oneLine(b.turn.prompt, 400), failed: b.turn.failed,
+        n, rev: nextSeq, sealed: false, failed: b.turn.failed,
+        // a prompt with attachments and no text is labelled by their names (conversation-view)
+        prompt: oneLine(b.turn.prompt || attachmentLabel(b.turn.attachments ?? []), 400),
+        ...(b.turn.attachments ? { attachments: b.turn.attachments.length } : {}),
         counts, items: b.turn.items.length, hash: b.hash, start: g.start, editPaths: b.editPaths,
       })
       built.set(n, b.turn)

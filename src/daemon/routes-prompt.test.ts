@@ -10,6 +10,8 @@ import { COOKIE } from './http.ts'
 import { sockRequest } from './socket.ts'
 import { sockPathOf } from './run.ts'
 import { asst, user } from './test-fixtures.ts'
+import * as fx from './attachment-fixtures.ts'
+import { parse } from '../shared/attachment-block.ts'
 
 import { BridgeError } from './bridge-error.ts'
 import type { PromptBackend, PromptDraftEvent } from './routes.ts'
@@ -239,6 +241,104 @@ describe('submit route', () => {
 
   it('nothing to send is a 400', async () => {
     expect((await submit({ mode: 'submit' })).status).toBe(400)
+  })
+})
+
+describe('submit with attachments (prompt-attachments D8)', () => {
+  const up = async (name: string, bytes: Buffer, sid = 's1') => (await routes.attachments.put(sid, name, (async function* () { yield bytes })())).id
+  const root = () => path.join(dir, 's')
+  const pathOf = (sid: string, id: string, ext: string) => `${root()}/${sid}/attachments/${id}.${ext}`
+
+  it('sends the text followed by a block naming both files, and marks them sent', async () => {
+    const a = await up('wiring.png', fx.png(4, 4)), b = await up('server.log', fx.log())
+    const r = await submit({ mode: 'submit', text: 'compare these', attachments: [a, b] })
+    expect(r.status).toBe(200)
+    expect(backend.calls).toHaveLength(1)
+    const sent = backend.calls[0]!.text!
+    expect(sent.startsWith('compare these\n\n<mdp-attachments>\n')).toBe(true)
+    expect(sent).toContain(`- "wiring.png" (image/png, ${fx.png(4, 4).length} bytes): ${pathOf('s1', a, 'png')}`)
+    expect(sent).toContain(`- "server.log" (text/plain, ${fx.log().length} bytes): ${pathOf('s1', b, 'txt')}`)
+    expect(parse(sent, root(), 's1')!.attachments.map(x => x.id)).toEqual([a, b])
+    expect((await routes.attachments.get('s1', a))!.entry.lastSentAt).toBeTypeOf('number')
+    expect(logged.join('\n')).not.toContain('wiring') // names never reach the log
+  })
+
+  it('no text field: the draft\'s text followed by the block', async () => {
+    const a = await up('a.png', fx.png())
+    await put({ text: 'from the draft', base: 0 })
+    await submit({ mode: 'submit', attachments: [a] })
+    const sent = backend.calls[0]!.text!
+    expect(sent.startsWith('from the draft\n\n<mdp-attachments>')).toBe(true)
+    expect(backend.cur('s1').text).toBe('')
+  })
+
+  it('an empty text with one id is the block alone, even when a draft exists', async () => {
+    const a = await up('a.pdf', fx.pdf())
+    await put({ text: 'a draft that must not leak in', base: 0 })
+    await submit({ mode: 'submit', text: '', attachments: [a] })
+    const sent = backend.calls[0]!.text!
+    expect(sent.startsWith('<mdp-attachments>\n')).toBe(true)
+    expect(sent).not.toContain('draft')
+    expect(parse(sent, root(), 's1')).toMatchObject({ text: '', attachments: [{ kind: 'pdf' }] })
+  })
+
+  it('steer carries the block too', async () => {
+    backend.opsOf.set('s1', { ...PLUGIN_OPS, steer: 'plugin' })
+    const a = await up('a.png', fx.png())
+    await submit({ mode: 'steer', text: 'look at this now', attachments: [a] })
+    expect(backend.calls[0]).toMatchObject({ op: 'steer' })
+    expect(backend.calls[0]!.text).toContain('<mdp-attachments>')
+  })
+
+  it('11 ids are refused with nothing forwarded; so are a bad id and a non-array', async () => {
+    const ids = Array.from({ length: 11 }, (_, i) => i.toString(16).repeat(32))
+    expect(await submit({ text: 'x', attachments: ids })).toMatchObject({ status: 400, json: { error: 'bad_request', reason: 'too_many_attachments' } })
+    expect((await submit({ text: 'x', attachments: ['nope'] })).status).toBe(400)
+    expect((await submit({ text: 'x', attachments: 'a'.repeat(32) })).status).toBe(400)
+    expect(backend.calls).toEqual([])
+  })
+
+  it('ten ids are accepted; repeated ids count once', async () => {
+    const a = await up('a.png', fx.png())
+    expect((await submit({ text: 'x', attachments: [a, a, a] })).status).toBe(200)
+    expect(backend.calls[0]!.text!.match(/^- "/gm)).toHaveLength(1)
+  })
+
+  it('a foreign session\'s id is refused as unknown and nothing is forwarded', async () => {
+    await sockRequest(sockPathOf(d.runDir), 'POST', '/ingest', { session: 's2', base: 0, from: 0, messages: [user('x')] }, 20000)
+    const other = await up('t.png', fx.png(7, 7), 's2')
+    expect(await submit({ text: 'x', attachments: [other] })).toMatchObject({ status: 400, json: { error: 'bad_request', reason: 'unknown_attachment' } })
+    expect(await submit({ text: 'x', attachments: ['0'.repeat(32)] })).toMatchObject({ status: 400 })
+    expect(backend.calls).toEqual([])
+  })
+
+  it('a refused send leaves the attachments unsent and the draft alone', async () => {
+    const a = await up('a.png', fx.png())
+    backend.failWith = new BridgeError('not_applied', 'a dialog is open')
+    await put({ text: 'keep', base: 0 })
+    expect((await submit({ text: 'x', attachments: [a] })).status).toBe(422)
+    expect((await routes.attachments.get('s1', a))!.entry.lastSentAt).toBeUndefined()
+    expect(backend.cur('s1').text).toBe('keep')
+  })
+
+  it('a text-only body is forwarded exactly as before, with or without an empty attachments list', async () => {
+    await submit({ mode: 'submit', text: '  keep my spacing \n' })
+    await submit({ mode: 'submit', text: 'again', attachments: [] })
+    expect(backend.calls.map(c => c.text)).toEqual(['  keep my spacing \n', 'again'])
+  })
+
+  it('a slash command with attachments is refused, also from the draft and after leading spaces; nothing is sent or marked', async () => {
+    const a = await up('a.png', fx.png())
+    for (const text of ['/review', '  /compact now']) {
+      expect(await submit({ text, attachments: [a] })).toMatchObject({ status: 400, json: { error: 'bad_request', reason: 'command_with_attachments' } })
+    }
+    await put({ text: '/review', base: 0 })
+    expect(await submit({ mode: 'submit', attachments: [a] })).toMatchObject({ status: 400, json: { reason: 'command_with_attachments' } })
+    expect(backend.calls).toEqual([])
+    expect((await routes.attachments.get('s1', a))!.entry.lastSentAt).toBeUndefined()
+    // a command alone, and a text with a "/" later, still go
+    expect((await submit({ text: '/review' })).status).toBe(200)
+    expect((await submit({ text: 'see a/b', attachments: [a] })).status).toBe(200)
   })
 })
 

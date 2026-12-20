@@ -1,5 +1,6 @@
 // The embed build (mobile-viewer 6.4), mounted by a stand-in host page (src/web/dev/embed-harness.ts) with a fake transport.
 import { test, expect, type Page } from './test'
+import * as fx from '../src/daemon/attachment-fixtures'
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
 
@@ -356,4 +357,91 @@ test('a host that answers 404 for commands and paths gets a working composer wit
   await expect(page.getByTestId('complete-list')).toHaveCount(0)
   await page.getByTestId('composer-send').tap()
   await expect.poll(() => page.evaluate(() => (window as any).__host.fake.posts.filter((p: any) => p.path === 'submit').map((p: any) => JSON.parse(p.body).text))).toEqual(['look at @app'])
+})
+
+// ---- attachments through the host's transport (prompt-attachments 10.1)
+
+const PNG = fx.png(120, 90)
+const setFake = (page: Page, o: Record<string, unknown>) => page.evaluate(o => Object.assign((window as any).__host.fake, o), o)
+const fakeOf = <T,>(page: Page, k: string) => page.evaluate(k => { const v = (window as any).__host.fake[k]; return JSON.parse(JSON.stringify(v instanceof Map ? [...v.keys()] : v)) }, k) as Promise<T>
+const submits = (page: Page) => page.evaluate(() => (window as any).__host.fake.posts.filter((p: any) => p.path === 'submit').map((p: any) => JSON.parse(p.body)))
+const atChip = (page: Page) => page.getByTestId('attach-chip')
+
+test('a host transport with upload: attaching goes through it with the progress it reports, and the send carries the id; nothing goes to a daemon', async ({ page }) => {
+  const urls = await open(page, { major: 1, minor: 2 })
+  await setFake(page, { withUpload: true, holdUploads: true })
+  await H(page).mount()
+  await page.waitForFunction(() => !!(window as any).__list?.ctrl.started())
+  await expect(page.getByTestId('attach-button')).toBeVisible()
+  await page.getByTestId('attach-input').setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: PNG })
+  await expect(atChip(page)).toHaveAttribute('data-state', 'uploading')
+  await expect(page.getByTestId('attach-open')).toHaveAttribute('aria-label', /uploading 50 percent/)
+  await page.evaluate(() => (window as any).__host.fake.releaseUploads())
+  await expect(atChip(page)).toHaveAttribute('data-state', 'ready')
+  const ups = await fakeOf<{ path: string; size: number; done: boolean }[]>(page, 'uploads')
+  expect(ups).toHaveLength(1)
+  expect(ups[0]!.path).toBe('attachments?name=photo.png')
+  const [id] = await fakeOf<string[]>(page, 'stored')
+  await page.getByTestId('composer-send').tap()
+  await expect.poll(() => submits(page)).toEqual([{ text: '', mode: 'submit', attachments: [id] }])
+  await expect(atChip(page)).toHaveCount(0)
+  expect(urls.filter(u => /\/api\/|attachments/.test(u))).toEqual([])
+})
+
+test('a host transport without upload: no attach control, and text sends work', async ({ page }) => {
+  await open(page, { major: 1, minor: 2 })
+  await H(page).mount()
+  await page.waitForFunction(() => !!(window as any).__list?.ctrl.started())
+  await page.getByTestId('composer-input').tap()
+  await page.getByTestId('composer-input').fill('plain text')
+  await expect(page.getByTestId('attach-button')).toHaveCount(0)
+  await expect(page.getByTestId('attach-input')).toHaveCount(0)
+  await page.getByTestId('composer-send').tap()
+  await expect.poll(() => submits(page)).toEqual([{ text: 'plain text', mode: 'submit' }])
+})
+
+test('an upload the host answers 404 withdraws the attach control with the message; text sends still work', async ({ page }) => {
+  await open(page, { major: 1, minor: 2 })
+  await setFake(page, { withUpload: true, uploadStatus: 404 })
+  await H(page).mount()
+  await page.waitForFunction(() => !!(window as any).__list?.ctrl.started())
+  await page.getByTestId('attach-input').setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: PNG })
+  await expect(atChip(page)).toHaveAttribute('data-state', 'failed')
+  await expect(page.getByTestId('attach-error')).toContainText("attaching isn't available here")
+  await expect(page.getByTestId('attach-button')).toHaveCount(0)
+  await page.getByTestId('attach-remove').tap()
+  await page.getByTestId('composer-input').tap()
+  await page.getByTestId('composer-input').fill('text only')
+  await page.getByTestId('composer-send').tap()
+  await expect.poll(() => submits(page)).toEqual([{ text: 'text only', mode: 'submit' }])
+})
+
+test('a prompt\'s thumbnail and the viewer load through transport.fetch; unmounting with the viewer open and an upload running leaves nothing and aborts it', async ({ page }) => {
+  const urls = await open(page, { major: 1, minor: 2 })
+  await setFake(page, { withUpload: true, holdUploads: true, turnImage: true })
+  const h = H(page)
+  await h.mount()
+  await page.waitForFunction(() => !!(window as any).__list?.ctrl.started())
+  const tile = page.locator('section.turn[data-n="6"]').getByTestId('att-tile')
+  await tile.scrollIntoViewIfNeeded()
+  await expect(tile.locator('img')).toHaveJSProperty('naturalWidth', 240)
+  expect(await fakeOf<string[]>(page, 'fetched')).toContain(`attachments/${'a'.repeat(32)}`)
+  expect(urls.filter(u => /attachments/.test(u) && !u.startsWith('blob:'))).toEqual([])
+  // an upload running, then the viewer opened over it, inside the mount element
+  await page.getByTestId('attach-input').setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: PNG })
+  await expect(atChip(page)).toHaveAttribute('data-state', 'uploading')
+  await tile.tap()
+  const viewer = page.getByTestId('att-viewer')
+  await expect(viewer).toBeVisible()
+  expect(await viewer.evaluate(e => !!e.closest('#host.mdp-embed'))).toBe(true)
+  await expect(page.getByTestId('att-viewer-img')).toHaveJSProperty('naturalWidth', 240)
+  expect(await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid=att-viewer]')!).position)).toBe('fixed') // the scoped CSS applies
+  expect(await page.getByTestId('attach-live').evaluate(e => !!e.closest('#host'))).toBe(true)
+  await h.unmount()
+  const ups = await fakeOf<{ aborted: boolean; done: boolean }[]>(page, 'uploads')
+  expect(ups.map(u => [u.aborted, u.done])).toEqual([[true, false]])
+  expect(await page.evaluate(() => ({ host: document.getElementById('host')!.childNodes.length, viewer: document.querySelectorAll('.att-viewer, .drop-target, .composer-tray').length }))).toEqual({ host: 0, viewer: 0 })
+  // (the Mermaid engine, loaded once turn 4's diagram neared the screen, keeps a module-level window `load` listener: the document's, not the mount's)
+  expect((await h.get<string[]>('leftover')).filter(l => l !== 'window:load')).toEqual([])
+  expect(await h.get<number>('objectUrls')).toBe(0)
 })

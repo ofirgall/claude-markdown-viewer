@@ -1,0 +1,96 @@
+/* Attachments in the composer (prompt-attachments "Look", U15, U16): the attach button, the chip row and the desktop drop
+   target. Chips use the app's surfaces (--panel on --stroke, radius 10 px); the phone's sizes are under body.layout-phone. */
+
+/* the attach button: the first item of .composer-tools (desktop, 28 px) or the .composer-lead (phone, 36 px in a 44 px target) */
+.atc-wrap{display:inline-flex;flex:none}
+.atc-btn{position:relative;display:inline-grid;place-items:center;box-sizing:border-box;width:28px;height:28px;padding:0;border-radius:6px;
+  border:1px solid transparent;background:none;color:var(--fg-muted);cursor:pointer}
+.atc-btn:hover{color:var(--fg);border-color:var(--stroke)}
+.atc-btn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+
+/* the tray: one row that scrolls sideways, never wraps */
+.composer-tray{display:flex;gap:8px;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x proximity;overscroll-behavior-x:contain;
+  padding:8px 8px 2px 2px;box-sizing:border-box;scrollbar-width:thin}
+.atc-chip{position:relative;flex:none;box-sizing:border-box;height:64px;border:1px solid var(--stroke);border-radius:10px;background:var(--panel);
+  scroll-snap-align:start;animation:atc-in 120ms ease-out}
+.atc-chip.thumb{width:64px}
+.atc-chip.file{width:auto;min-width:120px;max-width:200px}
+.atc-open{position:relative;display:block;box-sizing:border-box;width:100%;height:100%;margin:0;padding:0;border:0;border-radius:9px;overflow:hidden;
+  background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.atc-chip:not(.st-ready) .atc-open{cursor:default}
+.atc-open:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.atc-img{display:block;width:100%;height:100%;object-fit:cover;background:var(--code-bg)}
+.atc-chip.st-preparing .atc-img,.atc-chip.st-uploading .atc-img{opacity:.55}
+
+/* image chips: a ring over the dimmed thumbnail (preparing: turning; uploading: the share sent) */
+.atc-ring{position:absolute;inset:0;display:grid;place-items:center}
+.atc-ring svg{grid-area:1/1;transform:rotate(-90deg)}
+.atc-ring-track{fill:none;stroke:rgba(0,0,0,.35);stroke-width:3}
+.atc-ring-arc{fill:none;stroke:var(--accent);stroke-width:3;stroke-linecap:round;transition:stroke-dashoffset .15s linear}
+.atc-ring.spin svg{animation:atc-spin .9s linear infinite}
+.atc-pct{grid-area:1/1;display:none;font-size:.62rem;font-weight:600;color:#fff;text-shadow:0 0 3px #000}
+
+/* file chips: kind icon, the name cut in the middle (the extension stays), kind and size; a 2 px bar for the upload */
+.atc-file{display:flex;align-items:center;gap:.45rem;height:100%;padding:0 .65rem;box-sizing:border-box;color:var(--fg)}
+.atc-file>svg{flex:none;color:var(--fg-muted)}
+.atc-meta{display:flex;flex-direction:column;gap:2px;min-width:0}
+.atc-name{display:flex;min-width:0;font-size:.78rem;white-space:nowrap}
+.atc-head{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.atc-tail{flex:none}
+.atc-sub{font-size:.7rem;color:var(--fg-muted);white-space:nowrap}
+.atc-bar{position:absolute;left:0;right:0;bottom:0;height:2px;overflow:hidden;background:var(--stroke)}
+.atc-bar>span{display:block;height:100%;background:var(--accent);transition:width .15s linear}
+.atc-bar.spin>span{animation:atc-slide 1.1s ease-in-out infinite}
+.atc-chip.file.st-failed .atc-file{padding-right:2.2rem}
+
+/* failed: the error edge and wash, a retry glyph (centred on an image, at the end of a file chip) */
+.atc-chip.st-failed{border-color:var(--err-border);background:var(--err-bg)}
+.atc-chip.st-failed .atc-img{opacity:.4}
+.atc-retry{position:absolute;display:grid;place-items:center;padding:0;border:0;cursor:pointer}
+.atc-chip.thumb .atc-retry{inset:0;margin:auto;width:32px;height:32px;border-radius:50%;background:rgba(0,0,0,.6);color:#fff}
+.atc-chip.file .atc-retry{right:6px;top:50%;transform:translateY(-50%);width:26px;height:26px;border-radius:50%;background:var(--panel);color:var(--err-fg);
+  border:1px solid var(--err-border)}
+.atc-retry:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+
+/* remove: an 18 px round × on the top-right corner, shown on hover or focus (always on the phone), with a larger hit area */
+.atc-x{position:absolute;top:-7px;right:-7px;z-index:1;display:grid;place-items:center;box-sizing:border-box;width:18px;height:18px;padding:0;
+  border-radius:50%;border:1px solid var(--stroke);background:var(--panel);color:var(--fg);cursor:pointer;opacity:0}
+.atc-x::after{content:'';position:absolute;inset:-5px}
+.atc-chip:hover .atc-x,.atc-chip:focus-within .atc-x,.atc-chip.st-failed .atc-x{opacity:1}
+.atc-x:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+
+/* the queued line's paperclip count, and the waiting send's cancel */
+.queue-att{display:inline-flex;align-items:center;gap:2px;margin-right:.35rem;vertical-align:-1px}
+.composer-wait-x{display:inline-grid;place-items:center;color:var(--fg-muted)}
+
+/* the desktop drop target: the content column framed, a card in the middle, the page slightly dimmed; no movement */
+.drop-target{position:fixed;inset:0;z-index:40;pointer-events:none;background:rgba(0,0,0,.16)}
+.drop-frame{position:absolute;top:12px;bottom:12px;left:50%;box-sizing:border-box;width:min(calc(100vw * var(--w, .7)), calc(100vw - 24px));
+  transform:translateX(-50%);border:2px dashed var(--accent);border-radius:12px}
+.drop-card{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);padding:.8rem 1.2rem;border-radius:10px;background:var(--panel);
+  border:1px solid var(--stroke);color:var(--fg);font-size:.9rem;box-shadow:0 8px 30px rgba(0,0,0,.25)}
+
+@keyframes atc-in{from{transform:scale(.85);opacity:0}}
+@keyframes atc-spin{from{transform:rotate(-90deg)}to{transform:rotate(270deg)}}
+@keyframes atc-slide{from{transform:translateX(-100%)}to{transform:translateX(340%)}}
+@media (prefers-reduced-motion:reduce){
+  .atc-chip{animation:none}
+  .atc-ring.spin svg,.atc-bar.spin>span{animation:none}
+  .atc-ring-arc,.atc-bar>span{transition:none}
+  .atc-pct{display:block}
+}
+
+/* phone (U16): 56 px chips in one row that scrolls sideways (a swipe there is the tray's, phone/swipe.ts), × always shown
+   with a 32 px target, Send shows while attachments are present, and the attach button is a 44 px target in the lead with
+   a 36 px circle drawn inside (negative margins keep the collapsed bar one 36 px row). The field's cap with a tray and the
+   bar's two-thirds cap are Composer.tsx's grow(). */
+body.layout-phone .composer-tray{padding-top:9px}
+body.layout-phone .atc-chip{height:56px}
+body.layout-phone .atc-chip.thumb{width:56px}
+body.layout-phone .atc-x{opacity:1;width:20px;height:20px}
+body.layout-phone .atc-x::after{inset:-6px}
+body.layout-phone .composer.has-att:not(.no-field):not(.att-none) .composer-row{display:flex}
+body.layout-phone .composer-lead .atc-btn{width:44px;height:44px;margin:-4px 0 -4px -4px;border:0;border-radius:50%;background:none;color:var(--fg);isolation:isolate}
+body.layout-phone .composer-lead .atc-btn::before{content:'';position:absolute;inset:4px;z-index:-1;box-sizing:border-box;border-radius:50%;border:1px solid var(--stroke);background:var(--bg)}
+body.layout-phone .composer-lead .atc-btn:hover{border-color:transparent}
+body.layout-phone .composer-lead .atc-btn:focus-visible{outline-offset:-3px}

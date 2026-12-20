@@ -13,6 +13,18 @@ export interface Transport {
    * Returns a function that closes the stream and silences it.
    */
   events(path: string, on: (type: string, data: string, id?: string) => void, onState: (s: TransportState) => void): () => void
+  /**
+   * Optional: POST `body` unchanged to `path` (`attachments?name=<encoded name>`) with the blob's type as `Content-Type`,
+   * calling `onProgress` as bytes go out and stopping on `signal`. Resolve with the daemon's answer (any status); reject with a
+   * `TypeError` on a network error and an `AbortError` on abort. Without it the conversation offers no attaching.
+   * Attachments are read back through `fetch` (`attachments/<id>`).
+   */
+  upload?(path: string, body: Blob, o?: UploadOptions): Promise<Response>
+}
+
+export interface UploadOptions {
+  signal?: AbortSignal
+  onProgress?(sent: number, total: number): void
 }
 
 export interface HeaderAction {

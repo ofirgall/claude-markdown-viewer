@@ -1,7 +1,7 @@
 import { For, Show, createEffect, createSignal, onCleanup, onMount } from 'solid-js'
 import type { Session } from './data/session'
 import { useTransport } from './data/transport'
-import { canSteer, conflict, elsewhere, focused, initComposer, installComposerSync, dismissUnsent, keepMine, problem, reachable, refresh, registerField, send, sending, setFocused, setText, setTextAt, takeTheirs, text, unsent, write } from './draft'
+import { blocked, canSteer, conflict, elsewhere, focused, initComposer, installComposerSync, dismissUnsent, keepMine, problem, reachable, refresh, registerField, send, sendable, sending, setFocused, setText, setTextAt, setWaitingSend, takeTheirs, text, unsent, waitingSend, write } from './draft'
 import { scrollToEnd } from './nav'
 import { follow } from './ui'
 import { useLayout } from './layout'
@@ -14,6 +14,11 @@ import { ConfirmMode, ModePicker } from './controls/ModePicker'
 import { ModelPicker } from './controls/ModelPicker'
 import { CompleteList, CompleteLive, LIST_ID, optionId } from './complete/CompleteList'
 import { choose, closeList, commandHint, highlight, initComplete, listOpen, move, update } from './complete/state'
+import { addFiles, busy as attachmentsBusy, canAttach, count as attachmentCount, hasFailed, initAttachments, live as attachLive, noteProtocol } from './attachments/state'
+import { AttachmentTray, AttachNotes } from './attachments/AttachmentTray'
+import { AttachButton } from './attachments/AttachButton'
+import { pastedFiles } from './attachments/intake'
+import { AttachIcon, XIcon } from './icons'
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
 
@@ -24,6 +29,9 @@ export function Composer(p: { session: Session }) {
   initComposer(p.session, transport)
   initControls(p.session, transport, layout() === 'phone' ? 'phone' : 'desktop')
   initComplete(transport)
+  initAttachments(p.session.id, transport)
+  // attaching needs the daemon's protocol 1.2 (U2): the first index names it
+  createEffect(() => noteProtocol(p.session.state.index?.protocol))
   // the bar shows for a reachable agent (the field), and also for a session whose controls work without one (U14: Stop and the chips)
   return <Show when={reachable() || canControl() || showStop()}><ComposerBox phone={layout() === 'phone'} session={p.session} /></Show>
 }
@@ -57,7 +65,7 @@ function QueueNotes(p: { session: Session; onWaiting: (n: number) => void }) {
           <For each={visible().slice(0, SHOWN)}>
             {(q, i) => (
               <div class="queue-row" data-testid="queued-send">
-                <span class="queue-text">Queued — Claude is busy · {q.preview}</span>
+                <span class="queue-text">Queued — Claude is busy · <Show when={q.attachments}>{k => <span class="queue-att" role="img" aria-label={`${k()} attachment${k() === 1 ? '' : 's'}`} data-testid="queued-attachments"><AttachIcon size={11} />{k()}</span>}</Show>{q.preview}</span>
                 <Show when={i() === SHOWN - 1 && visible().length > SHOWN}><span class="queue-more" data-testid="queued-more">+{visible().length - SHOWN}</span></Show>
               </div>
             )}
@@ -69,7 +77,7 @@ function QueueNotes(p: { session: Session; onWaiting: (n: number) => void }) {
           <For each={unsent().slice(-SHOWN)}>
             {n => (
               <div class="queue-row err" role="alert" data-testid="unsent-send">
-                <span class="queue-text">Not sent — {n.reason}{n.preview ? ` · ${n.preview}` : ''}</span>
+                <span class="queue-text">Not sent — {n.reason}{n.preview ? ` · ${n.preview}` : ''}{n.kept ? ` · ${n.kept} attachment${n.kept === 1 ? '' : 's'} not restored` : ''}</span>
                 <button type="button" class="queue-x" aria-label="Dismiss" title="Dismiss" data-testid="unsent-dismiss" onMouseDown={e => e.preventDefault()} onClick={() => dismissUnsent(n.id)}>×</button>
               </div>
             )}
@@ -136,21 +144,32 @@ function trackKeyboard(onChange: () => void): () => void {
   return () => { vv.removeEventListener('resize', apply); vv.removeEventListener('scroll', apply); root.style.removeProperty('--kb') }
 }
 
-/** Phone: the bar grows in place, up to 40% of the visible viewport. Page: a third of the window. */
+/**
+ * Phone: the bar grows in place, the field up to 40% of the visible viewport, less the attachment tray's height when there
+ * is one, and the whole bar never past two thirds of it, so the conversation keeps a third (prompt-attachments U16).
+ * Page: a third of the window.
+ */
 function ComposerBox(p: { phone: boolean; session: Session }) {
   const [waiting, setWaiting] = createSignal(0)
   let root!: HTMLDivElement
   let ta: HTMLTextAreaElement | undefined
   const field = () => reachable()
+  const MIN_FIELD = 36
   const grow = () => {
     if (!ta) return
+    let room: number
+    if (p.phone) {
+      const vh = window.visualViewport?.height ?? window.innerHeight
+      const tray = root?.querySelector<HTMLElement>('.composer-tray')?.offsetHeight ?? 0
+      const rest = root ? root.offsetHeight - ta.offsetHeight : 0 // everything in the bar but the field
+      room = Math.max(MIN_FIELD, Math.min(vh * 0.4 - tray, (vh * 2) / 3 - rest))
+    } else room = window.innerHeight / 3
     ta.style.height = 'auto'
-    const room = p.phone ? (window.visualViewport?.height ?? window.innerHeight) * 0.4 : window.innerHeight / 3
     ta.style.maxHeight = `${room}px`
     ta.style.height = `${Math.min(ta.scrollHeight, room)}px`
   }
   createEffect(() => { if (p.phone) onCleanup(trackKeyboard(() => queueMicrotask(grow))) })
-  createEffect(() => { text(); focused(); queueMicrotask(grow) })
+  createEffect(() => { text(); focused(); attachmentCount(); queueMicrotask(grow) })
   // "Stopping…" lasts until the turn ends (Stop hides) or the request fails
   createEffect(() => { if (!showStop()) setStopping(false) })
   // the controls going away (the mod ended) closes a picker or the confirmation
@@ -197,7 +216,22 @@ function ComposerBox(p: { phone: boolean; session: Session }) {
   // a sent prompt ends editing on the phone: the bar collapses and the conversation follows
   const submit = async (mode: 'submit' | 'steer') => {
     await send(mode)
-    if (p.phone && !problem() && !text()) { ta?.blur(); scrollToEnd() }
+    if (p.phone && !problem() && !text() && !attachmentCount() && !waitingSend()) { ta?.blur(); scrollToEnd() }
+  }
+  // a waiting send (U9) goes once every attachment is ready; a failure (or nothing left to send) calls it off, keeping everything
+  createEffect(() => {
+    const m = waitingSend()
+    if (!m) return
+    if (hasFailed() || !sendable() || !field()) { setWaitingSend(null); return }
+    if (!attachmentsBusy()) { setWaitingSend(null); queueMicrotask(() => void submit(m)) }
+  })
+  const why = () => (field() ? blocked() : null)
+  const onPaste = (e: ClipboardEvent) => {
+    if (p.phone || !canAttach()) return
+    const files = pastedFiles(e.clipboardData)
+    if (!files) return
+    e.preventDefault()
+    addFiles(files, { pasted: true })
   }
   const mod = isMac ? '⌘' : 'Ctrl'
   const title = () => p.session.state.index?.title || p.session.state.index?.meta?.title || ''
@@ -205,7 +239,7 @@ function ComposerBox(p: { phone: boolean; session: Session }) {
   const hint = () => (field() ? commandHint(text()) : null)
   const known = () => !!hint()?.entry
   return (
-      <div ref={root} class="composer" classList={{ focused: focused(), sending: sending(), phone: p.phone, 'no-field': !field(), 'pop-open': controlsOpen() || listOpen() }} data-testid="composer">
+      <div ref={root} class="composer" classList={{ focused: focused(), sending: sending(), phone: p.phone, 'no-field': !field(), 'pop-open': controlsOpen() || listOpen(), 'has-att': field() && attachmentCount() > 0 }} data-testid="composer">
         <ComposerNotes />
         <Show when={hint() && !hint()!.entry && !listOpen()}>
           <div class="composer-note cmd-unknown" data-testid="command-unknown"><code>/{hint()!.name}</code> is not a command of this session</div>
@@ -214,15 +248,20 @@ function ComposerBox(p: { phone: boolean; session: Session }) {
           <div class="composer-note cmd-hint" data-testid="command-hint">{hint()!.entry!.description}</div>
         </Show>
         <QueueNotes session={p.session} onWaiting={setWaiting} />
-        {/* the shared zones (design "The composer's layout"): [lead] field [trail]; prompt-attachments puts its attach button in the lead */}
+        {/* the shared zones (design "The composer's layout"): tray, then [lead] field [trail]; the attach button is in the lead on the phone, in the tools on the desktop */}
         <Show when={field()}>
-          <Field phone={p.phone} grow={grow} onKey={onKey} sync={sync} nav={NAV} setRef={el => { ta = el }} />
+          <AttachNotes />
+          <Show when={why()}><div class="composer-note err" id="composer-blocked" data-testid="send-blocked">{why()}</div></Show>
+          <Show when={attachmentCount()}><AttachmentTray onEmpty={() => ta?.focus()} /></Show>
+          <Field phone={p.phone} grow={grow} onKey={onKey} sync={sync} nav={NAV} onPaste={onPaste} setRef={el => { ta = el }} />
           <Show when={listOpen()}><CompleteList composer={root} field={() => ta?.parentElement ?? undefined} phone={p.phone} onChoose={pick} /></Show>
           <CompleteLive />
+          <div class="sr-only" aria-live="polite" data-testid="attach-live">{attachLive()}</div>
         </Show>
-        <div class="composer-row" classList={{ 'has-tools': canControl() }}>
+        <div class="composer-row" classList={{ 'has-tools': canControl() || (!p.phone && field() && canAttach()) }}>
           {/* attach (prompt-attachments), then the mode and model chips; hidden on the phone's collapsed bar (the badge stands in) */}
           <div class="composer-tools">
+            <Show when={!p.phone && field() && canAttach()}><AttachButton phone={false} /></Show>
             <Show when={canControl()}><ModeChip short={p.phone} /><ModelChip /></Show>
           </div>
           <div class="composer-hint" data-testid="composer-hint">
@@ -236,13 +275,20 @@ function ComposerBox(p: { phone: boolean; session: Session }) {
           <Show when={field()}>
             {/* mousedown is kept from taking the focus, so the box keeps its caret and the draft isn't written mid-click */}
             <Show when={canSteer()}>
-              <button type="button" class="btn btn-text composer-btn" data-testid="composer-steer" title={`Steer the running turn (Alt+Enter)`} disabled={sending() || !text().trim()}
+              <button type="button" class="btn btn-text composer-btn" data-testid="composer-steer" title={`Steer the running turn (Alt+Enter)`} disabled={sending() || !sendable() || !!why()}
+                aria-describedby={why() ? 'composer-blocked' : undefined}
                 onMouseDown={e => e.preventDefault()} onClick={() => void submit('steer')}>Steer</button>
             </Show>
             <button type="button" class="btn btn-text composer-btn primary" data-testid="composer-send"
-              title={known() ? `Run /${hint()!.name} (${mod}+Enter)` : waiting() ? `Claude is busy: this will wait for its turn (${mod}+Enter)` : `Send (${mod}+Enter)`}
-              aria-label={known() ? `Run /${hint()!.name}` : waiting() ? 'Send: waits for Claude' : undefined} data-waiting={waiting() ? '' : undefined} disabled={sending() || !text().trim()}
-              onMouseDown={e => e.preventDefault()} onClick={() => void submit('submit')}>{known() ? 'Run' : waiting() ? 'Queue' : 'Send'}</button>
+              title={why() ?? (waitingSend() ? 'Sends once the attachments are uploaded' : known() ? `Run /${hint()!.name} (${mod}+Enter)` : waiting() ? `Claude is busy: this will wait for its turn (${mod}+Enter)` : `Send (${mod}+Enter)`)}
+              aria-label={waitingSend() ? 'Sending when uploaded' : known() ? `Run /${hint()!.name}` : waiting() ? 'Send: waits for Claude' : undefined} data-waiting={waiting() ? '' : undefined}
+              data-armed={waitingSend() ? '' : undefined} aria-describedby={why() ? 'composer-blocked' : undefined}
+              disabled={sending() || !sendable() || !!why()}
+              onMouseDown={e => e.preventDefault()} onClick={() => void submit('submit')}>{waitingSend() ? (p.phone ? 'Waiting…' : 'Sending when uploaded…') : known() ? 'Run' : waiting() ? 'Queue' : 'Send'}</button>
+            <Show when={waitingSend()}>
+              <button type="button" class="queue-x composer-wait-x" data-testid="composer-wait-cancel" aria-label="Cancel the waiting send" title="Cancel the waiting send"
+                onMouseDown={e => e.preventDefault()} onClick={() => setWaitingSend(null)}><XIcon size={12} /></button>
+            </Show>
           </Show>
         </div>
         <Show when={canControl() && openSurface()} keyed>
@@ -258,7 +304,7 @@ function ComposerBox(p: { phone: boolean; session: Session }) {
 }
 
 /** The field's row: `.composer-lead`, the textarea, `.composer-trail` (phone: the mode badge while collapsed, then Stop). */
-function Field(p: { phone: boolean; grow: () => void; onKey: (e: KeyboardEvent) => void; sync: () => void; nav: Set<string>; setRef: (el: HTMLTextAreaElement | undefined) => void }) {
+function Field(p: { phone: boolean; grow: () => void; onKey: (e: KeyboardEvent) => void; sync: () => void; nav: Set<string>; onPaste: (e: ClipboardEvent) => void; setRef: (el: HTMLTextAreaElement | undefined) => void }) {
   let ta!: HTMLTextAreaElement
   onMount(() => {
     p.setRef(ta)
@@ -268,7 +314,7 @@ function Field(p: { phone: boolean; grow: () => void; onKey: (e: KeyboardEvent) 
   })
   return (
     <div class="composer-field">
-      <div class="composer-lead" />
+      <div class="composer-lead"><Show when={p.phone && canAttach()}><AttachButton phone /></Show></div>
       <textarea
         ref={ta}
         data-testid="composer-input"
@@ -288,6 +334,7 @@ function Field(p: { phone: boolean; grow: () => void; onKey: (e: KeyboardEvent) 
         onFocus={() => { setFocused(true); void refresh(); p.sync() }}
         onBlur={() => { setFocused(false); p.sync(); void write() }}
         onKeyDown={p.onKey}
+        onPaste={p.onPaste}
         onKeyUp={e => { if (!p.nav.has(e.key)) p.sync() }}
         onClick={p.sync}
       />

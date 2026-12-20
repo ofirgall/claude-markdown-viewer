@@ -11,6 +11,8 @@ import { registerAsks } from './asks.ts'
 import { registerQueue } from './queue.ts'
 import { registerControls, type Controls } from './controls.ts'
 import { registerPaths, type PathRoutes } from './paths-routes.ts'
+import { Attachments, AttachmentError, ATTACHMENT_ID, SWEEP_MS, type AttachmentsOptions } from './attachments.ts'
+import { compose } from '../shared/attachment-block.ts'
 import { PROTOCOL } from '../shared/ask-protocol.ts'
 import { BridgeError } from './bridge-error.ts'
 import { IMMUTABLE, etagOf, reply } from './compress.ts'
@@ -91,6 +93,8 @@ export interface RouteOptions {
   controlsTimeoutMs?: number
   /** the home directory the `~` form of the controls' cwd uses; default os.homedir() */
   controlsHome?: string
+  /** attachment storage: the clock, the HEIC converter and the limits (tests); `sweepMs` how often retention runs, default 6 h */
+  attachments?: AttachmentsOptions & { sweepMs?: number }
 }
 export interface Routes {
   hub: SseHub
@@ -102,6 +106,8 @@ export interface Routes {
   paths: PathRoutes
   /** the session controls registry (controls.ts) */
   controls: Controls
+  /** attachment storage and its retention sweep (attachments.ts) */
+  attachments: Attachments
   close(): void
 }
 
@@ -134,6 +140,8 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
     } catch {}
     return h.digest('hex').slice(0, 16)
   }
+
+  d.health.sessionsRoot = store.root // `/health` tells the mod where the session directories (and attachments) are
 
   const hub = new SseHub({ heartbeatMs: o.heartbeatMs, ring: o.ring, version: assetsVersion, onOpen: () => d.sseClientOpened(), onClose: () => d.sseClientClosed() })
 
@@ -285,6 +293,48 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
   const paths = registerPaths(d, { store, guard })
   const controls = registerControls(d, { hub, store, guard, jsonBody, log: plog, paths, timeoutMs: o.controlsTimeoutMs, home: o.controlsHome })
 
+  // ---- attachments (prompt-attachments D4, D7): one raw file per upload; the retention sweep runs at start and every 6 h
+  const attachments = new Attachments(store, o.attachments)
+  const sweep = () => attachments.sweep().catch(e => plog(`attachments sweep failed: ${e instanceof Error ? e.message : String(e)}`))
+  void sweep()
+  const sweepTimer = setInterval(sweep, o.attachments?.sweepMs ?? SWEEP_MS)
+  sweepTimer.unref() // never keeps the daemon alive
+
+  d.tcp.post(new RegExp(`^/api/s/${SID}/attachments$`), async ctx => {
+    if (!guard(ctx, true)) return
+    const id = ctx.match![1]!
+    const t0 = Date.now()
+    try {
+      const r = await attachments.put(id, ctx.url.searchParams.get('name') ?? 'file', ctx.req)
+      plog(`page attachment.upload session=${id}: 201 kind=${r.kind} size=${r.size} in ${Date.now() - t0} ms`) // never the name
+      send(ctx.res, 201, r)
+    } catch (e) {
+      if (!(e instanceof AttachmentError)) throw e
+      plog(`page attachment.upload session=${id}: ${e.status} ${e.code}${e.reason ? ` ${e.reason}` : ''} in ${Date.now() - t0} ms`)
+      send(ctx.res, e.status, e.body())
+    }
+  })
+  d.tcp.get(new RegExp(`^/api/s/${SID}/attachments/([0-9a-f]{32})$`), async ({ req, res, match }) => {
+    const id = match![1]!
+    const got = await attachments.get(id, match![2]!)
+    if (!got) return send(res, 404, { error: 'not_found', message: 'That attachment is not stored (it may have been removed).' })
+    const { entry, file } = got
+    let body: Buffer
+    try { body = await fs.promises.readFile(file) } catch { return send(res, 404, { error: 'not_found', message: 'That attachment is not stored (it may have been removed).' }) }
+    // never an HTML or SVG type; images inline, everything else a download or plain text (D7)
+    const image = entry.kind === 'image'
+    await reply(req, res, {
+      type: image ? entry.mediaType : entry.kind === 'pdf' ? 'application/pdf' : 'text/plain; charset=utf-8',
+      body, compress: false,
+      cache: 'private, max-age=31536000, immutable',
+      headers: {
+        'x-content-type-options': 'nosniff',
+        'content-security-policy': "default-src 'none'; sandbox",
+        'content-disposition': image ? 'inline' : `attachment; filename*=UTF-8''${encodeURIComponent(entry.name).replace(/['()*]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`,
+      },
+    })
+  })
+
   if (bridge) {
     d.tcp.get(new RegExp(`^/api/s/${SID}/draft$`), async ctx => {
       if (!guard(ctx, false)) return
@@ -306,7 +356,43 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
       const mode = b.mode ?? 'submit'
       if ((mode !== 'submit' && mode !== 'steer') || (b.text !== undefined && typeof b.text !== 'string')) return send(ctx.res, 400, { error: 'bad_request', message: 'mode must be submit or steer; text a string' })
       const id = ctx.match![1]!, text = b.text as string | undefined
-      await timed(`${mode}${text === undefined ? '' : ` len=${text.length}`}`, id, ctx.res, () => mode === 'steer' ? bridge.steer(id, text) : bridge.submit(id, text))
+      // attachments (D8): up to 10 ids of this session; the daemon appends the block and sends the composed text
+      let ids: string[] = []
+      if (b.attachments !== undefined) {
+        if (!Array.isArray(b.attachments) || b.attachments.some(x => typeof x !== 'string' || !ATTACHMENT_ID.test(x))) {
+          return send(ctx.res, 400, { error: 'bad_request', message: 'attachments must be an array of attachment ids', reason: 'bad_attachments' })
+        }
+        ids = [...new Set(b.attachments as string[])]
+        if (b.attachments.length > attachments.limits.perSend) {
+          return send(ctx.res, 400, { error: 'bad_request', message: `A message can carry at most ${attachments.limits.perSend} attachments.`, reason: 'too_many_attachments' })
+        }
+      }
+      let items: Awaited<ReturnType<Attachments['resolve']>> = []
+      if (ids.length) {
+        try { items = await attachments.resolve(id, ids) } catch (e) {
+          if (!(e instanceof AttachmentError)) throw e
+          plog(`page ${mode} session=${id}: ${e.status} ${e.code} ${e.reason ?? ''}`.trimEnd())
+          return send(ctx.res, e.status, e.body())
+        }
+      }
+      // with attachments the typed text is the text given, or the draft when `text` is absent
+      let typed = text
+      if (items.length && typed === undefined) {
+        try { typed = (await bridge.draftGet(id)).text } catch (e) { return bridgeFail(ctx.res, e) }
+      }
+      // a slash command cannot take attachments: the block would become the command's arguments
+      if (items.length && typed!.trimStart().startsWith('/')) {
+        plog(`page ${mode} session=${id}: 400 bad_request command_with_attachments`)
+        return send(ctx.res, 400, { error: 'bad_request', message: 'Commands can\'t take attachments.', reason: 'command_with_attachments' })
+      }
+      const label = `${mode}${text === undefined ? '' : ` len=${text.length}`}${items.length ? ` attachments=${items.length}` : ''}`
+      await timed(label, id, ctx.res, async () => {
+        // no attachments: exactly the text (or the draft, when omitted) as before. With them: the typed text followed by the block.
+        const send_ = items.length ? compose(typed!, items) : text
+        const out = await (mode === 'steer' ? bridge.steer(id, send_) : bridge.submit(id, send_))
+        if (items.length) await attachments.markSent(id, items.map(i => i.id)).catch(e => plog(`attachments markSent failed: ${e instanceof Error ? e.message : String(e)}`))
+        return out
+      })
     })
   }
 
@@ -465,12 +551,13 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
   return {
     paths,
     controls,
+    attachments,
     hub,
     docs,
     emitFile(session, p, content) {
       const hash = crypto.createHash('sha1').update(content).digest('hex')
       hub.broadcast(session, 'file', { path: p, hash })
     },
-    close() { clearInterval(timer); clearInterval(fileTimer); docs.close(); hub.close() },
+    close() { clearInterval(timer); clearInterval(fileTimer); clearInterval(sweepTimer); docs.close(); hub.close() },
   }
 }

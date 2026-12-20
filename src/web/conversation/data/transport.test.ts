@@ -79,3 +79,71 @@ describe('sameOrigin events', () => {
     expect(on).not.toHaveBeenCalled()
   })
 })
+
+class FakeXHR {
+  static last: FakeXHR
+  method = ''; url = ''; headers: Record<string, string> = {}; body: unknown; responseType = ''; withCredentials = true
+  status = 0; statusText = ''; responseText = ''; resHeaders = ''
+  upload: { onprogress: ((e: ProgressEvent) => void) | null } = { onprogress: null }
+  onload: (() => void) | null = null; onerror: (() => void) | null = null; onabort: (() => void) | null = null; ontimeout: (() => void) | null = null
+  aborted = false
+  constructor() { FakeXHR.last = this }
+  open(m: string, u: string) { this.method = m; this.url = u }
+  setRequestHeader(k: string, v: string) { this.headers[k.toLowerCase()] = v }
+  getAllResponseHeaders() { return this.resHeaders }
+  send(b: unknown) { this.body = b }
+  abort() { this.aborted = true; this.onabort?.() }
+  progress(loaded: number, total: number, computable = true) { this.upload.onprogress?.({ loaded, total, lengthComputable: computable } as ProgressEvent) }
+  answer(status: number, text: string, headers = 'content-type: application/json\r\n') { this.status = status; this.responseText = text; this.resHeaders = headers; this.onload?.() }
+}
+const XHR = FakeXHR as unknown as typeof XMLHttpRequest
+
+describe('sameOrigin upload (prompt-attachments U3)', () => {
+  const t = sameOrigin('s 1', { XMLHttpRequest: XHR })
+  const blob = new Blob([new Uint8Array(10)], { type: 'image/png' })
+
+  it('POSTs the blob unchanged to the session path with x-mdp and the blob type, and wraps the answer in a Response', async () => {
+    const p = t.upload!('attachments?name=' + encodeURIComponent('a b.png'), blob)
+    const x = FakeXHR.last
+    expect([x.method, x.url]).toEqual(['POST', '/api/s/s%201/attachments?name=a%20b.png'])
+    expect(x.headers).toEqual({ 'x-mdp': '1', 'content-type': 'image/png' })
+    expect(x.body).toBe(blob)
+    expect(x.withCredentials).toBe(false)
+    x.answer(201, '{"id":"x"}')
+    const r = await p
+    expect(r.status).toBe(201)
+    expect(r.headers.get('content-type')).toBe('application/json')
+    expect(await r.json()).toEqual({ id: 'x' })
+  })
+
+  it('reports progress (the blob size when the total is not computable)', async () => {
+    const seen: [number, number][] = []
+    const p = t.upload!('attachments?name=a', blob, { onProgress: (s, n) => seen.push([s, n]) })
+    FakeXHR.last.progress(4, 10)
+    FakeXHR.last.progress(7, 0, false)
+    FakeXHR.last.answer(201, '{}')
+    await p
+    expect(seen).toEqual([[4, 10], [7, 10]])
+  })
+
+  it('an error status resolves (the caller reads it); a network error rejects with a TypeError', async () => {
+    const p = t.upload!('attachments?name=a', blob)
+    FakeXHR.last.answer(415, '{"error":"unsupported"}')
+    expect((await p).status).toBe(415)
+    const q = t.upload!('attachments?name=a', blob)
+    FakeXHR.last.onerror!()
+    await expect(q).rejects.toBeInstanceOf(TypeError)
+  })
+
+  it('the signal aborts the request and rejects with an AbortError; an already aborted signal sends nothing', async () => {
+    const ac = new AbortController()
+    const p = t.upload!('attachments?name=a', blob, { signal: ac.signal })
+    const x = FakeXHR.last
+    ac.abort()
+    expect(x.aborted).toBe(true)
+    await expect(p).rejects.toMatchObject({ name: 'AbortError' })
+    const before = FakeXHR.last
+    await expect(t.upload!('attachments?name=a', blob, { signal: ac.signal })).rejects.toMatchObject({ name: 'AbortError' })
+    expect(FakeXHR.last).toBe(before)
+  })
+})

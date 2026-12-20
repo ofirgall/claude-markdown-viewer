@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'vitest'
 import { buildTurn, clean, oneLine, sha1, splitTurns, toolLabel } from './turns'
 import { asst, results, tool, user } from './test-fixtures'
+import { compose } from '../shared/attachment-block.ts'
+import { applyIngest, buildIndex, newState } from './ingest.ts'
+import type { SessionMessage } from '../shared/messages.ts'
 
 describe('clean', () => {
   test('strips system reminders and command wrappers', () => {
@@ -9,7 +12,15 @@ describe('clean', () => {
     expect(clean('<system-reminder>only</system-reminder>')).toBe('')
     expect(clean('<local-command-stdout>out</local-command-stdout>')).toBe('out')
   })
+  test("removes Claude Code's framing of a plugin-submitted prompt (Claude Code 2.1.353), keeping other prompts as they are", () => {
+    expect(clean(framed('Test from phone'))).toBe('Test from phone')
+    expect(clean(framed('line one\n\nline two'))).toBe('line one\n\nline two')
+    expect(clean('The markdown-preview plugin sent a message: a user typed this sentence')).toBe('The markdown-preview plugin sent a message: a user typed this sentence')
+  })
 })
+
+/** How Claude Code 2.1.353 records a prompt the markdown-preview plugin submitted */
+const framed = (text: string) => `The markdown-preview plugin sent a message:\n${text}\n\nThis is how Claude Code surfaces a prompt a plugin submits between turns — it starts this turn in the user's place. Address the message above.`
 
 describe('oneLine / toolLabel', () => {
   test('oneLine collapses whitespace and cuts with an ellipsis', () => {
@@ -103,5 +114,87 @@ describe('buildTurn', () => {
     const c = buildTurn(1, [user('p'), asst('y')])
     expect(a.hash).toBe(b.hash)
     expect(a.hash).not.toBe(c.hash)
+  })
+})
+
+describe('attachment blocks in prompts (prompt-attachments D9)', () => {
+  const ROOT = '/data/sessions', SID = 's1'
+  const scope = { sessionsRoot: ROOT, sid: SID }
+  const a = 'a'.repeat(32), b = 'b'.repeat(32)
+  const shot = { id: a, name: 'wiring.png', kind: 'image' as const, mediaType: 'image/png', size: 2048, path: `${ROOT}/${SID}/attachments/${a}.png` }
+  const logf = { id: b, name: 'server.log', kind: 'text' as const, mediaType: 'text/plain', size: 90, path: `${ROOT}/${SID}/attachments/${b}.txt` }
+
+  test('a prompt with a screenshot: the block leaves the prompt and the turn lists the attachment', () => {
+    const { turn } = buildTurn(1, [user(compose('what is wrong here?', [shot, logf])), asst('looks loose')], scope)
+    expect(turn.prompt).toBe('what is wrong here?')
+    expect(turn.attachments).toEqual([
+      { id: a, name: 'wiring.png', kind: 'image', mediaType: 'image/png', size: 2048 },
+      { id: b, name: 'server.log', kind: 'text', mediaType: 'text/plain', size: 90 },
+    ])
+  })
+
+  test('a prompt sent from the page or phone: the framing and the block leave the prompt and the turn lists the attachments', () => {
+    const { turn } = buildTurn(1, [user(framed(compose('what is wrong here?', [shot, logf]))), asst('looks loose')], scope)
+    expect(turn.prompt).toBe('what is wrong here?')
+    expect(turn.attachments?.map(x => x.id)).toEqual([a, b])
+  })
+
+  test('a look-alike block (a path outside the session) is kept as text, with no attachments', () => {
+    const text = compose('see', [{ ...shot, path: `${ROOT}/other/attachments/${a}.png` }])
+    const { turn } = buildTurn(1, [user(text)], scope)
+    expect(turn.prompt).toBe(text)
+    expect(turn.attachments).toBeUndefined()
+    expect('attachments' in turn).toBe(false)
+  })
+
+  test('without a scope the block is left alone', () => {
+    const text = compose('see', [shot])
+    expect(buildTurn(1, [user(text)]).turn.prompt).toBe(text)
+  })
+
+  test('a Read of an attachment is named by the attachment, not its storage path (U13)', () => {
+    const { turn } = buildTurn(1, [
+      user(compose('look', [shot])),
+      asst('reading', tool('r1', 'Read', { file_path: shot.path }, 'img'), tool('r2', 'Read', { file_path: '/elsewhere/x.png' }, 'x'),
+        tool('r3', 'Read', { file_path: `${ROOT}/other/attachments/${a}.png` }, 'x')),
+    ], scope)
+    const calls = (turn.items.find(i => i.kind === 'tools') as Extract<typeof turn.items[number], { kind: 'tools' }>).calls
+    expect(calls[0]).toMatchObject({ attachment: a, label: 'Read — wiring.png' })
+    expect(calls[1]!.attachment).toBeUndefined()
+    expect(calls[2]!.attachment).toBeUndefined()
+    expect(calls[2]!.label).toContain('/other/')
+  })
+
+  test('the hash is unchanged for prompts without attachments, and differs with them', () => {
+    const msgs = [user('plain prompt'), asst('reply')]
+    expect(buildTurn(1, msgs, scope).hash).toBe(buildTurn(1, msgs).hash)
+    expect(buildTurn(1, msgs).hash).toBe(sha1(JSON.stringify(['plain prompt', buildTurn(1, msgs).turn.items])))
+    const withA = buildTurn(1, [user(compose('plain prompt', [shot])), asst('reply')], scope)
+    expect(withA.hash).not.toBe(buildTurn(1, msgs).hash)
+  })
+
+  describe('through ingest: the index', () => {
+    const push = (messages: SessionMessage[]) => {
+      const s = newState(SID)
+      const r = applyIngest(s, { session: SID, base: 0, from: 0, messages }, ROOT)
+      expect(r.result.status).toBe(200)
+      return buildIndex(s).turns
+    }
+    test('count, and the typed text as the one-line prompt', () => {
+      const [t] = push([user(compose('what is wrong here?', [shot, logf])), asst('x')])
+      expect(t).toMatchObject({ prompt: 'what is wrong here?', attachments: 2 })
+    })
+    test('an attachment-only prompt is labelled by the names', () => {
+      expect(push([user(compose('', [shot])), asst('x')])[0]).toMatchObject({ prompt: 'wiring.png', attachments: 1 })
+      expect(push([user(compose('', [shot, logf])), asst('x')])[0]).toMatchObject({ prompt: 'wiring.png + 1 more', attachments: 2 })
+    })
+    test('a prompt without attachments has no count', () => {
+      expect('attachments' in push([user('hi'), asst('x')])[0]!).toBe(false)
+    })
+    test('without the attachment scope nothing is stripped (the default store passes it)', () => {
+      const s = newState(SID)
+      applyIngest(s, { session: SID, base: 0, from: 0, messages: [user(compose('hi', [shot]))] })
+      expect(buildIndex(s).turns[0]!.prompt).toContain('mdp-attachments')
+    })
   })
 })
