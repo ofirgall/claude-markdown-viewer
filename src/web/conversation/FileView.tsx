@@ -3,7 +3,8 @@ import type { Session } from './data/session'
 import { useTransport } from './data/transport'
 import { insertBlocksAsync, renderMarkdown } from '../render/md'
 import { addAnchors } from '../render/enhance'
-import { closeFile, installFileHistory, relPath } from './files'
+import { closeFile, fileScope, installFileHistory, relPath } from './files'
+import { canReview, openReview } from './review/state'
 import { overlayOpen, openFile } from './ui'
 
 /**
@@ -100,6 +101,12 @@ export function FileView(p: { session: Session }) {
       <div class="fv-bar">
         <button type="button" class="btn btn-text" data-testid="file-back" title="Back to the conversation (Esc)" onClick={closeFile}>← Conversation</button>
         <span class="fv-path" data-testid="file-path" title={openFile() ?? ''}>{openFile() ? relPath(ws(), openFile()!) : ''}</span>
+        <Show when={canReview(p.session.state) && openFile()}>{f => (
+          <div class="rv-seg fv-switch" role="group" aria-label="Rendered file or its diff">
+            <button type="button" class="rv-seg-btn" aria-pressed="true" data-testid="fv-rendered">Rendered</button>
+            <button type="button" class="rv-seg-btn" aria-pressed="false" data-testid="fv-diff" onClick={() => openReview({ scope: fileScope(), path: f(), fromFile: true })}>Diff</button>
+          </div>
+        )}</Show>
       </div>
       <Show when={err()}>{e => <div class="fv-msg" data-testid="file-msg">{e()}<div class="fv-full">{openFile()}</div></div>}</Show>
       <div class="fv-content">

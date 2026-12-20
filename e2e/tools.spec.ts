@@ -1,6 +1,7 @@
 import { test, expect, type Page } from './test'
 import { asst, results, tool, user } from './fixtures'
 import { open, settle, setup, teardown, type Ctx } from './list-helpers'
+import { editCall, lines, writeCall } from '../src/daemon/changes-fixtures'
 
 let c: Ctx
 test.beforeEach(async () => { c = await setup() })
@@ -98,4 +99,81 @@ test('a running call opened by hand fills in when it finishes, and stays open', 
   await expect(page.locator('.tool-call.call-done')).toHaveCount(1)
   await expect(page.getByTestId('tool-call')).toHaveAttribute('open', '')
   await expect(page.getByTestId('tg-running')).toHaveCount(0)
+})
+
+// ---- edit calls (change-review 10.2): counts on the row and the group, the diff inside, the raw input and output one step further
+const WS = '/home/me/projects/fixture-repo'
+const E0 = lines(40, 'e')
+const E1 = E0.replace('e 10\ne 11\ne 12\n', lines(12, 'E')) // +12 −3
+const editTurn = () => [
+  user('q'),
+  asst('Editing.', editCall('ed', `${WS}/src/e.ts`, E0, E1), writeCall('wr', `${WS}/src/long.ts`, null, lines(200, 'w')),
+    tool('fx', 'Edit', { file_path: `${WS}/src/e.ts`, old_string: 'nope', new_string: 'x' }, 'String to replace not found in file.', true)),
+  asst('Done.'),
+]
+const call = (page: Page, id: string) => page.locator(`[data-call="${id}"]`)
+
+test('an edit call shows +12 −3 on its row and the group its total, with nothing fetched; opening shows its diff with line numbers', async ({ page }) => {
+  const urls: string[] = []
+  page.on('request', r => { if (/\/(blob|changes)\//.test(r.url())) urls.push(r.url()) })
+  await open(page, c, editTurn())
+  const g = page.getByTestId('tool-group')
+  await expect(g.getByTestId('tg-counts')).toHaveText('+212 −3')
+  await g.locator('summary').first().click()
+  await expect(call(page, 'ed').getByTestId('call-counts')).toHaveText('+12 −3')
+  await expect(call(page, 'wr').getByTestId('call-counts')).toHaveText('+200 −0')
+  await settle(page, 400)
+  expect(urls).toEqual([])
+  await call(page, 'ed').locator('summary').first().click()
+  const diff = call(page, 'ed').getByTestId('inline-diff')
+  await expect(diff.locator('tr.dl[data-s="+"]')).toHaveCount(12)
+  await expect(diff.locator('tr.dl[data-s="-"]')).toHaveCount(3)
+  await expect(diff.locator('.dn[data-n="10"]').first()).toBeAttached() // line numbers are known
+  expect(urls.filter(u => u.includes('/blob/'))).toHaveLength(1) // the change record, not the input or output
+  await expect(call(page, 'ed').getByTestId('call-input')).toHaveCount(0)
+  // the raw input and output, one step further
+  await call(page, 'ed').getByTestId('call-raw').locator('summary').click()
+  await expect(call(page, 'ed').getByTestId('call-input')).toContainText('old_string')
+  await expect(call(page, 'ed').getByTestId('call-output')).toContainText('updated successfully')
+  await call(page, 'ed').locator('summary').first().evaluate(e => window.scrollBy({ top: e.getBoundingClientRect().top - 160, behavior: 'instant' }))
+  await settle(page, 300)
+  await page.screenshot({ path: '/private/tmp/claude-501/s/059002734234/scratchpad/cr-ui2/inline-diff.png' })
+})
+
+test('a long edit shows its first 120 lines and opens the rest in the review; a failed edit opens as other calls do', async ({ page }) => {
+  await open(page, c, editTurn())
+  await page.getByTestId('tool-group').locator('summary').first().click()
+  await call(page, 'wr').locator('summary').first().click()
+  const diff = call(page, 'wr').getByTestId('inline-diff')
+  await expect(diff.locator('tr.dl')).toHaveCount(120)
+  await expect(diff.getByTestId('inline-more')).toHaveText(/80 more lines/)
+  // the failed call: no counts, its input and output as before
+  await expect(call(page, 'fx').getByTestId('call-counts')).toHaveCount(0)
+  await call(page, 'fx').locator('summary').first().click()
+  await expect(call(page, 'fx').getByTestId('call-output')).toContainText('not found')
+  await expect(call(page, 'fx').getByTestId('inline-diff')).toHaveCount(0)
+  // "Open in review": the turn's review on that file
+  await diff.getByTestId('call-open-review').click()
+  await expect(page.getByTestId('review-view')).toBeVisible()
+  await expect(page.getByTestId('rv-title')).toHaveText('Changes: Turn 1')
+  await expect(page.locator(`.rv-li[data-path="${WS}/src/long.ts"]`)).toHaveAttribute('aria-current', 'true')
+})
+
+test('an edit call from a turn stored before the feature takes its diff from the turn\'s changes', async ({ page }) => {
+  // the turn resource as an older daemon stored it: the calls carry no change
+  await page.route(/\/api\/s\/[^/]+\/t\/1(\?|$)/, async route => {
+    const r = await route.fetch()
+    const t = await r.json()
+    for (const it of t.items) if (it.kind === 'tools') for (const cl of it.calls) delete cl.change
+    await route.fulfill({ response: r, json: t })
+  })
+  const urls: string[] = []
+  page.on('request', r => { if (r.url().includes('/changes/')) urls.push(r.url()) })
+  await open(page, c, editTurn())
+  await expect(page.getByTestId('tg-counts')).toHaveCount(0)
+  await page.getByTestId('tool-group').locator('summary').first().click()
+  await expect(call(page, 'ed').getByTestId('call-counts')).toHaveCount(0)
+  await call(page, 'ed').locator('summary').first().click()
+  await expect(call(page, 'ed').getByTestId('inline-diff').locator('tr.dl[data-s="+"]')).toHaveCount(12)
+  expect(urls.some(u => /\/changes\/t\/1\b/.test(u))).toBe(true)
 })

@@ -1,6 +1,6 @@
 // Main-thread side of the Markdown worker: request client + keyed, sanitized block insertion.
 import DOMPurify from 'dompurify'
-import type { Block, MdRequest, MdResponse } from '../worker/protocol'
+import type { Block, DiffRequest, MdRequest, WorkerResponse } from '../worker/protocol'
 import { addAnchors, enhanceBlock } from './enhance'
 import { attachDiagram } from '../diagrams'
 
@@ -13,17 +13,17 @@ export interface RenderOpts {
 
 let worker: Worker | undefined
 let nextId = 1
-const pending = new Map<number, { resolve: (b: Block[]) => void; reject: (e: Error) => void }>()
+const pending = new Map<number, { resolve: (b: any) => void; reject: (e: Error) => void }>()
 
 function getWorker(): Worker {
   if (worker) return worker
   const w = new Worker(new URL('../worker/md.worker.ts', import.meta.url), { type: 'module' })
-  w.onmessage = (e: MessageEvent<MdResponse>) => {
+  w.onmessage = (e: MessageEvent<WorkerResponse>) => {
     const p = pending.get(e.data.id)
     if (!p) return
     pending.delete(e.data.id)
     if (e.data.error) p.reject(new Error(e.data.error))
-    else p.resolve(e.data.blocks)
+    else p.resolve(e.data.kind === 'diff' ? e.data.rows : e.data.blocks)
   }
   w.onerror = ev => {
     for (const p of pending.values()) p.reject(new Error(ev.message || 'markdown worker failed'))
@@ -51,6 +51,24 @@ export function renderMarkdown(md: string, opts: RenderOpts = { demote: false })
     getWorker().postMessage(req)
   })
 }
+
+/**
+ * Highlight a file's hunks in the shared worker (change-review U8): per hunk, per line of its `lines`, the code cell's HTML
+ * (unsanitized: insert it through `sanitizeHtml`) or null. A caller that no longer wants the answer just ignores it.
+ */
+export function highlightDiffRows(hunks: DiffRequest['hunks'], lang: string | undefined, maxRows?: number): Promise<(string | null)[][]> {
+  const id = nextId++
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject })
+    // plain copies: the review's hunks may be store proxies, which postMessage cannot clone
+    const plain = hunks.map(h => ({ oldStart: h.oldStart, oldLines: h.oldLines, newStart: h.newStart, newLines: h.newLines, lines: [...h.lines] }))
+    const req: DiffRequest = { kind: 'diff', id, hunks: plain, ...(lang ? { lang } : {}), ...(maxRows !== undefined ? { maxRows } : {}) }
+    getWorker().postMessage(req)
+  })
+}
+
+/** DOMPurify, as every worker answer is inserted. */
+export const sanitizeHtml = (html: string): string => DOMPurify.sanitize(html)
 
 const KEY_ATTR = 'data-key'
 const MERMAID_TITLE_BLOCKS = new Set(['heading'])

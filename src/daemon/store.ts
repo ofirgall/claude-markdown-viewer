@@ -6,6 +6,7 @@
 //   t/<n>.<rev>.json      a sealed turn, written once and never rewritten
 //   t/<n>.<rev>.text.json its search text, written with it
 //   blobs/<hash>          tool input/output text, immutable, written if absent
+//   snap/<sha1>.gz        a file's content before/after an edit (change-review D4), gzipped, written if absent, never served
 //   live.json             the unsealed last turn (rewritten; removed once sealed)
 //   live.msgs.json        raw messages of the last turn (rewritten)
 //
@@ -16,6 +17,8 @@
 // authority; index.json is regenerated from it) pointing only at files that exist.
 import { access, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
+import { gunzip, gzip } from 'node:zlib'
+import { promisify } from 'node:util'
 import { join } from 'node:path'
 import type { EditedFile, IngestBody, IngestResult, SessionIndex, Turn, TurnText } from '../shared/model.ts'
 import type { SessionMessage } from '../shared/messages.ts'
@@ -24,6 +27,10 @@ import { readEditedMarkdown } from './files.ts'
 import { applyIngest, buildIndex, newState, type SessionState, type Writes } from './ingest.ts'
 
 export const defaultSessionsRoot = () => join(homedir(), '.claude', 'markdown-preview', 'sessions')
+
+const gz = promisify(gzip)
+const gunz = promisify(gunzip)
+const EMPTY_SHA = 'da39a3ee5e6b4b0d3255bfef95601890afd80709' // sha1('')
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 const HASH = /^[0-9a-f]{40}$/
@@ -40,17 +47,18 @@ interface Loaded {
   state: SessionState
   fresh: boolean
   blobs: Set<string>
+  snaps: Set<string>
   queue: Promise<unknown>
 }
 
 let tmpCounter = 0
-async function writeAtomic(path: string, data: string) {
+async function writeAtomic(path: string, data: string | Buffer) {
   const tmp = `${path}.${process.pid}.${tmpCounter++}.tmp`
   await writeFile(tmp, data)
   await rename(tmp, path)
 }
 const exists = (p: string) => access(p).then(() => true, () => false)
-async function writeIfAbsent(path: string, data: string) {
+async function writeIfAbsent(path: string, data: string | Buffer) {
   if (!(await exists(path))) await writeAtomic(path, data)
 }
 const readJson = async <T>(path: string): Promise<T | undefined> => {
@@ -134,6 +142,13 @@ export class SessionStore {
     return readFile(join(this.dir(id), 'blobs', hash)).catch(() => undefined)
   }
 
+  /** A file snapshot a change names (D4): its text; undefined when it was never stored. The empty file needs none. */
+  async snap(id: string, hash: string): Promise<string | undefined> {
+    if (!isSessionId(id) || !HASH.test(hash)) return undefined
+    if (hash === EMPTY_SHA) return ''
+    try { return (await gunz(await readFile(join(this.dir(id), 'snap', `${hash}.gz`)))).toString('utf8') } catch { return undefined }
+  }
+
   async files(id: string): Promise<EditedFile[]> {
     return (await this.index(id))?.files ?? []
   }
@@ -161,13 +176,13 @@ export class SessionStore {
   private async read(id: string): Promise<Loaded> {
     const dir = this.dir(id)
     const saved = await readJson<Omit<SessionState, 'tail' | 'live'>>(join(dir, 'state.json'))
-    if (!saved) return { state: newState(id), fresh: true, blobs: new Set(), queue: Promise.resolve() }
+    if (!saved) return { state: newState(id), fresh: true, blobs: new Set(), snaps: new Set(), queue: Promise.resolve() }
     const state: SessionState = {
       ...saved,
       tail: (await readJson<SessionMessage[]>(join(dir, 'live.msgs.json'))) ?? [],
       live: await readJson<Turn>(join(dir, 'live.json')),
     }
-    return { state, fresh: false, blobs: new Set(), queue: Promise.resolve() }
+    return { state, fresh: false, blobs: new Set(), snaps: new Set(), queue: Promise.resolve() }
   }
 
   private async persist(l: Loaded, w: Writes) {
@@ -184,6 +199,13 @@ export class SessionStore {
       if (l.blobs.has(hash)) continue
       await writeIfAbsent(join(dir, 'blobs', hash), text)
       l.blobs.add(hash)
+    }
+    if (w.snaps.size) await mkdir(join(dir, 'snap'), { recursive: true })
+    for (const [hash, text] of w.snaps) {
+      if (l.snaps.has(hash)) continue
+      const file = join(dir, 'snap', `${hash}.gz`)
+      if (!(await exists(file))) await writeAtomic(file, await gz(text))
+      l.snaps.add(hash)
     }
     for (const { turn, text } of w.sealed) {
       const base = join(dir, 't', `${turn.n}.${turn.rev}`)

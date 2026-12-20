@@ -1,0 +1,212 @@
+/* The review of changes (change-review U3, U6, U7, U13). Every selector starts at a .review-* / .rv-* / .diff-* class:
+   nothing here styles a bare table, button or mark (the embed scopes this file under its mount element). */
+
+/* the overlay: its own scroller (padded so the last file can still come to the top: jumping to it, keeping a place) under the header, between the file view (11) and the composer (14), which stays visible */
+.review-view{position:fixed;left:0;right:0;top:var(--header-h);bottom:0;z-index:13;overflow-y:auto;overscroll-behavior:contain;background:var(--bg);
+  padding-bottom:calc(var(--composer-h,0px) + 60vh);box-sizing:border-box;scrollbar-width:thin;scrollbar-color:var(--scroll-thumb) transparent}
+.review-view[hidden]{display:none}
+/* a collapsed header is a 10 px hover strip over the page: the review starts at the very top (the strip stays over it, see
+   conversation.css), so no sliver of the conversation shows above its bar */
+.review-view.rv-flush{top:0}
+.rv-bar{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--stroke);padding:.4rem 1rem}
+.rv-bar-row{display:flex;flex-wrap:wrap;gap:.55rem;align-items:center;min-height:2rem}
+.rv-title{margin:0;font-size:.95rem;font-weight:600;white-space:nowrap}
+.rv-title:focus{outline:none}
+.rv-title:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.rv-base{font-size:.75rem;padding:.15rem 0 .05rem}
+.rv-totals{font-size:.8rem;white-space:nowrap}
+.rv-spacer{flex:1}
+.rv-dim{color:var(--fg-muted)}
+.review-view .add,.rv-dropdown .add{color:var(--diff-add-fg)}
+.review-view .del,.rv-dropdown .del{color:var(--diff-del-fg)}
+.rv-btn,.rv-icon,.rv-seg-btn,.rv-chip,.rv-link{font:inherit;font-size:.75rem;color:var(--fg-muted);background:none;border:1px solid var(--stroke);border-radius:6px;padding:.2rem .55rem;cursor:pointer}
+.rv-btn:hover,.rv-icon:hover,.rv-seg-btn:hover,.rv-chip:hover{color:var(--fg);background:rgba(127,127,127,.1)}
+.rv-btn:disabled,.rv-icon:disabled{opacity:.45;cursor:default}
+.rv-icon{min-width:1.7rem;padding:.2rem .35rem}
+.rv-link{border:0;padding:0;color:var(--link);text-decoration:underline}
+.rv-seg{display:inline-flex;align-items:center;gap:0}
+.rv-seg .rv-seg-btn{border-radius:0;margin-left:-1px}
+.rv-seg>:first-child,.rv-seg>:first-child .rv-seg-btn{border-radius:6px 0 0 6px}
+.rv-seg>:last-child{border-radius:0 6px 6px 0}
+.rv-seg-btn[aria-pressed="true"]{color:var(--accent);border-color:var(--accent);position:relative;z-index:1}
+.rv-turn-step{display:inline-flex;align-items:center;gap:.15rem;margin-right:.3rem}
+.rv-turn-step .rv-seg-btn{border-radius:6px}
+.rv-scopes>.rv-seg-btn:nth-child(2){border-radius:6px 0 0 6px}
+:is(.rv-btn,.rv-icon,.rv-seg-btn,.rv-chip,.rv-li,.diff-gap-btn,.diff-hunk-btn,.diff-menu-item,.diff-more):focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+
+/* body: the list (280 px) beside the stacked files */
+.rv-body{display:block;padding:0 1rem}
+.rv-body.with-list{display:grid;grid-template-columns:280px minmax(0,1fr);gap:1rem;align-items:start}
+.rv-side{position:sticky;top:var(--rv-bar-h,3.2rem);max-height:calc(100vh - var(--header-h) - 4rem - var(--composer-h,0px));overflow-y:auto;scrollbar-width:thin;padding-top:.6rem}
+.rv-col{min-width:0;padding-top:.6rem}
+.rv-dropdown{position:absolute;left:1rem;top:100%;z-index:6;width:min(420px,calc(100% - 2rem));max-height:60vh;overflow-y:auto;background:var(--panel);
+  border:1px solid var(--stroke);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.35);padding:.3rem}
+.rv-list ul{list-style:none;margin:0;padding:0}
+.rv-li{display:flex;align-items:center;gap:.45rem;width:100%;padding:.3rem .45rem;border:0;border-radius:6px;background:none;color:var(--fg);font:inherit;font-size:.78rem;text-align:left;cursor:pointer}
+.rv-li:hover{background:rgba(127,127,127,.1)}
+.rv-li.current{background:color-mix(in srgb,var(--accent) 14%,transparent);box-shadow:inset 2px 0 0 var(--accent)}
+.rv-li-path{flex:1;min-width:0;display:flex;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.rv-li-dir{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg-muted);}
+.rv-li-name{flex:none;white-space:nowrap}
+.rv-li-counts{flex:none;font-size:.72rem;white-space:nowrap}
+.rv-tick{flex:none;width:1em;color:var(--diff-add-fg)}
+.rv-status{flex:none;display:inline-block;width:1.2em;text-align:center;font:600 .72rem ui-monospace,SFMono-Regular,Menlo,monospace;border-radius:3px;border:1px solid currentColor;line-height:1.3}
+.rv-status.st-added,.rv-status.st-untracked{color:var(--diff-add-fg)}
+.rv-status.st-deleted{color:var(--diff-del-fg)}
+.rv-status.st-modified,.rv-status.st-unknown{color:var(--color-warning)}
+.rv-status.st-renamed{color:var(--accent)}
+.rv-empty{padding:2rem 0;font-size:.9rem}
+.rv-note{padding:.45rem .75rem;font-size:.8rem;color:var(--fg-muted)}
+.rv-err{color:var(--err-fg)}
+
+/* one file: a sticky header and its diff */
+.rv-file{margin:0 0 1rem;border:1px solid var(--stroke);border-radius:8px;background:var(--bg)}
+.rv-sentinel{height:0}
+.rv-fhead{position:sticky;top:var(--rv-bar-h,3.2rem);z-index:3;display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;padding:.35rem .6rem;
+  background:var(--panel);border-bottom:1px solid var(--stroke);border-radius:8px 8px 0 0;font-size:.8rem}
+.rv-file.collapsed .rv-fhead{border-bottom:0;border-radius:8px}
+.rv-fpath{min-width:0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
+.rv-old{color:var(--fg-muted)}
+.rv-counts{white-space:nowrap;font-size:.75rem}
+.rv-markers{display:inline-flex;flex-wrap:wrap;gap:.3rem}
+.rv-marker{font-size:.7rem;padding:.05rem .4rem;border:1px dashed var(--stroke);border-radius:999px;color:var(--fg-muted);cursor:help}
+.rv-viewed{display:inline-flex;align-items:center;gap:.25rem;font-size:.75rem;color:var(--fg-muted);cursor:pointer}
+.rv-file.viewed .rv-fpath{color:var(--fg-muted)}
+.rv-byturn{display:flex;flex-wrap:wrap;gap:.35rem;align-items:center;padding:.45rem .6rem;font-size:.75rem;border-bottom:1px solid var(--stroke)}
+.rv-edit+.rv-edit{border-top:1px solid var(--stroke)}
+.rv-ehead{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;padding:.3rem .6rem;font-size:.75rem;background:color-mix(in srgb,var(--panel) 60%,transparent)}
+.rv-elabel{font-weight:600}
+
+/* the diff: fixed line height (a file's height is rows × 20 px), numbers and signs from CSS (never selected) */
+.diff-body{font:12px/20px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--fg)}
+.diff-hunk-head{position:relative;display:flex;align-items:center;background:color-mix(in srgb,var(--accent) 8%,transparent);border-top:1px solid var(--stroke)}
+.diff-hunk:first-child .diff-hunk-head{border-top:0}
+.diff-hunk-btn{font:inherit;color:var(--fg-muted);background:none;border:0;padding:0 .75rem;height:24px;cursor:pointer;text-align:left}
+.diff-hunk-btn:hover{color:var(--fg)}
+.diff-hunk-menu{position:absolute;left:.5rem;top:100%;z-index:4;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--stroke);border-radius:6px;box-shadow:0 6px 18px rgba(0,0,0,.3);padding:.2rem}
+.diff-hunk-menu[hidden]{display:none}
+.diff-menu-item{font:12px/1.4 system-ui,sans-serif;text-align:left;color:var(--fg);background:none;border:0;border-radius:4px;padding:.35rem .7rem;cursor:pointer;min-width:9rem}
+.diff-menu-item:hover{background:rgba(127,127,127,.12)}
+.diff-menu-item.copied{color:var(--diff-add-fg)}
+.diff-scroll{overflow-x:auto;scrollbar-width:thin;scrollbar-color:var(--scroll-thumb) transparent}
+.diff-table{border-collapse:collapse;border-spacing:0;table-layout:fixed;min-width:100%;width:max-content;margin:0;border:0}
+.diff-table.split{width:100%;table-layout:fixed}
+.diff-table col.cn{width:3.6em}
+.diff-table td{padding:0;border:0;height:20px;vertical-align:top}
+.diff-table .dn{color:var(--diff-gutter);text-align:right;padding:0 .5em 0 .3em;user-select:none;-webkit-user-select:none}
+.diff-table .dn::before{content:attr(data-n)}
+.diff-table .dc{white-space:pre;padding:0 1em 0 1.4em;position:relative}
+.diff-table.split .dc{white-space:pre-wrap;overflow-wrap:anywhere}
+.diff-table .dc::before{position:absolute;left:.4em;color:var(--fg-muted);user-select:none;-webkit-user-select:none}
+.diff-table .dc[data-s="+"]::before{content:'+';color:var(--diff-add-fg)}
+.diff-table .dc[data-s="-"]::before{content:'−';color:var(--diff-del-fg)}
+.diff-table :is(.dc,.dn)[data-s="+"]{background:var(--diff-add-bg)}
+.diff-table :is(.dc,.dn)[data-s="-"]{background:var(--diff-del-bg)}
+.diff-table.split .dc.empty{background:color-mix(in srgb,var(--panel) 70%,transparent)}
+.diff-table .dc[data-s="+"] mark.wd{background:var(--diff-add-word);color:inherit;border-radius:2px}
+.diff-table .dc[data-s="-"] mark.wd{background:var(--diff-del-word);color:inherit;border-radius:2px}
+.diff-table mark.wd{padding:0;margin:0}
+/* light theme: github's token colours lose contrast on the tinted rows; changed lines take darker ones (4.5:1 on the word marks too) */
+[data-theme="light"] .diff-table .dc:is([data-s="+"],[data-s="-"]) :is(.hljs-doctag,.hljs-keyword,.hljs-template-tag,.hljs-template-variable,.hljs-type,.hljs-variable.language_){color:#a40e26}
+[data-theme="light"] .diff-table .dc:is([data-s="+"],[data-s="-"]) :is(.hljs-attr,.hljs-attribute,.hljs-literal,.hljs-meta,.hljs-number,.hljs-operator,.hljs-variable,.hljs-selector-attr,.hljs-selector-class,.hljs-selector-id,.hljs-section){color:#0550ae}
+[data-theme="light"] .diff-table .dc:is([data-s="+"],[data-s="-"]) :is(.hljs-built_in,.hljs-symbol){color:#953800}
+[data-theme="light"] .diff-table .dc:is([data-s="+"],[data-s="-"]) :is(.hljs-comment,.hljs-code,.hljs-formula){color:#57606a}
+[data-theme="light"] .diff-table .dc:is([data-s="+"],[data-s="-"]) :is(.hljs-name,.hljs-quote,.hljs-selector-tag,.hljs-selector-pseudo){color:#116329}
+.diff-table .dnote td{color:var(--fg-muted);font-style:italic;padding-left:7.6em;user-select:none;-webkit-user-select:none}
+.diff-table .sr-only{user-select:none;-webkit-user-select:none}
+/* a selection in the split view stays on its side */
+.diff-body[data-sel="r"] .dl-l,.diff-body[data-sel="l"] .dl-r{user-select:none;-webkit-user-select:none}
+.diff-gap{display:flex;align-items:center;gap:.5rem;padding:0 .75rem;height:26px;color:var(--fg-muted);background:color-mix(in srgb,var(--panel) 70%,transparent);border-top:1px solid var(--stroke);border-bottom:1px solid var(--stroke)}
+.diff-gap-text{flex:1}
+.diff-gap-btn{font:inherit;font-size:11px;color:var(--fg-muted);background:none;border:1px solid var(--stroke);border-radius:4px;padding:0 .45rem;cursor:pointer;line-height:18px}
+.diff-gap-btn:hover{color:var(--fg)}
+.diff-more{display:block;width:100%;font:inherit;color:var(--link);background:none;border:0;border-top:1px solid var(--stroke);padding:.35rem;cursor:pointer}
+
+
+/* ---- entry points in the conversation (U4): the turn summary, edit calls' counts and inline diffs, the files panel, the header */
+.turn-changes{margin:1rem 0 .4rem;padding:.45rem .6rem;border:1px solid var(--stroke);border-radius:8px;background:color-mix(in srgb,var(--panel) 70%,transparent);font-size:.82rem}
+.tc-open{display:flex;align-items:baseline;gap:.5rem;width:100%;padding:.15rem .2rem;border:0;border-radius:6px;background:none;color:var(--fg);font:inherit;font-weight:600;text-align:left;cursor:pointer}
+.tc-open:hover{background:rgba(127,127,127,.1)}
+.tc-icon{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--fg-muted)}
+.tc-edits{font-weight:400;font-size:.75rem;color:var(--fg-muted)}
+.tc-files{display:flex;flex-wrap:wrap;gap:.3rem;list-style:none;margin:.3rem 0 0;padding:0 0 0 1.4rem}
+.tc-path{max-width:100%;padding:.1rem .45rem;border:1px solid var(--stroke);border-radius:6px;background:none;color:var(--link);font:.75rem ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere;text-align:left;cursor:pointer}
+.tc-path:hover{background:rgba(127,127,127,.1)}
+.tc-more{color:var(--fg-muted);font-family:inherit}
+:is(.turn-changes,.call-counts,.tool-group .call-counts) .add{color:var(--diff-add-fg)}
+:is(.turn-changes,.call-counts) .del{color:var(--diff-del-fg)}
+.call-counts{font:.78em ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap}
+details.tool-group>summary .call-counts{margin-left:.6em}
+.inline-diff{margin:.3em 0;border:1px solid var(--stroke);border-radius:6px;overflow:hidden;background:var(--bg)}
+.inline-diff>.call-loading{padding:.4em .6em}
+.inline-markers{display:flex;flex-wrap:wrap;gap:.3rem;padding:.3rem .5rem;border-bottom:1px solid var(--stroke)}
+.inline-markers .rv-marker{font-size:.7rem;padding:.05rem .4rem;border:1px dashed var(--stroke);border-radius:999px;color:var(--fg-muted)}
+.inline-foot{display:flex;align-items:center;justify-content:flex-end;gap:.2rem;padding:.25rem .5rem;border-top:1px solid var(--stroke);font-size:.75rem;color:var(--fg-muted)}
+.call-review{font:inherit;font-size:.75rem;color:var(--link);background:none;border:0;padding:.1rem .2rem;cursor:pointer;text-decoration:underline}
+details.call-raw{margin:.3em 0 0}
+details.call-raw>summary{cursor:pointer;font-size:.72rem;color:var(--fg-muted);padding:.15em 0}
+.fp-row{display:flex;align-items:flex-start;gap:.25rem}
+.fp-row .fp-file{flex:1;min-width:0}
+.fp-diff{flex:none;margin-top:.3rem;padding:.1rem .5rem;border:1px solid var(--stroke);border-radius:6px;background:none;color:var(--fg-muted);font:inherit;font-size:.72rem;cursor:pointer}
+.fp-diff:hover{color:var(--fg);background:rgba(127,127,127,.1)}
+.fp-review{display:block;margin:0 .8rem .3rem;padding:.25rem .6rem;border:1px solid var(--stroke);border-radius:6px;background:none;color:var(--link);font:inherit;font-size:.75rem;cursor:pointer}
+.fp-review:hover{background:rgba(127,127,127,.1)}
+.review-btn{font:600 1rem ui-monospace,SFMono-Regular,Menlo,monospace}
+.fv-switch{flex:none}
+:is(.tc-open,.tc-path,.call-review,.fp-diff,.fp-review):focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+
+@media (prefers-reduced-motion:reduce){.review-view{scroll-behavior:auto}}
+
+/* ---- phone (review/phone/ReviewPhone.tsx, U3): two screens under the header, the list and one file, with the composer
+   hidden and the ask banner kept (over the review, at the bottom). Every control is at least 40 px high. */
+body.layout-phone.review-open .composer,body.layout-phone.review-open .new-pill{display:none}
+body.layout-phone.review-open .ask-banner{bottom:0}
+.review-phone{display:flex;flex-direction:column;padding:0;overflow:hidden}
+.review-phone[hidden]{display:none}
+.rvp-screen{flex:1;min-height:0;display:flex;flex-direction:column}
+.rvp-screen[hidden]{display:none}
+.rvp-bar{flex:none;position:relative;z-index:5;background:var(--bg);border-bottom:1px solid var(--stroke);padding:.25rem .6rem .35rem}
+.rvp-row{display:flex;align-items:center;gap:.4rem;min-height:44px}
+.rvp-back,.rvp-more{flex:none;font:inherit;font-size:.85rem;color:var(--link);background:none;border:0;border-radius:6px;padding:0 .5rem;cursor:pointer}
+.rvp-more{color:var(--fg);font-size:1.2rem;min-width:44px;margin-left:auto}
+.rvp-path{flex:1;min-width:0;margin:0;font:600 .8rem/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.rvp-path:focus{outline:none}
+.rvp-scopes{display:flex;overflow-x:auto;scrollbar-width:none;max-width:100%;padding:.2rem 0}
+.rvp-scopes::-webkit-scrollbar{display:none}
+.rvp-scopes .rv-seg-btn{flex:none;white-space:nowrap}
+.rvp-totals{font-size:.8rem;padding:.15rem 0}
+.rvp-menu{position:absolute;right:.5rem;top:calc(100% - .2rem);z-index:7;display:flex;flex-direction:column;min-width:13rem;padding:.25rem;
+  background:var(--panel);border:1px solid var(--stroke);border-radius:10px;box-shadow:0 10px 28px rgba(0,0,0,.4)}
+.rvp-menu button{font:inherit;font-size:.9rem;text-align:left;color:var(--fg);background:none;border:0;border-radius:6px;padding:0 .8rem;cursor:pointer}
+.rvp-menu button:disabled{opacity:.45}
+.rvp-scroll{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+.rvp-file{padding-bottom:40vh} /* the last hunk can still come to the top (reading it, keeping a place) */
+.rvp-fhead{display:flex;flex-wrap:wrap;align-items:center;gap:.45rem;padding:.45rem .6rem;font-size:.8rem;border-bottom:1px solid var(--stroke);background:var(--panel)}
+.rvp-pager{flex:none;display:flex;align-items:center;gap:.3rem;padding:.25rem .5rem max(.25rem,env(safe-area-inset-bottom));background:var(--panel);border-top:1px solid var(--stroke)}
+.rvp-pager button{font:inherit;font-size:.85rem;color:var(--fg);background:none;border:1px solid var(--stroke);border-radius:8px;padding:0 .7rem;min-width:44px;cursor:pointer}
+.rvp-pager button:disabled{opacity:.4;cursor:default}
+.rvp-pos{font-size:.85rem;color:var(--fg-muted);min-width:3.5em;text-align:center;font-variant-numeric:tabular-nums}
+.review-phone .rv-list ul{padding:0}
+.review-phone .rv-li{min-height:48px;padding:.35rem .7rem;border-bottom:1px solid var(--stroke);border-radius:0;font-size:.82rem}
+.review-phone .rv-li-path{flex-wrap:wrap;overflow-wrap:anywhere;display:block;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.review-phone .rv-li-dir{white-space:normal;overflow:visible}
+.review-phone .rv-li-name{white-space:normal}
+.review-phone .rv-empty{padding:1.5rem .8rem}
+/* every control 40 px or more (U14), the hunk menus' copy actions included */
+.review-phone :is(button,.rv-li){min-height:40px}
+.review-phone .diff-hunk-head{min-height:40px}
+.review-phone .diff-hunk-btn{height:auto;min-height:40px;flex:1}
+.review-phone .diff-gap{height:auto;min-height:40px;flex-wrap:wrap}
+.review-phone .diff-gap-btn{min-width:40px}
+.review-phone .rv-byturn{padding:.35rem .6rem}
+/* wrapped lines (the default): the diff never scrolls sideways, so the whole surface takes swipes */
+.review-phone.wrap .diff-table{width:100%;min-width:0}
+.review-phone.wrap .diff-table .dc{white-space:pre-wrap;overflow-wrap:anywhere}
+.review-phone.wrap .diff-table td{height:auto;min-height:20px}
+/* moving between files: a short slide, none with reduced motion */
+.rvp-fbody[data-slide="next"]{animation:rvp-in-next .18s ease-out}
+.rvp-fbody[data-slide="prev"]{animation:rvp-in-prev .18s ease-out}
+@keyframes rvp-in-next{from{transform:translateX(24px);opacity:.4}to{transform:none;opacity:1}}
+@keyframes rvp-in-prev{from{transform:translateX(-24px);opacity:.4}to{transform:none;opacity:1}}
+@media (prefers-reduced-motion:reduce){.rvp-fbody[data-slide]{animation:none}.files-panel{transition:none}}

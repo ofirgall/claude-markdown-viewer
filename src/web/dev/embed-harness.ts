@@ -62,6 +62,13 @@ function turnMd(k: number): string {
   return [para(k, 0), '```ts\nconst answer = 42\n```', k === 4 ? mermaid : para(k, 1), para(k, 2), para(k, 3)].join('\n\n')
 }
 const N = 6
+// the review (change-review 12.1): with `fake.review` set before mount, the daemon serves changes (protocol minor 3) and
+// the last turn holds one Edit call of src/app.ts (no scrolling toward turn 4's diagram, whose engine is not the review's), its change record (a blob) and the turn's changes answer
+const REVIEW_PATH = '/w/repo/src/app.ts'
+const CHANGE_REF = 'c'.repeat(40)
+const reviewHunks = [{ oldStart: 1, oldLines: 4, newStart: 1, newLines: 5, lines: [' const a = 1', '-const b = 2', '+const b = 3', '+const c = 4', ' const d = 5', ' export { a, b, d }'] }]
+const editChange = { v: 1, call: 'ed1', tool: 'Edit', path: REVIEW_PATH, status: 'modified', hunks: reviewHunks, add: 2, del: 1, located: true }
+const turnChanges = (n: number) => ({ n, rev: 1, files: n === N ? [{ path: REVIEW_PATH, status: 'modified', add: 2, del: 1, net: { path: REVIEW_PATH, status: 'modified', add: 2, del: 1, hunks: reviewHunks, expandable: false }, edits: [{ call: 'ed1', tool: 'Edit', status: 'modified', add: 2, del: 1, located: true, hunks: reviewHunks }] }] : [] })
 // the session controls (composer-controls): off unless a test sets `fake.controls`; `fake.noRoutes` answers 404 for commands and paths
 const ctlState = (over: Record<string, unknown> = {}) => ({
   rev: 1, status: 'idle', turn: false,
@@ -74,6 +81,8 @@ const ctlState = (over: Record<string, unknown> = {}) => ({
 })
 const fake = {
   protocol: { major: 1, minor: 0 } as { major: number; minor: number } | undefined,
+  /** serve the change routes (sets the protocol's minor to 3 at mount) */
+  review: false,
   controls: undefined as undefined | { available: boolean; state?: unknown },
   ctlState,
   noRoutes: false,
@@ -109,11 +118,11 @@ const fake = {
   index() {
     return {
       id: 'embed-1', seq: 10, title: 'Embedded conversation', meta: { title: 'Embedded conversation', id: 'embed-1', workspace: '/w/repo', branch: 'main', repoUrl: null, pr: null },
-      options: {}, turnCount: N, files: [],
+      options: {}, turnCount: N, files: fake.review ? [{ path: REVIEW_PATH, turns: [N], edits: 1, isMarkdown: false }] : [],
       turns: Array.from({ length: N }, (_, i) => ({ n: i + 1, rev: 1, sealed: true, prompt: `Prompt of turn ${i + 1}`, failed: false, counts: { code: 1, diagrams: i + 1 === 4 ? 1 : 0 }, items: 1, ...(fake.turnImage && i + 1 === N ? { attachments: 1 } : {}) })),
       prompt: { reachable: true, ops: { read: 'plugin', fill: 'plugin', submit: 'plugin', steer: null } },
       asks: [] as unknown[],
-      ...(fake.protocol ? { protocol: fake.protocol } : {}),
+      ...(fake.review ? { protocol: { major: 1, minor: 3 } } : fake.protocol ? { protocol: fake.protocol } : {}),
       ...(fake.controls ? { controls: fake.controls } : {}),
     }
   },
@@ -178,7 +187,10 @@ const transport = {
     if (t) {
       const n = Number(t[1])
       const atts = fake.turnImage && n === N ? { attachments: [{ id: TURN_IMAGE, name: 'photo.png', kind: 'image', mediaType: 'image/png', size: 1000 }] } : {}
-      return json({ n, rev: 1, sealed: true, prompt: `Prompt of turn ${n}`, failed: false, items: [{ kind: 'text', md: turnMd(n) }], ...atts })
+      const edit = fake.review && n === N
+        ? [{ kind: 'tools', calls: [{ id: 'ed1', name: 'Edit', label: `Edit — ${REVIEW_PATH}`, status: 'done', inRef: 'd'.repeat(40), outRef: 'e'.repeat(40), inBytes: 10, outBytes: 10, change: { ref: CHANGE_REF, add: 2, del: 1 } }] }]
+        : []
+      return json({ n, rev: 1, sealed: true, prompt: `Prompt of turn ${n}`, failed: false, items: [{ kind: 'text', md: turnMd(n) }, ...edit], ...atts })
     }
     const a = /^attachments\/([0-9a-f]{32})$/.exec(path)
     if (a) {
@@ -187,6 +199,12 @@ const transport = {
       return b ? new Response(b, { status: 200, headers: { 'content-type': b.type || 'application/octet-stream' } }) : new Response('', { status: 404 })
     }
     if (path === 'draft') return json({ text: '', rev: 0 })
+    if (fake.review) {
+      if (path === `blob/${CHANGE_REF}`) return json(editChange)
+      const ch = /^changes\/t\/(\d+)/.exec(path)
+      if (ch) return json(turnChanges(Number(ch[1])))
+      if (path.startsWith('git?')) return json({ unavailable: 'not-a-repo', message: 'The workspace is not a git repository.' })
+    }
     return new Response('', { status: 404 })
   },
   events(_path: string, on: (t: string, d: string, id?: string) => void, onState: (s: string) => void) {

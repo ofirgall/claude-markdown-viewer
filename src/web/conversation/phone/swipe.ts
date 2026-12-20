@@ -6,14 +6,19 @@ import { overlayOpen, openFile, turnsOpen } from '../ui'
 import { formOpen } from '../asks/state'
 import { controlsOpen } from '../controls/state'
 import { listOpen } from '../complete/state'
+import { reviewOpen } from '../review/state'
 
-const MIN_DX = 60
-const MAX_MS = 700
+/** A swipe: at least this far sideways, this quick, and mostly horizontal (also the review's, review/phone/swipe.ts). */
+export const MIN_DX = 60
+export const MAX_MS = 700
+export const isSwipe = (dx: number, dy: number, ms: number): boolean => ms <= MAX_MS && Math.abs(dx) >= MIN_DX && Math.abs(dx) >= 1.6 * Math.abs(dy)
 
-/** True when a horizontal gesture starting at `el` belongs to a diagram, a code block (and its copy button), a table, a field, or anything else that scrolls sideways. */
-export function startsInScroller(el: Element | null, stop: Element | null = null): boolean {
+const OWNERS = '.mermaid-block, .code-wrap, pre, table, input, textarea, select, .ctl-pop, .cl-list, .composer, .composer-tray, .att-viewer'
+
+/** True when a horizontal gesture starting at `el` belongs to a diagram, a code block (and its copy button), a table, a field, or anything else that scrolls sideways. `owners`: the elements that always keep their gestures. */
+export function startsInScroller(el: Element | null, stop: Element | null = null, owners = OWNERS): boolean {
   for (let e = el; e && e !== stop && e !== document.body; e = e.parentElement) {
-    if (e.matches('.mermaid-block, .code-wrap, pre, table, input, textarea, select, .ctl-pop, .cl-list, .composer, .composer-tray, .att-viewer')) return true
+    if (e.matches(owners)) return true
     if (e.scrollWidth > e.clientWidth + 1) {
       const ox = getComputedStyle(e).overflowX
       if (ox === 'auto' || ox === 'scroll') return true
@@ -30,7 +35,7 @@ export function installSwipe(): () => void {
     if (e.touches.length !== 1) return
     const t = e.target as Element | null
     const content = document.getElementById('content')
-    if (!t || !content || !content.contains(t) || startsInScroller(t, content)) return
+    if (reviewOpen() || !t || !content || !content.contains(t) || startsInScroller(t, content)) return
     start = { x: e.touches[0]!.clientX, y: e.touches[0]!.clientY, t: e.timeStamp }
   }
   const onEnd = (e: TouchEvent) => {
@@ -38,10 +43,11 @@ export function installSwipe(): () => void {
     start = null
     if (!s || e.changedTouches.length !== 1 || e.touches.length) return
     // a sheet (picker, confirmation) or the autocomplete list owns its gestures (composer-controls U13)
-    if (overlayOpen() || openFile() || formOpen() || turnsOpen() || controlsOpen() || listOpen()) return
+    // the review owns its own swipes (between files, review/phone/swipe.ts): none changes the conversation's turn
+    if (overlayOpen() || openFile() || reviewOpen() || formOpen() || turnsOpen() || controlsOpen() || listOpen()) return
     const c = e.changedTouches[0]!
     const dx = c.clientX - s.x, dy = c.clientY - s.y
-    if (e.timeStamp - s.t > MAX_MS || Math.abs(dx) < MIN_DX || Math.abs(dx) < 1.6 * Math.abs(dy)) return
+    if (!isSwipe(dx, dy, e.timeStamp - s.t)) return
     if (dx > 0) prevTurn()
     else nextTurn()
   }

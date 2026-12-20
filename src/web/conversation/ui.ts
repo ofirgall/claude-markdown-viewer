@@ -47,9 +47,14 @@ export const embedded = (): boolean => embeddedFlag
 export const setEmbedded = (v: boolean): void => { embeddedFlag = v }
 export const setAppRoot = (el: HTMLElement | undefined): void => { rootEl = el }
 
+const resetFns: (() => void)[] = []
+/** Register state of a module of its own (the review's store) to be cleared by `resetUi`. */
+export const onResetUi = (fn: () => void): void => { resetFns.push(fn) }
+
 /** Back to a fresh page's state (the embed is mounted and unmounted many times in one document). */
 export function resetUi(): void {
   batch(() => {
+    for (const f of resetFns) f()
     setTurnsOpen(false); setToolsOpen(false); setOverlayOpen(false); setFilesPinned(false); setSearchOpen(false)
     setFollowSignal(true); setCurrentTurn(0); setTurnCount(0); setNewCount(0); setOpenFile(null)
     setToolOpenOverride(reconcile({}))

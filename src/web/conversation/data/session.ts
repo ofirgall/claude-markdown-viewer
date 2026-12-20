@@ -3,7 +3,7 @@
 import { batch, createEffect, createRoot, type Accessor } from 'solid-js'
 import { createStore, produce, reconcile } from 'solid-js/store'
 import type { Item, SessionIndex, SseEvents, Turn } from '../../../shared/model'
-import type { Ask, AskDone } from '../../../shared/ask-protocol'
+import type { Ask, AskDone, Protocol } from '../../../shared/ask-protocol'
 import type { QueueEnded, QueuedSend } from '../../../shared/queue-protocol'
 import type { ControlsView, PublicControlsState } from '../../../shared/controls-protocol'
 import { mergeAnswerState, mergeControls } from './controls'
@@ -31,6 +31,8 @@ export interface SessionState {
   queued: QueuedSend[]
   /** the session's controls (composer-controls): from the index and `controls` events, the newer `rev` kept; null until known (an older daemon never sends them) */
   controls: ControlsView | null
+  /** the daemon's data protocol, from the fetched index (the index events carry none, so it is kept apart); null until known or from a daemon that names none */
+  protocol: Protocol | null
 }
 
 export interface Session {
@@ -50,6 +52,8 @@ export interface Session {
   onAskDone(fn: (e: AskDone) => void): () => void
   /** Called once for each queued send that ended (entered, dropped or failed). Replays are not repeated. */
   onQueueEnded(fn: (e: QueueEnded) => void): () => void
+  /** Called when the session's workspace may have changed (the `worktree` hint: an edit or Bash call completed; change-review D9). */
+  onWorktree(fn: () => void): () => void
   /** Called on every live/turn update. `added` is the number of new messages and tool calls it brought
    * (a new turn counts its prompt too); 0 for in-place changes such as a call finishing. */
   onActivity(fn: (e: { n: number; live: boolean; added: number }) => void): void
@@ -73,7 +77,7 @@ export interface SessionOptions {
 export function createSession(id: string, opts: SessionOptions = {}): Session {
   const transport = opts.transport ?? sameOrigin(id)
   const maxConcurrent = opts.maxConcurrent ?? 6
-  const [state, setState] = createStore<SessionState>({ index: null, status: 'connecting', turns: {}, prompt: null, asks: [], queued: [], controls: null })
+  const [state, setState] = createStore<SessionState>({ index: null, status: 'connecting', turns: {}, prompt: null, asks: [], queued: [], controls: null, protocol: null })
   const styleFns: (() => void)[] = []
   const fileFns = new Set<(e: { path: string; hash: string }) => void>()
   const draftFns: ((e: SseEvents['draft']) => void)[] = []
@@ -81,6 +85,7 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
   const queueEndedFns = new Set<(e: QueueEnded) => void>()
   const endedSends = new Set<string>() // an `ended` replayed on reconnect is not told twice
   const closedAsks = new Set<string>() // an `ask` replayed after its `ask-done` must not reopen it
+  const worktreeFns = new Set<() => void>()
   const activityFns: ((e: { n: number; live: boolean; added: number }) => void)[] = []
   let sse: SseClient | undefined
   let closed = false
@@ -173,6 +178,7 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
   }
   const applyIndex = (full: SessionIndex) => {
     const { prompt, asks, queued, controls, ...idx } = full
+    if (full.protocol) setState('protocol', { ...full.protocol })
     if (controls) applyControls(controls)
     if (queued) setState('queued', reconcile(queued, { key: 'id' }))
     if (asks) for (const a of asks) applyAsk(a)
@@ -259,6 +265,7 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
           'ask-done': applyAskDone,
           queue: applyQueue,
           controls: applyControls,
+          worktree: () => worktreeFns.forEach(f => f()),
         },
       })
     } catch (e) {
@@ -289,6 +296,7 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
     onDraft: fn => void draftFns.push(fn),
     onAskDone(fn) { askDoneFns.add(fn); return () => void askDoneFns.delete(fn) },
     onQueueEnded(fn) { queueEndedFns.add(fn); return () => void queueEndedFns.delete(fn) },
+    onWorktree(fn) { worktreeFns.add(fn); return () => void worktreeFns.delete(fn) },
     onActivity: fn => void activityFns.push(fn),
     applyControlsState(st) {
       const next = mergeAnswerState(state.controls, st)

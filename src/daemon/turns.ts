@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 import type { Attachment, Call, Item, Turn } from '../shared/model.ts'
 import { parse as parseBlock } from '../shared/attachment-block.ts'
 import type { SessionMessage, ToolResultSummary, ToolUseSummary } from '../shared/messages.ts'
-import { editPath } from './files.ts'
+import { EDIT_TOOLS, editPath } from './files.ts'
+import { extractChange, type Extracted } from './changes.ts'
 
 export const sha1 = (s: string) => createHash('sha1').update(s).digest('hex')
 
@@ -65,6 +66,8 @@ export interface BuiltTurn {
   blobs: Map<string, string>
   /** the file of each successful edit call, in order */
   editPaths: string[]
+  /** snapshot texts (change-review D4) the turn's changes name, by hash */
+  snaps: Map<string, string>
   /** hash of what the turn shows: changes when prompt, text or any call changes */
   hash: string
 }
@@ -104,8 +107,18 @@ export function splitPrompt(cleaned: string, scope?: AttachmentScope): { prompt:
   return b ? { prompt: b.text, attachments: b.attachments } : { prompt: cleaned }
 }
 
+/**
+ * What extracting an edit call's change gave, per call, so a re-push of the live turn only processes new or changed calls.
+ * `prev` is what the last build kept; `next` collects what this build used (so entries of calls that are gone drop out).
+ */
+export interface ExtractMemo {
+  prev: ReadonlyMap<string, MemoEntry>
+  next: Map<string, MemoEntry>
+}
+export interface MemoEntry { ex: Extracted | undefined; json?: string; ref?: string }
+
 /** Model one turn (rev 0, unsealed: the caller stamps those) from its messages. */
-export function buildTurn(n: number, messages: readonly SessionMessage[], scope?: AttachmentScope): BuiltTurn {
+export function buildTurn(n: number, messages: readonly SessionMessage[], scope?: AttachmentScope, memo?: ExtractMemo): BuiltTurn {
   const results = new Map<string, ToolResultSummary>()
   for (const m of messages) for (const r of m.toolResults ?? []) results.set(r.tool_use_id, r)
 
@@ -114,7 +127,9 @@ export function buildTurn(n: number, messages: readonly SessionMessage[], scope?
   const items: Item[] = []
   const blobs = new Map<string, string>()
   const editPaths: string[] = []
+  const snaps = new Map<string, string>()
   let failed = false
+  let recorded = false
 
   // a Read of one of this turn's attachments is named by the attachment, not its storage path (U13)
   const attachmentRead = (t: ToolUseSummary): Attachment | undefined => {
@@ -135,6 +150,26 @@ export function buildTurn(n: number, messages: readonly SessionMessage[], scope?
     for (const t of m.toolUses ?? []) {
       const call = buildCall(t, results.get(t.tool_use_id), blobs)
       const att = attachmentRead(t)
+      if (EDIT_TOOLS.has(t.tool)) {
+        recorded = true
+        // a successful edit call's change is a blob; the call carries its ref and counts (change-review D2)
+        const result = t.result ?? results.get(t.tool_use_id)?.result
+        const key = call.status === 'done' ? `${t.tool_use_id}:${sha1(JSON.stringify([t.tool, t.input ?? {}, result ?? null]))}` : undefined
+        let m = key !== undefined ? memo?.prev.get(key) : undefined
+        if (key !== undefined && !m) {
+          const ex = extractChange(t.tool, t.input ?? {}, result, t.tool_use_id)
+          const json = ex && JSON.stringify(ex.change)
+          m = { ex, ...(json !== undefined ? { json, ref: sha1(json) } : {}) }
+        }
+        if (key !== undefined && m) memo?.next.set(key, m)
+        const ex = m?.ex
+        if (ex && m?.json !== undefined && m.ref !== undefined) {
+          const { json, ref } = m
+          blobs.set(ref, json)
+          for (const [h, text] of ex.snaps) snaps.set(h, text)
+          call.change = { ref, add: ex.change.add, del: ex.change.del }
+        }
+      }
       if (att) { call.attachment = att.id; call.label = `${t.tool} — ${oneLine(att.name, 80)}` }
       const last = items.at(-1)
       if (last?.kind === 'tools') last.calls.push(call)
@@ -148,9 +183,10 @@ export function buildTurn(n: number, messages: readonly SessionMessage[], scope?
   })
 
   return {
-    turn: { n, rev: 0, sealed: false, prompt, ...(attachments ? { attachments } : {}), items, failed },
+    turn: { n, rev: 0, sealed: false, prompt, ...(attachments ? { attachments } : {}), items, failed, ...(recorded ? { recorded: true as const } : {}) },
     blobs,
     editPaths,
+    snaps,
     // unchanged for a prompt without attachments, so existing sessions keep their hashes
     hash: sha1(JSON.stringify(attachments ? [prompt, items, attachments] : [prompt, items])),
   }

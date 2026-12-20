@@ -17,6 +17,9 @@ import { PROTOCOL } from '../shared/ask-protocol.ts'
 import { BridgeError } from './bridge-error.ts'
 import { IMMUTABLE, etagOf, reply } from './compress.ts'
 import { SseHub, frame } from './sse.ts'
+import { registerChanges } from './changes-routes.ts'
+import { registerGit } from './git-routes.ts'
+import type { GitOptions } from './git.ts'
 import { registerDocs, type DocRegistry } from './docs.ts'
 import { search, parseKinds } from './search.ts'
 import { isSessionId, type SessionStore } from './store.ts'
@@ -85,6 +88,10 @@ export interface RouteOptions {
   styleMs?: number
   /** how often the edited Markdown files of sessions with open pages are checked for changes; default 400 */
   fileMs?: number
+  /** git runner options (tests: a stub binary, short timeouts) */
+  git?: GitOptions
+  /** minimum ms between `worktree` hints per session (default 1000) */
+  worktreeMs?: number
   /** the document registry file; default docs.json beside the run dir */
   docsFile?: string
   /** enables the draft and submit routes, the `draft` event and `prompt` on the index; none: no composer */
@@ -158,6 +165,19 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
   }
   const lastWorking = new Map<string, boolean>() // what pages were last told, to catch a flip the index signature misses
 
+  // `worktree` hint (change-review D9): at most one per interval per session, leading and trailing. Not buffered: a reconnect refetches anyway.
+  const hintAt = new Map<string, { last: number; timer?: NodeJS.Timeout }>()
+  const hintMs = o.worktreeMs ?? 1000
+  function worktreeHint(id: string, seq: number) {
+    const st = hintAt.get(id) ?? { last: -Infinity }
+    hintAt.set(id, st)
+    const fire = () => { st.last = Date.now(); st.timer = undefined; hub.broadcast(id, 'worktree', {}, seq) }
+    if (st.timer) return
+    const wait = st.last + hintMs - Date.now()
+    if (wait <= 0) fire()
+    else { st.timer = setTimeout(fire, wait); st.timer.unref?.() }
+  }
+
   async function emitChanges(id: string, seq: number, ch: ChangeSummary) {
     const idx = await store.index(id)
     if (!idx) return
@@ -177,6 +197,7 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
       if (turn && !turn.sealed) hub.emit(id, seq, 'live', { n: turn.n, rev: turn.rev, fromItem: ch.live.fromItem, items: turn.items.slice(ch.live.fromItem) })
     }
     if (styleChanged) hub.emit(id, seq, 'style', {})
+    if (ch.touched) worktreeHint(id, seq)
   }
 
   d.sock.post('/ingest', async ({ req, res }) => {
@@ -437,6 +458,9 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
     await reply(req, res, { type: 'application/json', body, cache: rev === undefined ? 'no-cache' : IMMUTABLE, etag: `"${t.rev}"` })
   })
 
+  registerChanges(d, { store })
+  registerGit(d, { store, rootOf: paths.rootOf, git: o.git })
+
   d.tcp.get(new RegExp(`^/api/s/${SID}/blob/([0-9a-f]{40})$`), async ({ req, res, url, match }) => {
     const blob = await store.blob(match![1]!, match![2]!)
     if (!blob) return notFound(res)
@@ -558,6 +582,6 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
       const hash = crypto.createHash('sha1').update(content).digest('hex')
       hub.broadcast(session, 'file', { path: p, hash })
     },
-    close() { clearInterval(timer); clearInterval(fileTimer); clearInterval(sweepTimer); docs.close(); hub.close() },
+    close() { for (const h of hintAt.values()) clearTimeout(h.timer); clearInterval(timer); clearInterval(fileTimer); clearInterval(sweepTimer); docs.close(); hub.close() },
   }
 }

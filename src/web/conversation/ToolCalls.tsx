@@ -3,7 +3,9 @@ import type { Attachment, Call } from '../../shared/model'
 import { fetchBlob, type BlobText } from './data/blobs'
 import { useTransport } from './data/transport'
 import { Md } from './Md'
+import { EDIT_TOOLS } from './files'
 import { isToolOpen, setToolOpen } from './ui'
+import { InlineDiff, type InlineCtx } from './review/InlineDiff'
 
 const kb = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`)
 
@@ -49,40 +51,69 @@ function BlobPart(p: { session: string; title: string; hash: string; lang: strin
 /** The attachment a call reads (U13): the daemon marks a Read of one of its turn's attachments. */
 const readOf = (c: Call, atts: Attachment[] | undefined) => (c.attachment ? atts?.find(a => a.id === c.attachment) : undefined)
 
-function CallRow(p: { session: string; call: Call; attachments?: Attachment[] }) {
+/** `+12 −3` (a call's or a group's edit counts) */
+function Counts(p: { add: number; del: number; testid: string }) {
+  return (
+    <span class="call-counts" data-testid={p.testid} aria-label={`${p.add} added, ${p.del} removed`}>
+      <span class="add">+{p.add.toLocaleString('en-US')}</span> <span class="del">−{p.del.toLocaleString('en-US')}</span>
+    </span>
+  )
+}
+
+/** An edit call that changed a file opens to its diff (change-review U4): done, an edit tool, and the daemon serves changes. */
+const opensToDiff = (c: Call, review: InlineCtx | undefined) => !!review && c.status === 'done' && EDIT_TOOLS.has(c.name)
+
+function CallRow(p: { session: string; call: Call; attachments?: Attachment[]; review?: InlineCtx }) {
   const key = () => `c:${p.call.id}`
   const open = () => isToolOpen(key())
+  const [raw, setRaw] = createSignal(false)
   let el!: HTMLDetailsElement
+  let rawEl!: HTMLDetailsElement
+  const io = () => (
+    <>
+      <BlobPart session={p.session} title="Input" hash={p.call.inRef} lang="json" />
+      <Switch>
+        <Match when={p.call.outRef}>{ref => <BlobPart session={p.session} title="Output" hash={ref()} lang="text" />}</Match>
+        <Match when={p.call.status === 'running'}><div class="call-loading" data-testid="call-running">Running…</div></Match>
+      </Switch>
+    </>
+  )
   return (
     <details
       ref={el}
       class={`tool-call call-${p.call.status}`}
       data-testid="tool-call"
+      data-call={p.call.id}
       open={open()}
       onToggle={() => setToolOpen(key(), el.open)}
     >
       <summary>
         <b>{p.call.name}</b>{' '}
+        {/* the counts come before the label, which an ellipsis may cut */}
+        <Show when={p.review && p.call.status === 'done' && p.call.change}>{ch => <><Counts add={ch().add} del={ch().del} testid="call-counts" />{' '}</>}</Show>
         <Show when={readOf(p.call, p.attachments)} fallback={<span class="call-label">{p.call.label.startsWith(p.call.name) ? p.call.label.slice(p.call.name.length) : p.call.label}</span>}>
           {a => <><span class="call-label" data-testid="call-att-name">{a().name}</span><span class="call-att" data-testid="call-att">attachment</span></>}
         </Show>
         <Show when={p.call.status !== 'done'}><span class="call-status">{p.call.status}</span></Show>
       </summary>
       <Show when={open()}>
-        <div class="call-body">
-          <BlobPart session={p.session} title="Input" hash={p.call.inRef} lang="json" />
-          <Switch>
-            <Match when={p.call.outRef}>{ref => <BlobPart session={p.session} title="Output" hash={ref()} lang="text" />}</Match>
-            <Match when={p.call.status === 'running'}><div class="call-loading" data-testid="call-running">Running…</div></Match>
-          </Switch>
-        </div>
+        <Show when={opensToDiff(p.call, p.review)} fallback={<div class="call-body">{io()}</div>}>
+          <div class="call-body">
+            <InlineDiff session={p.session} call={p.call} ctx={p.review!} />
+            {/* the raw input and output stay one step further inside (conversation-view "Tool calls") */}
+            <details ref={rawEl} class="call-raw" data-testid="call-raw" onToggle={() => setRaw(rawEl.open)}>
+              <summary>Raw input and output</summary>
+              <Show when={raw()}>{io()}</Show>
+            </details>
+          </div>
+        </Show>
       </Show>
     </details>
   )
 }
 
 /** Consecutive tool calls folded into one group: count, tool names, failures and the running call in the summary. */
-export function ToolGroup(p: { session: string; calls: Call[]; attachments?: Attachment[] }) {
+export function ToolGroup(p: { session: string; calls: Call[]; attachments?: Attachment[]; review?: InlineCtx }) {
   const key = () => `g:${p.calls[0]?.id ?? ''}`
   const open = () => isToolOpen(key())
   const names = () => {
@@ -92,6 +123,13 @@ export function ToolGroup(p: { session: string; calls: Call[]; attachments?: Att
   }
   const failed = () => p.calls.filter(c => c.status === 'failed').length
   const running = () => p.calls.findLast(c => c.status === 'running')
+  /** the group's edit counts (the sum of its calls'), when any call carries one */
+  const counts = () => {
+    if (!p.review) return null
+    let add = 0, del = 0, any = false
+    for (const c of p.calls) if (c.change && c.status === 'done') { add += c.change.add; del += c.change.del; any = true }
+    return any ? { add, del } : null
+  }
   let el!: HTMLDetailsElement
   return (
     <details ref={el} class="tool-group" classList={{ 'has-failed': failed() > 0, 'has-running': !!running() }} data-testid="tool-group" open={open()} onToggle={() => setToolOpen(key(), el.open)}>
@@ -99,10 +137,11 @@ export function ToolGroup(p: { session: string; calls: Call[]; attachments?: Att
         <span class="tg-count">{p.calls.length} tool call{p.calls.length === 1 ? '' : 's'}</span>: {names()}
         <Show when={failed() > 0}><span class="tg-failed" data-testid="tg-failed"> · {failed()} failed</span></Show>
         <Show when={running()}>{c => <span class="tg-running" data-testid="tg-running"> · running: {full(c())}</span>}</Show>
+        <Show when={counts()}>{n => <Counts add={n().add} del={n().del} testid="tg-counts" />}</Show>
       </summary>
       <Show when={open()}>
         <div class="tool-calls">
-          <For each={p.calls}>{c => <CallRow session={p.session} call={c} attachments={p.attachments} />}</For>
+          <For each={p.calls}>{c => <CallRow session={p.session} call={c} attachments={p.attachments} review={p.review} />}</For>
         </div>
       </Show>
     </details>

@@ -6,7 +6,7 @@ import { createContext, useContext } from 'solid-js'
 export type TransportState = 'connecting' | 'live' | 'offline'
 
 /** The events the daemon names on /events (daemon/sse.ts, shared/model.ts SseEvents). EventSource has no wildcard, so a transport that uses it needs the list. */
-export const SSE_NAMES = ['version', 'index', 'turn', 'live', 'file', 'style', 'draft', 'prompt', 'ask', 'ask-done', 'queue', 'controls'] as const
+export const SSE_NAMES = ['version', 'index', 'turn', 'live', 'file', 'style', 'draft', 'prompt', 'ask', 'ask-done', 'queue', 'controls', 'worktree'] as const
 
 export interface Transport {
   fetch(path: string, init?: RequestInit): Promise<Response>

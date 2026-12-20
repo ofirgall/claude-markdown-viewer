@@ -8,11 +8,17 @@
       /* the host application's own styles: the embed's CSS must not change them */
       body { margin: 0; background: rgb(18, 52, 86); font-family: serif }
       header#host-header { padding: 4px 8px; background: rgb(1, 2, 3); color: white; position: static }
+      /* a host table and button (outside the mount element): the embed's review styles tables, buttons and marks of its own only */
+      #host-table { border-collapse: separate; border-spacing: 3px; width: 200px; font-size: 13px }
+      #host-table td { padding: 7px; color: rgb(10, 20, 30) }
+      #host-button { padding: 5px 9px; font-size: 13px }
     </style>
   </head>
   <body>
     <div id="host"></div>
     <header id="host-header">Host application</header>
+    <table id="host-table"><tr><td>host cell</td><td><mark>marked</mark></td></tr></table>
+    <button id="host-button" type="button">Host button</button>
     <script type="module" src="./embed-harness.ts"></script>
   </body>
 </html>

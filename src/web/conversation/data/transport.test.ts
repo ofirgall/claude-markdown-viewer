@@ -47,6 +47,7 @@ describe('sameOrigin events', () => {
     const es = FakeES.last
     expect(es.url).toBe('/api/s/s1/events?since=7')
     expect([...es.listeners.keys()].sort()).toEqual([...SSE_NAMES].sort())
+    expect(SSE_NAMES).toContain('worktree')
     es.onopen!()
     es.emit('turn', '{"n":1,"rev":2}', '8')
     es.emit('version', '{"assets":"x"}')

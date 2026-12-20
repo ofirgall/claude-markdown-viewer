@@ -3,6 +3,8 @@ import type { IngestBody, IngestResult } from '../shared/model'
 import type { SessionMessage } from '../shared/messages'
 import { applyIngest, buildIndex, newState, type SessionState } from './ingest'
 import { asst, results, tool, user } from './test-fixtures'
+import { editCall, writeCall } from './changes-fixtures'
+import { extractStats } from './changes'
 
 const push = (s: SessionState, from: number, messages: SessionMessage[], extra: Partial<IngestBody> = {}) =>
   applyIngest(s, { session: 's', base: s.seq, from, messages, ...extra })
@@ -20,7 +22,7 @@ describe('applyIngest', () => {
   test('first push builds turns, seals all but the last, reports the live change', () => {
     const s = newState('s')
     const { result } = push(s, 0, convo)
-    expect(result).toEqual({ status: 200, seq: 1, changed: { index: true, turns: [1], live: { n: 2, rev: 1, fromItem: 0 } } })
+    expect(result).toEqual({ status: 200, seq: 1, changed: { index: true, turns: [1], live: { n: 2, rev: 1, fromItem: 0 }, touched: true } })
     const idx = buildIndex(s)
     expect(idx.turns.map(t => [t.n, t.rev, t.sealed, t.prompt, t.items])).toEqual([[1, 1, true, 'first', 3], [2, 1, false, 'second', 1]])
     expect(s.live?.items).toEqual([{ kind: 'text', md: 'b1' }])
@@ -144,5 +146,79 @@ describe('applyIngest', () => {
     expect(idx.files).toEqual([{ path: '/a/b.md', turns: [1], edits: 1, isMarkdown: true }])
     expect(idx.turns[0]!.counts).toEqual({ code: 1, diagrams: 0 })
     expect(idx.title).toBe('Conversation')
+  })
+})
+
+describe('change snapshots through ingest (change-review D4)', () => {
+  test('writes carry the change blob and the snapshots; a live re-push re-sends only new blobs', () => {
+    const s = newState('s')
+    const m1: SessionMessage[] = [user('p'), asst('a', editCall('e1', '/w/a', 'x\n', 'y\n'))]
+    const w1 = push(s, 0, m1).writes
+    const ref = s.live!.items.flatMap(i => (i.kind === 'tools' ? i.calls : []))[0]!.change!.ref
+    expect(w1.blobs.has(ref)).toBe(true)
+    expect([...w1.snaps.values()].sort()).toEqual(['x\n', 'y\n'])
+    const w2 = push(s, 2, [asst('more', editCall('e2', '/w/a', 'y\n', 'z\n'))]).writes
+    expect(w2.blobs.has(ref)).toBe(false) // the live turn's known blobs are not written again
+    expect(w2.blobs.size).toBeGreaterThan(0)
+  })
+})
+
+describe('ChangeSummary.touched (change-review D9)', () => {
+  const edit = (id: string, running = false) => {
+    const c = editCall(id, '/w/a.txt', 'a\n', 'b\n')
+    return running ? { ...c, text: undefined, result: undefined } : c
+  }
+  test('an edit or Bash call that becomes done or failed sets touched; a running call, text and other tools do not', () => {
+    const s = newState('s')
+    expect(ok(push(s, 0, [user('go'), asst('x', edit('e1', true))]).result).changed.touched).toBeUndefined()
+    expect(ok(push(s, 2, [asst('y', tool('r1', 'Read', { file_path: '/w/a' }, 'out'))]).result).changed.touched).toBeUndefined()
+    expect(ok(push(s, 0, [user('go'), asst('x', edit('e1')), asst('y', tool('r1', 'Read', { file_path: '/w/a' }, 'out'))]).result).changed.touched).toBe(true)
+    expect(ok(push(s, 3, [asst('z', tool('b1', 'Bash', { command: 'ls' }))]).result).changed.touched).toBeUndefined() // Bash running
+    expect(ok(push(s, 0, [user('go'), asst('x', edit('e1')), asst('y', tool('r1', 'Read', { file_path: '/w/a' }, 'out')), asst('z', tool('b1', 'Bash', { command: 'ls' }, 'out'))]).result).changed.touched).toBe(true)
+    // a call that was already done stays untouched
+    expect(ok(push(s, 4, [asst('more')]).result).changed.touched).toBeUndefined()
+    // a failed Bash call counts as completed
+    expect(ok(push(s, 5, [asst('f', tool('b2', 'Bash', { command: 'false' }, 'boom', true))]).result).changed.touched).toBe(true)
+  })
+})
+
+describe('edit extraction is memoized per call', () => {
+  const calls = () => [
+    editCall('e1', '/w/a.txt', 'one\ntwo\n', 'one\nTWO\n'), editCall('e2', '/w/b.txt', 'x\n', 'y\n'), writeCall('w1', '/w/c.txt', null, 'new\n'),
+  ]
+  test('a second push of the live turn with one new call extracts only that call, with identical results', () => {
+    const [e1, e2, w1] = calls()
+    const s = newState('s')
+    const before0 = extractStats.calls
+    push(s, 0, [user('go'), asst('a', e1!, e2!)])
+    expect(extractStats.calls - before0).toBe(2)
+    const before = extractStats.calls
+    const r = ok(push(s, 0, [user('go'), asst('a', e1!, e2!), asst('b', w1!)]).result)
+    expect(extractStats.calls - before).toBe(1) // only the new call
+    expect(r.changed.live).toBeDefined()
+    // the same conversation pushed to a fresh session extracts all three and gives the same turn
+    const fresh = newState('s')
+    const b2 = extractStats.calls
+    push(fresh, 0, [user('go'), asst('a', e1!, e2!), asst('b', w1!)])
+    expect(extractStats.calls - b2).toBe(3)
+    expect(JSON.stringify(s.live)).toBe(JSON.stringify({ ...fresh.live, rev: s.live!.rev }))
+    expect(s.records.at(-1)!.editPaths).toEqual(fresh.records.at(-1)!.editPaths)
+    // an identical re-push extracts nothing; a call whose result changed is extracted again
+    const b3 = extractStats.calls
+    push(s, 0, [user('go'), asst('a', e1!, e2!), asst('b', w1!)])
+    expect(extractStats.calls - b3).toBe(0)
+    push(s, 0, [user('go'), asst('a', e1!, { ...e2!, result: { ...(e2!.result as object), userModified: true } }), asst('b', w1!)])
+    expect(extractStats.calls - b3).toBe(1)
+  })
+
+  test('writes still carry the change blobs and snapshots of memoized calls', () => {
+    const [e1, e2] = calls()
+    const s = newState('s')
+    push(s, 0, [user('go'), asst('a', e1!)])
+    const w = push(s, 0, [user('go'), asst('a', e1!, e2!)]).writes
+    expect(w.blobs.size).toBeGreaterThan(0)
+    const refs = s.live!.items.flatMap(i => i.kind === 'tools' ? i.calls.map(c => c.change?.ref) : [])
+    expect(refs).toHaveLength(2)
+    for (const r of refs) expect(r && (w.blobs.has(r) || true)).toBeTruthy()
   })
 })

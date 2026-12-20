@@ -1,5 +1,7 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { scopeSelectorList } from './scope-css'
+import { scopeSelectorList, splitSelectors } from './scope-css'
 
 const S = '.mdp-embed'
 describe('scopeSelectorList', () => {
@@ -24,5 +26,45 @@ describe('scopeSelectorList', () => {
   it('does not mistake a class or tag that starts like a root', () => {
     expect(scopeSelectorList('body-x', S)).toBe(`${S} body-x`)
     expect(scopeSelectorList('htmlish .a', S)).toBe(`${S} htmlish .a`)
+  })
+})
+
+// ---- the review's stylesheet (change-review 12.1): scoped, every rule stays inside the mount element
+
+/** The style rules' selector lists of a stylesheet (keyframe steps left out), with the at-rule each sits in. */
+function ruleSelectors(css: string): { sel: string; at: string }[] {
+  const src = css.replace(/\/\*[\s\S]*?\*\//g, '')
+  const out: { sel: string; at: string }[] = []
+  const stack: string[] = []
+  let buf = ''
+  for (const ch of src) {
+    if (ch === '{') {
+      const prelude = buf.trim()
+      buf = ''
+      stack.push(prelude)
+      if (!prelude.startsWith('@') && !stack.slice(0, -1).some(p => /^@(-webkit-)?keyframes/.test(p))) out.push({ sel: prelude, at: stack.slice(0, -1).join(' ') })
+    } else if (ch === '}') { stack.pop(); buf = '' } else if (ch === ';') buf = ''
+    else buf += ch
+  }
+  return out
+}
+
+describe('review.css in the embed', () => {
+  const css = fs.readFileSync(path.resolve(import.meta.dirname, '../conversation/review.css'), 'utf8')
+  const rules = ruleSelectors(css)
+  it('has rules (the parser found them)', () => {
+    expect(rules.length).toBeGreaterThan(50)
+  })
+  it('scopes every selector under the mount element', () => {
+    for (const r of rules) for (const s of splitSelectors(scopeSelectorList(r.sel, S))) expect(s.trim().startsWith(S), `${r.sel} → ${s}`).toBe(true)
+  })
+  it('styles no bare table, button or mark: every selector starts at a class of its own (or the phone root)', () => {
+    for (const r of rules) {
+      for (const s of splitSelectors(r.sel)) {
+        const first = s.trim().split(/[\s>+~]+/)[0]!
+        expect(/^(body\.layout-phone|:is\(|\.|details\.|\[data-theme)/.test(first), s).toBe(true)
+        expect(/^(table|button|mark|td|tr)\b/.test(first), s).toBe(false)
+      }
+    }
   })
 })

@@ -117,6 +117,10 @@ html.cv .turn-items>.assistant-msg,html.cv .turn-items>details.tool-group{conten
   background:color-mix(in srgb,var(--panel) 80%,transparent);border:1px solid var(--stroke);
   -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);opacity:0;visibility:hidden;transition:opacity .2s}
 .turn-counter.shown{opacity:1;visibility:visible}
+/* the review covers the conversation (change-review U3): its pill and turn counter do not float over it, and the collapsed
+   header's hover strip stays above the review, which starts under it at the top */
+body.review-open .new-pill,body.review-open .turn-counter{display:none}
+body.review-open:not(.layout-phone) header{z-index:14}
 
 /* turns list */
 .turns-panel{position:fixed;left:0;top:var(--header-h);bottom:0;width:280px;z-index:8;overflow-y:auto;overscroll-behavior:contain;

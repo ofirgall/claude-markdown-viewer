@@ -7,6 +7,7 @@ import type { SessionMessage } from '../shared/messages'
 import { SessionStore } from './store'
 import { sha1 } from './turns'
 import { asst, results, tool, user } from './test-fixtures'
+import { editCall, lines, writeCall } from './changes-fixtures'
 
 let root: string
 beforeEach(async () => { root = await mkdtemp(join(tmpdir(), 'mdp-store-')) })
@@ -103,4 +104,24 @@ test('readEditedMarkdown serves only files in the session edited set', async () 
   expect(await s.readEditedMarkdown('s', md)).toBe('# doc')
   expect(await s.readEditedMarkdown('s', other)).toBeUndefined()
   expect(await s.readEditedMarkdown('nope', md)).toBeUndefined()
+})
+
+test('snapshots: one file per distinct content, shared by consecutive edits; none for the empty file or one over 1 MB; never served as a blob', async () => {
+  const s = new SessionStore({ root })
+  const A = 'one\ntwo\n', B = 'one\nTWO\n', C = 'one\nTWO\nthree\n'
+  const big = lines(120_000)
+  const r = await s.ingest({
+    session: 's1', base: 0, from: 0,
+    messages: [user('p'), asst('', editCall('e1', '/w/a', A, B), editCall('e2', '/w/a', B, C), writeCall('e3', '/w/new', null, 'x\n'), editCall('e4', '/w/big', big, big.replace('line 9\n', 'nine\n')))],
+  })
+  expect(seqOf(r)).toBe(1)
+  const files = await readdir(join(root, 's1', 'snap'))
+  expect(files.sort()).toEqual([sha1(A), sha1(B), sha1(C), sha1('x\n')].sort().map(h => `${h}.gz`))
+  expect(await s.snap('s1', sha1(B))).toBe(B)
+  expect(await s.snap('s1', sha1(''))).toBe('') // the empty file
+  expect(await s.snap('s1', sha1('never stored'))).toBeUndefined()
+  expect(await s.snap('s1', '../../state')).toBeUndefined()
+  expect(await s.blob('s1', sha1(B))).toBeUndefined()
+  // a restarted store reads them back
+  expect(await new SessionStore({ root }).snap('s1', sha1(C))).toBe(C)
 })

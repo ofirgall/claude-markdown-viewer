@@ -5,10 +5,10 @@ import { fileURLToPath } from "node:url";
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import http from "node:http";
 import crypto, { createHash, randomBytes } from "node:crypto";
-import net from "node:net";
+import net$1 from "node:net";
 import os, { homedir, tmpdir } from "node:os";
 import { access, chmod, mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
-import zlib from "node:zlib";
+import zlib, { gunzip, gzip as gzip$1 } from "node:zlib";
 import { promisify } from "node:util";
 // src/daemon/http.ts
 /**
@@ -169,7 +169,7 @@ function createTcpServer(router, token, getPort, log) {
 /** Does something answer on this Unix socket? */
 function probe(sockPath, timeoutMs = 1e3) {
 	return new Promise((resolve) => {
-		const c = net.connect(sockPath);
+		const c = net$1.connect(sockPath);
 		const done = (ok) => {
 			c.destroy();
 			resolve(ok);
@@ -281,7 +281,7 @@ async function acquire(server, sockPath) {
 // src/shared/ask-protocol.ts
 var PROTOCOL$1 = {
 	major: 1,
-	minor: 2
+	minor: 3
 };
 var ASK_KINDS = [
 	"question",
@@ -700,6 +700,1427 @@ function parse$1(text, sessionsRoot, sid) {
 		attachments
 	};
 }
+// node_modules/diff/libesm/diff/base.js
+var Diff = class {
+	diff(oldStr, newStr, options = {}) {
+		let callback;
+		if (typeof options === "function") {
+			callback = options;
+			options = {};
+		} else if ("callback" in options) callback = options.callback;
+		const oldString = this.castInput(oldStr, options);
+		const newString = this.castInput(newStr, options);
+		const oldTokens = this.removeEmpty(this.tokenize(oldString, options));
+		const newTokens = this.removeEmpty(this.tokenize(newString, options));
+		return this.diffWithOptionsObj(oldTokens, newTokens, options, callback);
+	}
+	diffWithOptionsObj(oldTokens, newTokens, options, callback) {
+		var _a;
+		const done = (value) => {
+			value = this.postProcess(value, options);
+			if (callback) {
+				setTimeout(function() {
+					callback(value);
+				}, 0);
+				return;
+			} else return value;
+		};
+		const newLen = newTokens.length, oldLen = oldTokens.length;
+		let editLength = 1;
+		let maxEditLength = newLen + oldLen;
+		if (options.maxEditLength != null) maxEditLength = Math.min(maxEditLength, options.maxEditLength);
+		const maxExecutionTime = (_a = options.timeout) !== null && _a !== void 0 ? _a : 1e400;
+		const abortAfterTimestamp = Date.now() + maxExecutionTime;
+		const bestPath = [{
+			oldPos: -1,
+			lastComponent: void 0
+		}];
+		let newPos = this.extractCommon(bestPath[0], newTokens, oldTokens, 0, options);
+		if (bestPath[0].oldPos + 1 >= oldLen && newPos + 1 >= newLen) return done(this.buildValues(bestPath[0].lastComponent, newTokens, oldTokens));
+		let minDiagonalToConsider = -1e400, maxDiagonalToConsider = 1e400;
+		const execEditLength = () => {
+			for (let diagonalPath = Math.max(minDiagonalToConsider, -editLength); diagonalPath <= Math.min(maxDiagonalToConsider, editLength); diagonalPath += 2) {
+				let basePath;
+				const removePath = bestPath[diagonalPath - 1], addPath = bestPath[diagonalPath + 1];
+				if (removePath) bestPath[diagonalPath - 1] = void 0;
+				let canAdd = false;
+				if (addPath) {
+					const addPathNewPos = addPath.oldPos - diagonalPath;
+					canAdd = addPath && 0 <= addPathNewPos && addPathNewPos < newLen;
+				}
+				const canRemove = removePath && removePath.oldPos + 1 < oldLen;
+				if (!canAdd && !canRemove) {
+					bestPath[diagonalPath] = void 0;
+					continue;
+				}
+				if (!canRemove || canAdd && removePath.oldPos < addPath.oldPos) basePath = this.addToPath(addPath, true, false, 0, options);
+				else basePath = this.addToPath(removePath, false, true, 1, options);
+				newPos = this.extractCommon(basePath, newTokens, oldTokens, diagonalPath, options);
+				if (basePath.oldPos + 1 >= oldLen && newPos + 1 >= newLen) return done(this.buildValues(basePath.lastComponent, newTokens, oldTokens)) || true;
+				else {
+					bestPath[diagonalPath] = basePath;
+					if (basePath.oldPos + 1 >= oldLen) maxDiagonalToConsider = Math.min(maxDiagonalToConsider, diagonalPath - 1);
+					if (newPos + 1 >= newLen) minDiagonalToConsider = Math.max(minDiagonalToConsider, diagonalPath + 1);
+				}
+			}
+			editLength++;
+		};
+		if (callback) (function exec() {
+			setTimeout(function() {
+				if (editLength > maxEditLength || Date.now() > abortAfterTimestamp) return callback(void 0);
+				if (!execEditLength()) exec();
+			}, 0);
+		})();
+		else while (editLength <= maxEditLength && Date.now() <= abortAfterTimestamp) {
+			const ret = execEditLength();
+			if (ret) return ret;
+		}
+	}
+	addToPath(path, added, removed, oldPosInc, options) {
+		const last = path.lastComponent;
+		if (last && !options.oneChangePerToken && last.added === added && last.removed === removed) return {
+			oldPos: path.oldPos + oldPosInc,
+			lastComponent: {
+				count: last.count + 1,
+				added,
+				removed,
+				previousComponent: last.previousComponent
+			}
+		};
+		else return {
+			oldPos: path.oldPos + oldPosInc,
+			lastComponent: {
+				count: 1,
+				added,
+				removed,
+				previousComponent: last
+			}
+		};
+	}
+	extractCommon(basePath, newTokens, oldTokens, diagonalPath, options) {
+		const newLen = newTokens.length, oldLen = oldTokens.length;
+		let oldPos = basePath.oldPos, newPos = oldPos - diagonalPath, commonCount = 0;
+		while (newPos + 1 < newLen && oldPos + 1 < oldLen && this.equals(oldTokens[oldPos + 1], newTokens[newPos + 1], options)) {
+			newPos++;
+			oldPos++;
+			commonCount++;
+			if (options.oneChangePerToken) basePath.lastComponent = {
+				count: 1,
+				previousComponent: basePath.lastComponent,
+				added: false,
+				removed: false
+			};
+		}
+		if (commonCount && !options.oneChangePerToken) basePath.lastComponent = {
+			count: commonCount,
+			previousComponent: basePath.lastComponent,
+			added: false,
+			removed: false
+		};
+		basePath.oldPos = oldPos;
+		return newPos;
+	}
+	equals(left, right, options) {
+		if (options.comparator) return options.comparator(left, right);
+		else return left === right || !!options.ignoreCase && left.toLowerCase() === right.toLowerCase();
+	}
+	removeEmpty(array) {
+		const ret = [];
+		for (let i = 0; i < array.length; i++) if (array[i]) ret.push(array[i]);
+		return ret;
+	}
+	castInput(value, options) {
+		return value;
+	}
+	tokenize(value, options) {
+		return Array.from(value);
+	}
+	join(chars) {
+		return chars.join("");
+	}
+	postProcess(changeObjects, options) {
+		return changeObjects;
+	}
+	get useLongestToken() {
+		return false;
+	}
+	buildValues(lastComponent, newTokens, oldTokens) {
+		const components = [];
+		let nextComponent;
+		while (lastComponent) {
+			components.push(lastComponent);
+			nextComponent = lastComponent.previousComponent;
+			delete lastComponent.previousComponent;
+			lastComponent = nextComponent;
+		}
+		components.reverse();
+		const componentLen = components.length;
+		let componentPos = 0, newPos = 0, oldPos = 0;
+		for (; componentPos < componentLen; componentPos++) {
+			const component = components[componentPos];
+			if (!component.removed) {
+				if (!component.added && this.useLongestToken) {
+					let value = newTokens.slice(newPos, newPos + component.count);
+					value = value.map(function(value, i) {
+						const oldValue = oldTokens[oldPos + i];
+						return oldValue.length > value.length ? oldValue : value;
+					});
+					component.value = this.join(value);
+				} else component.value = this.join(newTokens.slice(newPos, newPos + component.count));
+				newPos += component.count;
+				if (!component.added) oldPos += component.count;
+			} else {
+				component.value = this.join(oldTokens.slice(oldPos, oldPos + component.count));
+				oldPos += component.count;
+			}
+		}
+		return components;
+	}
+};
+// node_modules/diff/libesm/diff/character.js
+var CharacterDiff = class extends Diff {};
+new CharacterDiff();
+// node_modules/diff/libesm/util/string.js
+function longestCommonPrefix(str1, str2) {
+	let i = 0;
+	for (; i < str1.length && i < str2.length; i++) if (str1[i] != str2[i]) return str1.slice(0, i);
+	return str1.slice(0, i);
+}
+function longestCommonSuffix(str1, str2) {
+	let i;
+	if (!str1 || !str2 || str1[str1.length - 1] != str2[str2.length - 1]) return "";
+	for (i = 0; i < str1.length && i < str2.length; i++) if (str1[str1.length - (i + 1)] != str2[str2.length - (i + 1)]) return str1.slice(-i);
+	return str1.slice(-i);
+}
+function replacePrefix(string, oldPrefix, newPrefix) {
+	if (string.slice(0, oldPrefix.length) != oldPrefix) throw Error(`string ${JSON.stringify(string)} doesn't start with prefix ${JSON.stringify(oldPrefix)}; this is a bug`);
+	return newPrefix + string.slice(oldPrefix.length);
+}
+function replaceSuffix(string, oldSuffix, newSuffix) {
+	if (!oldSuffix) return string + newSuffix;
+	if (string.slice(-oldSuffix.length) != oldSuffix) throw Error(`string ${JSON.stringify(string)} doesn't end with suffix ${JSON.stringify(oldSuffix)}; this is a bug`);
+	return string.slice(0, -oldSuffix.length) + newSuffix;
+}
+function removePrefix(string, oldPrefix) {
+	return replacePrefix(string, oldPrefix, "");
+}
+function removeSuffix(string, oldSuffix) {
+	return replaceSuffix(string, oldSuffix, "");
+}
+function maximumOverlap(string1, string2) {
+	return string2.slice(0, overlapCount(string1, string2));
+}
+function overlapCount(a, b) {
+	let startA = 0;
+	if (a.length > b.length) startA = a.length - b.length;
+	let endB = b.length;
+	if (a.length < b.length) endB = a.length;
+	const map = Array(endB);
+	let k = 0;
+	map[0] = 0;
+	for (let j = 1; j < endB; j++) {
+		if (b[j] == b[k]) map[j] = map[k];
+		else map[j] = k;
+		while (k > 0 && b[j] != b[k]) k = map[k];
+		if (b[j] == b[k]) k++;
+	}
+	k = 0;
+	for (let i = startA; i < a.length; i++) {
+		while (k > 0 && a[i] != b[k]) k = map[k];
+		if (a[i] == b[k]) k++;
+	}
+	return k;
+}
+/**
+* Returns true if the string consistently uses Windows line endings.
+*/
+function hasOnlyWinLineEndings(string) {
+	return string.includes("\r\n") && !string.startsWith("\n") && !string.match(/[^\r]\n/);
+}
+/**
+* Returns true if the string consistently uses Unix line endings.
+*/
+function hasOnlyUnixLineEndings(string) {
+	return !string.includes("\r\n") && string.includes("\n");
+}
+/**
+* Split a string into segments using a word segmenter, merging consecutive
+* segments if they are both whitespace segments. Whitespace segments can
+* appear adjacent to one another for two reasons:
+* - newlines always get their own segment
+* - where a diacritic is attached to a whitespace character in the text, the
+*   segment ends after the diacritic, so e.g. " \u0300 " becomes two segments.
+* This function therefore runs the segmenter's .segment() method and then
+* merges consecutive segments of whitespace into a single part.
+*/
+function segment(string, segmenter) {
+	const parts = [];
+	for (const segmentObj of Array.from(segmenter.segment(string))) {
+		const segment = segmentObj.segment;
+		if (parts.length && /\s/.test(parts[parts.length - 1]) && /\s/.test(segment)) parts[parts.length - 1] += segment;
+		else parts.push(segment);
+	}
+	return parts;
+}
+function trailingWs(string, segmenter) {
+	if (segmenter) return leadingAndTrailingWs(string, segmenter)[1];
+	let i;
+	for (i = string.length - 1; i >= 0; i--) if (!string[i].match(/\s/)) break;
+	return string.substring(i + 1);
+}
+function leadingWs(string, segmenter) {
+	if (segmenter) return leadingAndTrailingWs(string, segmenter)[0];
+	const match = string.match(/^\s*/);
+	return match ? match[0] : "";
+}
+function leadingAndTrailingWs(string, segmenter) {
+	if (!segmenter) return [leadingWs(string), trailingWs(string)];
+	if (segmenter.resolvedOptions().granularity != "word") throw new Error("The segmenter passed must have a granularity of \"word\"");
+	const segments = segment(string, segmenter);
+	const firstSeg = segments[0];
+	const lastSeg = segments[segments.length - 1];
+	return [/\s/.test(firstSeg) ? firstSeg : "", /\s/.test(lastSeg) ? lastSeg : ""];
+}
+// node_modules/diff/libesm/diff/word.js
+var extendedWordChars = "a-zA-Z0-9_\\u{AD}\\u{C0}-\\u{D6}\\u{D8}-\\u{F6}\\u{F8}-\\u{2C6}\\u{2C8}-\\u{2D7}\\u{2DE}-\\u{2FF}\\u{1E00}-\\u{1EFF}";
+var tokenizeIncludingWhitespace = new RegExp(`[${extendedWordChars}]+|\\s+|[^${extendedWordChars}]`, "ug");
+var WordDiff = class extends Diff {
+	equals(left, right, options) {
+		if (options.ignoreCase) {
+			left = left.toLowerCase();
+			right = right.toLowerCase();
+		}
+		return left.trim() === right.trim();
+	}
+	tokenize(value, options = {}) {
+		let parts;
+		if (options.intlSegmenter) {
+			const segmenter = options.intlSegmenter;
+			if (segmenter.resolvedOptions().granularity != "word") throw new Error("The segmenter passed must have a granularity of \"word\"");
+			parts = segment(value, segmenter);
+		} else parts = value.match(tokenizeIncludingWhitespace) || [];
+		const tokens = [];
+		let prevPart = null;
+		parts.forEach((part) => {
+			if (/\s/.test(part)) {
+				if (prevPart == null) tokens.push(part);
+				else tokens.push(tokens.pop() + part);
+			} else if (prevPart != null && /\s/.test(prevPart)) {
+				if (tokens[tokens.length - 1] == prevPart) tokens.push(tokens.pop() + part);
+				else tokens.push(prevPart + part);
+			} else tokens.push(part);
+			prevPart = part;
+		});
+		return tokens;
+	}
+	join(tokens) {
+		return tokens.map((token, i) => {
+			if (i == 0) return token;
+			else return token.replace(/^\s+/, "");
+		}).join("");
+	}
+	postProcess(changes, options) {
+		if (!changes || options.oneChangePerToken) return changes;
+		let lastKeep = null;
+		let insertion = null;
+		let deletion = null;
+		changes.forEach((change) => {
+			if (change.added) insertion = change;
+			else if (change.removed) deletion = change;
+			else {
+				if (insertion || deletion) dedupeWhitespaceInChangeObjects(lastKeep, deletion, insertion, change, options.intlSegmenter);
+				lastKeep = change;
+				insertion = null;
+				deletion = null;
+			}
+		});
+		if (insertion || deletion) dedupeWhitespaceInChangeObjects(lastKeep, deletion, insertion, null, options.intlSegmenter);
+		return changes;
+	}
+};
+new WordDiff();
+function dedupeWhitespaceInChangeObjects(startKeep, deletion, insertion, endKeep, segmenter) {
+	if (deletion && insertion) {
+		const [oldWsPrefix, oldWsSuffix] = leadingAndTrailingWs(deletion.value, segmenter);
+		const [newWsPrefix, newWsSuffix] = leadingAndTrailingWs(insertion.value, segmenter);
+		if (startKeep) {
+			const commonWsPrefix = longestCommonPrefix(oldWsPrefix, newWsPrefix);
+			startKeep.value = replaceSuffix(startKeep.value, newWsPrefix, commonWsPrefix);
+			deletion.value = removePrefix(deletion.value, commonWsPrefix);
+			insertion.value = removePrefix(insertion.value, commonWsPrefix);
+		}
+		if (endKeep) {
+			const commonWsSuffix = longestCommonSuffix(oldWsSuffix, newWsSuffix);
+			endKeep.value = replacePrefix(endKeep.value, newWsSuffix, commonWsSuffix);
+			deletion.value = removeSuffix(deletion.value, commonWsSuffix);
+			insertion.value = removeSuffix(insertion.value, commonWsSuffix);
+		}
+	} else if (insertion) {
+		if (startKeep) {
+			const ws = leadingWs(insertion.value, segmenter);
+			insertion.value = insertion.value.substring(ws.length);
+		}
+		if (endKeep) {
+			const ws = leadingWs(endKeep.value, segmenter);
+			endKeep.value = endKeep.value.substring(ws.length);
+		}
+	} else if (startKeep && endKeep) {
+		const newWsFull = leadingWs(endKeep.value, segmenter), [delWsStart, delWsEnd] = leadingAndTrailingWs(deletion.value, segmenter);
+		const newWsStart = longestCommonPrefix(newWsFull, delWsStart);
+		deletion.value = removePrefix(deletion.value, newWsStart);
+		const newWsEnd = longestCommonSuffix(removePrefix(newWsFull, newWsStart), delWsEnd);
+		deletion.value = removeSuffix(deletion.value, newWsEnd);
+		endKeep.value = replacePrefix(endKeep.value, newWsFull, newWsEnd);
+		startKeep.value = replaceSuffix(startKeep.value, newWsFull, newWsFull.slice(0, newWsFull.length - newWsEnd.length));
+	} else if (endKeep) {
+		const endKeepWsPrefix = leadingWs(endKeep.value, segmenter);
+		const overlap = maximumOverlap(trailingWs(deletion.value, segmenter), endKeepWsPrefix);
+		deletion.value = removeSuffix(deletion.value, overlap);
+	} else if (startKeep) {
+		const overlap = maximumOverlap(trailingWs(startKeep.value, segmenter), leadingWs(deletion.value, segmenter));
+		deletion.value = removePrefix(deletion.value, overlap);
+	}
+}
+var WordsWithSpaceDiff = class extends Diff {
+	tokenize(value) {
+		const regex = new RegExp(`(\\r?\\n)|[${extendedWordChars}]+|[^\\S\\n\\r]+|[^${extendedWordChars}]`, "ug");
+		return value.match(regex) || [];
+	}
+};
+new WordsWithSpaceDiff();
+// node_modules/diff/libesm/diff/line.js
+var LineDiff = class extends Diff {
+	constructor() {
+		super(...arguments);
+		this.tokenize = tokenize;
+	}
+	equals(left, right, options) {
+		if (options.ignoreWhitespace) {
+			if (!options.newlineIsToken || !left.includes("\n")) left = left.trim();
+			if (!options.newlineIsToken || !right.includes("\n")) right = right.trim();
+		} else if (options.ignoreNewlineAtEof && !options.newlineIsToken) {
+			if (left.endsWith("\n")) left = left.slice(0, -1);
+			if (right.endsWith("\n")) right = right.slice(0, -1);
+		}
+		return super.equals(left, right, options);
+	}
+};
+var lineDiff = new LineDiff();
+function diffLines(oldStr, newStr, options) {
+	return lineDiff.diff(oldStr, newStr, options);
+}
+function tokenize(value, options) {
+	if (options.stripTrailingCr) value = value.replace(/\r\n/g, "\n");
+	const retLines = [], linesAndNewlines = value.split(/(\n|\r\n)/);
+	if (!linesAndNewlines[linesAndNewlines.length - 1]) linesAndNewlines.pop();
+	for (let i = 0; i < linesAndNewlines.length; i++) {
+		const line = linesAndNewlines[i];
+		if (i % 2 && !options.newlineIsToken) retLines[retLines.length - 1] += line;
+		else retLines.push(line);
+	}
+	return retLines;
+}
+// node_modules/diff/libesm/diff/sentence.js
+function isSentenceEndPunct(char) {
+	return char == "." || char == "!" || char == "?";
+}
+var SentenceDiff = class extends Diff {
+	tokenize(value) {
+		var _a;
+		const result = [];
+		let tokenStartI = 0;
+		for (let i = 0; i < value.length; i++) {
+			if (i == value.length - 1) {
+				result.push(value.slice(tokenStartI));
+				break;
+			}
+			if (isSentenceEndPunct(value[i]) && value[i + 1].match(/\s/)) {
+				result.push(value.slice(tokenStartI, i + 1));
+				i = tokenStartI = i + 1;
+				while ((_a = value[i + 1]) === null || _a === void 0 ? void 0 : _a.match(/\s/)) i++;
+				result.push(value.slice(tokenStartI, i + 1));
+				tokenStartI = i + 1;
+			}
+		}
+		return result;
+	}
+};
+new SentenceDiff();
+// node_modules/diff/libesm/diff/css.js
+var CssDiff = class extends Diff {
+	tokenize(value) {
+		return value.split(/([{}:;,]|\s+)/);
+	}
+};
+new CssDiff();
+// node_modules/diff/libesm/diff/json.js
+var JsonDiff = class extends Diff {
+	constructor() {
+		super(...arguments);
+		this.tokenize = tokenize;
+	}
+	get useLongestToken() {
+		return true;
+	}
+	castInput(value, options) {
+		const { undefinedReplacement, stringifyReplacer = (k, v) => typeof v === "undefined" ? undefinedReplacement : v } = options;
+		return typeof value === "string" ? value : JSON.stringify(canonicalize(value, null, null, stringifyReplacer), null, "  ");
+	}
+	equals(left, right, options) {
+		return super.equals(left.replace(/,([\r\n])/g, "$1"), right.replace(/,([\r\n])/g, "$1"), options);
+	}
+};
+new JsonDiff();
+function canonicalize(obj, stack, replacementStack, replacer, key) {
+	stack = stack || [];
+	replacementStack = replacementStack || [];
+	if (replacer) obj = replacer(key === void 0 ? "" : key, obj);
+	let i = 0;
+	for (; i < stack.length; i += 1) if (stack[i] === obj) return replacementStack[i];
+	let canonicalizedObj;
+	if ("[object Array]" === Object.prototype.toString.call(obj)) {
+		stack.push(obj);
+		canonicalizedObj = new Array(obj.length);
+		replacementStack.push(canonicalizedObj);
+		for (i = 0; i < obj.length; i += 1) canonicalizedObj[i] = canonicalize(obj[i], stack, replacementStack, replacer, String(i));
+		stack.pop();
+		replacementStack.pop();
+		return canonicalizedObj;
+	}
+	if (obj && obj.toJSON) obj = obj.toJSON();
+	if (typeof obj === "object" && obj !== null) {
+		stack.push(obj);
+		canonicalizedObj = {};
+		replacementStack.push(canonicalizedObj);
+		const sortedKeys = [];
+		let key;
+		for (key in obj)
+ /* istanbul ignore else */
+		if (Object.prototype.hasOwnProperty.call(obj, key)) sortedKeys.push(key);
+		sortedKeys.sort();
+		for (i = 0; i < sortedKeys.length; i += 1) {
+			key = sortedKeys[i];
+			canonicalizedObj[key] = canonicalize(obj[key], stack, replacementStack, replacer, key);
+		}
+		stack.pop();
+		replacementStack.pop();
+	} else canonicalizedObj = obj;
+	return canonicalizedObj;
+}
+// node_modules/diff/libesm/diff/array.js
+var ArrayDiff = class extends Diff {
+	tokenize(value) {
+		return value.slice();
+	}
+	join(value) {
+		return value;
+	}
+	removeEmpty(value) {
+		return value;
+	}
+};
+new ArrayDiff();
+// node_modules/diff/libesm/patch/line-endings.js
+function unixToWin(patch) {
+	if (Array.isArray(patch)) return patch.map((p) => unixToWin(p));
+	return Object.assign(Object.assign({}, patch), { hunks: patch.hunks.map((hunk) => Object.assign(Object.assign({}, hunk), { lines: hunk.lines.map((line, i) => {
+		var _a;
+		return line.startsWith("\\") || line.endsWith("\r") || ((_a = hunk.lines[i + 1]) === null || _a === void 0 ? void 0 : _a.startsWith("\\")) ? line : line + "\r";
+	}) })) });
+}
+function winToUnix(patch) {
+	if (Array.isArray(patch)) return patch.map((p) => winToUnix(p));
+	return Object.assign(Object.assign({}, patch), { hunks: patch.hunks.map((hunk) => Object.assign(Object.assign({}, hunk), { lines: hunk.lines.map((line) => line.endsWith("\r") ? line.substring(0, line.length - 1) : line) })) });
+}
+/**
+* Returns true if the patch consistently uses Unix line endings (or only involves one line and has
+* no line endings).
+*/
+function isUnix(patch) {
+	if (!Array.isArray(patch)) patch = [patch];
+	return !patch.some((index) => index.hunks.some((hunk) => hunk.lines.some((line) => !line.startsWith("\\") && line.endsWith("\r"))));
+}
+/**
+* Returns true if the patch uses Windows line endings and only Windows line endings.
+*/
+function isWin(patch) {
+	if (!Array.isArray(patch)) patch = [patch];
+	return patch.some((index) => index.hunks.some((hunk) => hunk.lines.some((line) => line.endsWith("\r")))) && patch.every((index) => index.hunks.every((hunk) => hunk.lines.every((line, i) => {
+		var _a;
+		return line.startsWith("\\") || line.endsWith("\r") || ((_a = hunk.lines[i + 1]) === null || _a === void 0 ? void 0 : _a.startsWith("\\"));
+	})));
+}
+// node_modules/diff/libesm/patch/parse.js
+/**
+* Parses a unified diff format patch into a structured patch object.
+*
+* `parsePatch` has some understanding of Git's particular dialect of unified diff format.
+* When parsing a Git patch, each index in the result may contain additional
+* fields (`isRename`, `isBinary`, etc) not included in the data structure returned by
+* `structuredPatch`; see the `StructuredPatch` interface for a full list.
+*
+* @return a JSON object representation of the patch, suitable for use with the `applyPatch`
+* method. This parses to the same structure returned by `structuredPatch`, except that
+* `oldFileName` and `newFileName` may be `undefined` if the patch doesn't contain enough
+* information to determine them (e.g. a hunk-only patch with no file headers).
+*/
+function parsePatch(uniDiff) {
+	const diffstr = uniDiff.split(/\n/), list = [];
+	let i = 0;
+	function isGitDiffHeader(line) {
+		return /^diff --git /.test(line);
+	}
+	function isDiffHeader(line) {
+		return isGitDiffHeader(line) || /^Index:\s/.test(line) || /^diff(?: -r \w+)+\s/.test(line);
+	}
+	function isFileHeader(line) {
+		return /^(---|\+\+\+)\s/.test(line);
+	}
+	function isHunkHeader(line) {
+		return /^@@\s/.test(line);
+	}
+	function parseIndex() {
+		var _a;
+		const index = {};
+		index.hunks = [];
+		list.push(index);
+		let seenDiffHeader = false;
+		while (i < diffstr.length) {
+			const line = diffstr[i];
+			if (isFileHeader(line) || isHunkHeader(line)) break;
+			if (isGitDiffHeader(line)) {
+				if (seenDiffHeader) return;
+				seenDiffHeader = true;
+				index.isGit = true;
+				const paths = parseGitDiffHeader(line);
+				if (paths) {
+					index.oldFileName = paths.oldFileName;
+					index.newFileName = paths.newFileName;
+				}
+				i++;
+				while (i < diffstr.length) {
+					const extLine = diffstr[i];
+					if (isFileHeader(extLine) || isHunkHeader(extLine) || isDiffHeader(extLine)) break;
+					const renameFromMatch = /^rename from (.*)/.exec(extLine);
+					if (renameFromMatch) {
+						index.oldFileName = "a/" + unquoteIfQuoted(renameFromMatch[1]);
+						index.isRename = true;
+					}
+					const renameToMatch = /^rename to (.*)/.exec(extLine);
+					if (renameToMatch) {
+						index.newFileName = "b/" + unquoteIfQuoted(renameToMatch[1]);
+						index.isRename = true;
+					}
+					const copyFromMatch = /^copy from (.*)/.exec(extLine);
+					if (copyFromMatch) {
+						index.oldFileName = "a/" + unquoteIfQuoted(copyFromMatch[1]);
+						index.isCopy = true;
+					}
+					const copyToMatch = /^copy to (.*)/.exec(extLine);
+					if (copyToMatch) {
+						index.newFileName = "b/" + unquoteIfQuoted(copyToMatch[1]);
+						index.isCopy = true;
+					}
+					const newFileModeMatch = /^new file mode (\d+)/.exec(extLine);
+					if (newFileModeMatch) {
+						index.isCreate = true;
+						index.newMode = newFileModeMatch[1];
+					}
+					const deletedFileModeMatch = /^deleted file mode (\d+)/.exec(extLine);
+					if (deletedFileModeMatch) {
+						index.isDelete = true;
+						index.oldMode = deletedFileModeMatch[1];
+					}
+					const oldModeMatch = /^old mode (\d+)/.exec(extLine);
+					if (oldModeMatch) index.oldMode = oldModeMatch[1];
+					const newModeMatch = /^new mode (\d+)/.exec(extLine);
+					if (newModeMatch) index.newMode = newModeMatch[1];
+					if (/^Binary files /.test(extLine)) index.isBinary = true;
+					i++;
+				}
+				continue;
+			} else if (isDiffHeader(line)) {
+				if (seenDiffHeader) return;
+				seenDiffHeader = true;
+				const headerMatch = /^(?:Index:|diff(?: -r \w+)+)\s+/.exec(line);
+				if (headerMatch) index.index = line.substring(headerMatch[0].length).trim();
+			}
+			i++;
+		}
+		parseFileHeader(index);
+		parseFileHeader(index);
+		if (index.oldFileName === void 0 !== (index.newFileName === void 0)) throw new Error("Missing " + (index.oldFileName !== void 0 ? "\"+++ ...\"" : "\"--- ...\"") + " file header for " + ((_a = index.oldFileName) !== null && _a !== void 0 ? _a : index.newFileName));
+		while (i < diffstr.length) {
+			const line = diffstr[i];
+			if (isDiffHeader(line) || isFileHeader(line) || /^===================================================================/.test(line)) break;
+			else if (isHunkHeader(line)) index.hunks.push(parseHunk());
+			else i++;
+		}
+	}
+	/**
+	* Parses the old and new filenames from a `diff --git` header line.
+	*
+	* The format is:
+	*     diff --git a/<old-path> b/<new-path>
+	*
+	* When filenames contain special characters (including newlines, tabs,
+	* backslashes, or double quotes), Git quotes them with C-style escaping:
+	*     diff --git "a/file\twith\ttabs.txt" "b/file\twith\ttabs.txt"
+	*
+	* When filenames don't contain special characters and the old and new names
+	* are the same, we can unambiguously split on ` b/` by finding where the
+	* two halves (including their a/ and b/ prefixes) yield matching bare names.
+	*
+	* A pathological case exists in which we cannot reliably determine the paths
+	* from the `diff --git` header. This case is when the following are true:
+	* - the old and new file paths differ
+	* - they are both unquoted (i.e. contain no special characters)
+	* - at least one of the underlying file paths includes the substring ` b/`
+	* In this scenario, we do not know which occurrence of ` b/` indicates the
+	* start of the new file path, so the header is inherently ambiguous. We thus
+	* select a possible interpretation arbitrarily and return that.
+	*
+	* Fortunately, this ambiguity should never matter, because in any patch
+	* genuinely output by Git in which this pathological scenario occurs, there
+	* must also be `rename from`/`rename to` or `copy from`/`copy to` extended
+	* headers present below the `diff --git` header. `parseIndex` will parse
+	* THOSE headers, from which we CAN unambiguously determine the filenames,
+	* and will discard the result returned by this function.
+	*
+	* Returns null if the header can't be parsed at all — e.g. a quoted filename
+	* has an unterminated quote, or if the unquoted header doesn't match the
+	* expected `a/... b/...` format. In that case, the caller (parseIndex)
+	* skips setting oldFileName/newFileName from this header, but they may
+	* still be set later from `---`/`+++` lines or `rename from`/`rename to`
+	* extended headers; if none of those are present either, they'll remain
+	* undefined in the output.
+	*/
+	function parseGitDiffHeader(line) {
+		const rest = line.substring(11);
+		if (rest.startsWith("\"")) {
+			const oldPath = parseQuotedFileName(rest);
+			if (oldPath === null) return null;
+			const afterOld = rest.substring(oldPath.rawLength + 1);
+			let newFileName;
+			if (afterOld.startsWith("\"")) {
+				const newPath = parseQuotedFileName(afterOld);
+				if (newPath === null) return null;
+				newFileName = newPath.fileName;
+			} else newFileName = afterOld;
+			return {
+				oldFileName: oldPath.fileName,
+				newFileName
+			};
+		}
+		const quoteIdx = rest.indexOf("\"");
+		if (quoteIdx > 0) {
+			const oldFileName = rest.substring(0, quoteIdx - 1);
+			const newPath = parseQuotedFileName(rest.substring(quoteIdx));
+			if (newPath === null) return null;
+			return {
+				oldFileName,
+				newFileName: newPath.fileName
+			};
+		}
+		if (rest.startsWith("a/")) {
+			const splits = [];
+			let idx = 0;
+			while (true) {
+				idx = rest.indexOf(" b/", idx + 1);
+				if (idx === -1) break;
+				splits.push(idx);
+			}
+			if (splits.length > 0) {
+				const mid = splits[Math.floor(splits.length / 2)];
+				return {
+					oldFileName: rest.substring(0, mid),
+					newFileName: rest.substring(mid + 1)
+				};
+			}
+		}
+		return null;
+	}
+	/**
+	* If `s` starts with a double quote, unquotes it using C-style escape
+	* rules (as used by Git). Otherwise returns `s` as-is.
+	*/
+	function unquoteIfQuoted(s) {
+		if (s.startsWith("\"")) {
+			const parsed = parseQuotedFileName(s);
+			if (parsed) return parsed.fileName;
+		}
+		return s;
+	}
+	/**
+	* Parses a C-style quoted filename as used by Git or GNU `diff -u`.
+	* Returns the unescaped filename and the raw length consumed (including quotes).
+	*/
+	function parseQuotedFileName(s) {
+		if (!s.startsWith("\"")) return null;
+		let result = "";
+		let j = 1;
+		while (j < s.length) {
+			if (s[j] === "\"") return {
+				fileName: result,
+				rawLength: j + 1
+			};
+			if (s[j] === "\\" && j + 1 < s.length) {
+				j++;
+				switch (s[j]) {
+					case "a":
+						result += "\x07";
+						break;
+					case "b":
+						result += "\b";
+						break;
+					case "f":
+						result += "\f";
+						break;
+					case "n":
+						result += "\n";
+						break;
+					case "r":
+						result += "\r";
+						break;
+					case "t":
+						result += "	";
+						break;
+					case "v":
+						result += "\v";
+						break;
+					case "\\":
+						result += "\\";
+						break;
+					case "\"":
+						result += "\"";
+						break;
+					case "0":
+					case "1":
+					case "2":
+					case "3":
+					case "4":
+					case "5":
+					case "6":
+					case "7": {
+						if (j + 2 >= s.length || s[j + 1] < "0" || s[j + 1] > "7" || s[j + 2] < "0" || s[j + 2] > "7") return null;
+						const bytes = [parseInt(s.substring(j, j + 3), 8)];
+						j += 3;
+						while (s[j] === "\\" && s[j + 1] >= "0" && s[j + 1] <= "7") {
+							if (j + 3 >= s.length || s[j + 2] < "0" || s[j + 2] > "7" || s[j + 3] < "0" || s[j + 3] > "7") return null;
+							bytes.push(parseInt(s.substring(j + 1, j + 4), 8));
+							j += 4;
+						}
+						result += new TextDecoder("utf-8").decode(new Uint8Array(bytes));
+						continue;
+					}
+					default: return null;
+				}
+			} else result += s[j];
+			j++;
+		}
+		return null;
+	}
+	function parseFileHeader(index) {
+		const fileHeaderMatch = /^(---|\+\+\+)\s+/.exec(diffstr[i]);
+		if (fileHeaderMatch) {
+			const prefix = fileHeaderMatch[1], data = diffstr[i].substring(3).trim().split("	", 2), header = (data[1] || "").trim();
+			let fileName = data[0];
+			if (fileName.startsWith("\"")) fileName = unquoteIfQuoted(fileName);
+			else fileName = fileName.replace(/\\\\/g, "\\");
+			if (prefix === "---") {
+				index.oldFileName = fileName;
+				index.oldHeader = header;
+			} else {
+				index.newFileName = fileName;
+				index.newHeader = header;
+			}
+			i++;
+		}
+	}
+	function parseHunk() {
+		var _a;
+		const chunkHeaderIndex = i, chunkHeader = diffstr[i++].split(/@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
+		const hunk = {
+			oldStart: +chunkHeader[1],
+			oldLines: typeof chunkHeader[2] === "undefined" ? 1 : +chunkHeader[2],
+			newStart: +chunkHeader[3],
+			newLines: typeof chunkHeader[4] === "undefined" ? 1 : +chunkHeader[4],
+			lines: []
+		};
+		if (hunk.oldLines === 0) hunk.oldStart += 1;
+		if (hunk.newLines === 0) hunk.newStart += 1;
+		let addCount = 0, removeCount = 0;
+		for (; i < diffstr.length && (removeCount < hunk.oldLines || addCount < hunk.newLines || ((_a = diffstr[i]) === null || _a === void 0 ? void 0 : _a.startsWith("\\"))); i++) {
+			const operation = diffstr[i].length == 0 && i != diffstr.length - 1 ? " " : diffstr[i][0];
+			if (operation === "+" || operation === "-" || operation === " " || operation === "\\") {
+				hunk.lines.push(diffstr[i]);
+				if (operation === "+") addCount++;
+				else if (operation === "-") removeCount++;
+				else if (operation === " ") {
+					addCount++;
+					removeCount++;
+				}
+			} else throw new Error(`Hunk at line ${chunkHeaderIndex + 1} contained invalid line ${diffstr[i]}`);
+		}
+		if (!addCount && hunk.newLines === 1) hunk.newLines = 0;
+		if (!removeCount && hunk.oldLines === 1) hunk.oldLines = 0;
+		if (addCount !== hunk.newLines) throw new Error("Added line count did not match for hunk at line " + (chunkHeaderIndex + 1));
+		if (removeCount !== hunk.oldLines) throw new Error("Removed line count did not match for hunk at line " + (chunkHeaderIndex + 1));
+		if (i < diffstr.length && diffstr[i] && /^[+ -]/.test(diffstr[i]) && !isFileHeader(diffstr[i])) throw new Error("Hunk at line " + (chunkHeaderIndex + 1) + " has more lines than expected (expected " + hunk.oldLines + " old lines and " + hunk.newLines + " new lines)");
+		return hunk;
+	}
+	while (i < diffstr.length) parseIndex();
+	return list;
+}
+// node_modules/diff/libesm/util/distance-iterator.js
+function distance_iterator_default(start, minLine, maxLine) {
+	let wantForward = true, backwardExhausted = false, forwardExhausted = false, localOffset = 1;
+	return function iterator() {
+		if (wantForward && !forwardExhausted) {
+			if (backwardExhausted) localOffset++;
+			else wantForward = false;
+			if (start + localOffset <= maxLine) return start + localOffset;
+			forwardExhausted = true;
+		}
+		if (!backwardExhausted) {
+			if (!forwardExhausted) wantForward = true;
+			if (minLine <= start - localOffset) return start - localOffset++;
+			backwardExhausted = true;
+			return iterator();
+		}
+	};
+}
+// node_modules/diff/libesm/patch/apply.js
+/**
+* attempts to apply a unified diff patch.
+*
+* Hunks are applied first to last.
+* `applyPatch` first tries to apply the first hunk at the line number specified in the hunk header, and with all context lines matching exactly.
+* If that fails, it tries scanning backwards and forwards, one line at a time, to find a place to apply the hunk where the context lines match exactly.
+* If that still fails, and `fuzzFactor` is greater than zero, it increments the maximum number of mismatches (missing, extra, or changed context lines) that there can be between the hunk context and a region where we are trying to apply the patch such that the hunk will still be considered to match.
+* Regardless of `fuzzFactor`, lines to be deleted in the hunk *must* be present for a hunk to match, and the context lines *immediately* before and after an insertion must match exactly.
+*
+* Once a hunk is successfully fitted, the process begins again with the next hunk.
+* Regardless of `fuzzFactor`, later hunks must be applied later in the file than earlier hunks.
+*
+* If a hunk cannot be successfully fitted *anywhere* with fewer than `fuzzFactor` mismatches, `applyPatch` fails and returns `false`.
+*
+* If a hunk is successfully fitted but not at the line number specified by the hunk header, all subsequent hunks have their target line number adjusted accordingly.
+* (e.g. if the first hunk is applied 10 lines below where the hunk header said it should fit, `applyPatch` will *start* looking for somewhere to apply the second hunk 10 lines below where its hunk header says it goes.)
+*
+* If the patch was applied successfully, returns a string containing the patched text.
+* If the patch could not be applied (because some hunks in the patch couldn't be fitted to the text in `source`), `applyPatch` returns false.
+*
+* @param patch a string diff or the output from the `parsePatch` or `structuredPatch` methods.
+*/
+function applyPatch(source, patch, options = {}) {
+	let patches;
+	if (typeof patch === "string") patches = parsePatch(patch);
+	else if (Array.isArray(patch)) patches = patch;
+	else patches = [patch];
+	if (patches.length > 1) throw new Error("applyPatch only works with a single input.");
+	return applyStructuredPatch(source, patches[0], options);
+}
+function applyStructuredPatch(source, patch, options = {}) {
+	if (options.autoConvertLineEndings || options.autoConvertLineEndings == null) {
+		if (hasOnlyWinLineEndings(source) && isUnix(patch)) patch = unixToWin(patch);
+		else if (hasOnlyUnixLineEndings(source) && isWin(patch)) patch = winToUnix(patch);
+	}
+	const lines = source.split("\n"), hunks = patch.hunks, compareLine = options.compareLine || ((lineNumber, line, operation, patchContent) => line === patchContent), fuzzFactor = options.fuzzFactor || 0;
+	let minLine = 0;
+	if (fuzzFactor < 0 || !Number.isInteger(fuzzFactor)) throw new Error("fuzzFactor must be a non-negative integer");
+	if (!hunks.length) return source;
+	let prevLine = "", removeEOFNL = false, addEOFNL = false;
+	for (let i = 0; i < hunks[hunks.length - 1].lines.length; i++) {
+		const line = hunks[hunks.length - 1].lines[i];
+		if (line[0] == "\\") {
+			if (prevLine[0] == "+") removeEOFNL = true;
+			else if (prevLine[0] == "-") addEOFNL = true;
+		}
+		prevLine = line;
+	}
+	if (removeEOFNL) {
+		if (addEOFNL) {
+			if (!fuzzFactor && lines[lines.length - 1] == "") return false;
+		} else if (lines[lines.length - 1] == "") lines.pop();
+		else if (!fuzzFactor) return false;
+	} else if (addEOFNL) {
+		if (lines[lines.length - 1] != "") lines.push("");
+		else if (!fuzzFactor) return false;
+	}
+	/**
+	* Checks if the hunk can be made to fit at the provided location with at most `maxErrors`
+	* insertions, substitutions, or deletions, while ensuring also that:
+	* - lines deleted in the hunk match exactly, and
+	* - wherever an insertion operation or block of insertion operations appears in the hunk, the
+	*   immediately preceding and following lines of context match exactly
+	*
+	* `toPos` should be set such that lines[toPos] is meant to match hunkLines[0].
+	*
+	* If the hunk can be applied, returns an object with properties `oldLineLastI` and
+	* `replacementLines`. Otherwise, returns null.
+	*/
+	function applyHunk(hunkLines, toPos, maxErrors, hunkLinesI = 0, lastContextLineMatched = true, patchedLines = [], patchedLinesLength = 0) {
+		let nConsecutiveOldContextLines = 0;
+		let nextContextLineMustMatch = false;
+		for (; hunkLinesI < hunkLines.length; hunkLinesI++) {
+			const hunkLine = hunkLines[hunkLinesI], operation = hunkLine.length > 0 ? hunkLine[0] : " ", content = hunkLine.length > 0 ? hunkLine.substr(1) : hunkLine;
+			if (operation === "-") {
+				if (compareLine(toPos + 1, lines[toPos], operation, content)) {
+					toPos++;
+					nConsecutiveOldContextLines = 0;
+				} else {
+					if (!maxErrors || lines[toPos] == null) return null;
+					patchedLines[patchedLinesLength] = lines[toPos];
+					return applyHunk(hunkLines, toPos + 1, maxErrors - 1, hunkLinesI, false, patchedLines, patchedLinesLength + 1);
+				}
+			}
+			if (operation === "+") {
+				if (!lastContextLineMatched) return null;
+				patchedLines[patchedLinesLength] = content;
+				patchedLinesLength++;
+				nConsecutiveOldContextLines = 0;
+				nextContextLineMustMatch = true;
+			}
+			if (operation === " ") {
+				nConsecutiveOldContextLines++;
+				patchedLines[patchedLinesLength] = lines[toPos];
+				if (compareLine(toPos + 1, lines[toPos], operation, content)) {
+					patchedLinesLength++;
+					lastContextLineMatched = true;
+					nextContextLineMustMatch = false;
+					toPos++;
+				} else {
+					if (nextContextLineMustMatch || !maxErrors) return null;
+					return lines[toPos] && (applyHunk(hunkLines, toPos + 1, maxErrors - 1, hunkLinesI + 1, false, patchedLines, patchedLinesLength + 1) || applyHunk(hunkLines, toPos + 1, maxErrors - 1, hunkLinesI, false, patchedLines, patchedLinesLength + 1)) || applyHunk(hunkLines, toPos, maxErrors - 1, hunkLinesI + 1, false, patchedLines, patchedLinesLength);
+				}
+			}
+		}
+		patchedLinesLength -= nConsecutiveOldContextLines;
+		toPos -= nConsecutiveOldContextLines;
+		patchedLines.length = patchedLinesLength;
+		return {
+			patchedLines,
+			oldLineLastI: toPos - 1
+		};
+	}
+	const resultLines = [];
+	let prevHunkOffset = 0;
+	for (let i = 0; i < hunks.length; i++) {
+		const hunk = hunks[i];
+		let hunkResult;
+		const maxLine = lines.length - hunk.oldLines + fuzzFactor;
+		let toPos;
+		for (let maxErrors = 0; maxErrors <= fuzzFactor; maxErrors++) {
+			toPos = hunk.oldStart + prevHunkOffset - 1;
+			const iterator = distance_iterator_default(toPos, minLine, maxLine);
+			for (; toPos !== void 0; toPos = iterator()) {
+				hunkResult = applyHunk(hunk.lines, toPos, maxErrors);
+				if (hunkResult) break;
+			}
+			if (hunkResult) break;
+		}
+		if (!hunkResult) return false;
+		for (let i = minLine; i < toPos; i++) resultLines.push(lines[i]);
+		for (let i = 0; i < hunkResult.patchedLines.length; i++) {
+			const line = hunkResult.patchedLines[i];
+			resultLines.push(line);
+		}
+		minLine = hunkResult.oldLineLastI + 1;
+		prevHunkOffset = toPos + 1 - hunk.oldStart;
+	}
+	for (let i = minLine; i < lines.length; i++) resultLines.push(lines[i]);
+	return resultLines.join("\n");
+}
+// node_modules/diff/libesm/patch/create.js
+function structuredPatch(oldFileName, newFileName, oldStr, newStr, oldHeader, newHeader, options) {
+	let optionsObj;
+	if (!options) optionsObj = {};
+	else if (typeof options === "function") optionsObj = { callback: options };
+	else optionsObj = options;
+	if (typeof optionsObj.context === "undefined") optionsObj.context = 4;
+	const context = optionsObj.context;
+	if (optionsObj.newlineIsToken) throw new Error("newlineIsToken may not be used with patch-generation functions, only with diffing functions");
+	if (!optionsObj.callback) return diffLinesResultToPatch(diffLines(oldStr, newStr, optionsObj));
+	else {
+		const { callback } = optionsObj;
+		diffLines(oldStr, newStr, Object.assign(Object.assign({}, optionsObj), { callback: (diff) => {
+			const patch = diffLinesResultToPatch(diff);
+			callback(patch);
+		} }));
+	}
+	function diffLinesResultToPatch(diff) {
+		if (!diff) return;
+		diff.push({
+			value: "",
+			lines: []
+		});
+		function contextLines(lines) {
+			return lines.map(function(entry) {
+				return " " + entry;
+			});
+		}
+		const hunks = [];
+		let oldRangeStart = 0, newRangeStart = 0, curRange = [], oldLine = 1, newLine = 1;
+		for (let i = 0; i < diff.length; i++) {
+			const current = diff[i], lines = current.lines || splitLines(current.value);
+			current.lines = lines;
+			if (current.added || current.removed) {
+				if (!oldRangeStart) {
+					const prev = diff[i - 1];
+					oldRangeStart = oldLine;
+					newRangeStart = newLine;
+					if (prev) {
+						curRange = context > 0 ? contextLines(prev.lines.slice(-context)) : [];
+						oldRangeStart -= curRange.length;
+						newRangeStart -= curRange.length;
+					}
+				}
+				for (const line of lines) curRange.push((current.added ? "+" : "-") + line);
+				if (current.added) newLine += lines.length;
+				else oldLine += lines.length;
+			} else {
+				if (oldRangeStart) {
+					if (lines.length <= context * 2 && i < diff.length - 2) for (const line of contextLines(lines)) curRange.push(line);
+					else {
+						const contextSize = Math.min(lines.length, context);
+						for (const line of contextLines(lines.slice(0, contextSize))) curRange.push(line);
+						const hunk = {
+							oldStart: oldRangeStart,
+							oldLines: oldLine - oldRangeStart + contextSize,
+							newStart: newRangeStart,
+							newLines: newLine - newRangeStart + contextSize,
+							lines: curRange
+						};
+						hunks.push(hunk);
+						oldRangeStart = 0;
+						newRangeStart = 0;
+						curRange = [];
+					}
+				}
+				oldLine += lines.length;
+				newLine += lines.length;
+			}
+		}
+		for (const hunk of hunks) for (let i = 0; i < hunk.lines.length; i++) if (hunk.lines[i].endsWith("\n")) hunk.lines[i] = hunk.lines[i].slice(0, -1);
+		else {
+			hunk.lines.splice(i + 1, 0, "\\ No newline at end of file");
+			i++;
+		}
+		return {
+			oldFileName,
+			newFileName,
+			oldHeader,
+			newHeader,
+			hunks
+		};
+	}
+}
+/**
+* Split `text` into an array of lines, including the trailing newline character (where present)
+*/
+function splitLines(text) {
+	const hasTrailingNl = text.endsWith("\n");
+	const result = text.split("\n").map((line) => line + "\n");
+	if (hasTrailingNl) result.pop();
+	else result.push(result.pop().slice(0, -1));
+	return result;
+}
+// src/daemon/changes.ts
+var sha1$1 = (s) => createHash("sha1").update(s).digest("hex");
+/** The size and time limits of the change routes (D8), in one place. */
+var LIMITS$1 = {
+	/** lines of one file diff, default */
+	fileLines: 3e3,
+	/** lines of one file diff with `full=1` or `ctx=all`: the hard cap */
+	hardLines: 5e4,
+	/** lines of hunks in one `changes/t/<n>` / `changes/file` answer */
+	answerLines: 2e4,
+	/** content kept as a snapshot, and diffed for a net diff */
+	snapshot: 1e6,
+	/** jsdiff gives up after this */
+	diffMs: 2e3,
+	/** entries of the (before, after, context) LRU */
+	lru: 64
+};
+var EMPTY = sha1$1("");
+var isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+var isInt = (v) => typeof v === "number" && Number.isInteger(v) && v >= 0;
+/** Claude Code's `structuredPatch`, checked: undefined for anything that is not an array of well-formed hunks. */
+function validHunks(v) {
+	if (!Array.isArray(v)) return void 0;
+	for (const h of v) {
+		if (!isObj(h) || !isInt(h.oldStart) || !isInt(h.oldLines) || !isInt(h.newStart) || !isInt(h.newLines)) return void 0;
+		if (!Array.isArray(h.lines) || h.lines.some((l) => typeof l !== "string")) return void 0;
+	}
+	return v;
+}
+function countHunks(hunks) {
+	let add = 0, del = 0;
+	for (const h of hunks) for (const l of h.lines) if (l.startsWith("+")) add++;
+	else if (l.startsWith("-")) del++;
+	return {
+		add,
+		del
+	};
+}
+var hunkLines = (hunks) => hunks.reduce((n, h) => n + h.lines.length, 0);
+/** The lines of a string, without the empty piece after a final newline. */
+var linesOf = (s) => {
+	if (!s) return [];
+	const a = s.split("\n");
+	if (a.at(-1) === "") a.pop();
+	return a;
+};
+/** One unlocated hunk: the old lines removed, the new lines added (line numbers unknown: starts are 0). */
+var unlocated = (oldS, newS) => {
+	const o = linesOf(oldS), n = linesOf(newS);
+	return {
+		oldStart: 0,
+		oldLines: o.length,
+		newStart: 0,
+		newLines: n.length,
+		lines: [...o.map((l) => `-${l}`), ...n.map((l) => `+${l}`)]
+	};
+};
+/** A new file's content as one hunk of additions. */
+var allAdded = (text) => {
+	const l = linesOf(text);
+	return {
+		oldStart: 0,
+		oldLines: 0,
+		newStart: 1,
+		newLines: l.length,
+		lines: [...l.map((x) => `+${x}`), ...text.endsWith("\n") ? [] : ["\\ No newline at end of file"]]
+	};
+};
+var MODES = /* @__PURE__ */ new Set([
+	"replace",
+	"insert",
+	"delete"
+]);
+function finish(c, snaps = /* @__PURE__ */ new Map()) {
+	return {
+		change: {
+			v: 1,
+			...c,
+			...countHunks(c.hunks)
+		},
+		snaps
+	};
+}
+/**
+* The change one successful edit call made, from its input and the result record Claude Code stored (D2).
+* `result` may be absent (a headless session, a turn stored before this feature): the change is then reconstructed from
+* the input and marked not located. Returns undefined for a call that changed nothing: staged for review, a Write that
+* wrote the same content, an input that holds nothing to show.
+*/
+/** How many times `extractChange` ran (tests: a re-push must not extract unchanged calls again). */
+var extractStats = { calls: 0 };
+function extractChange(tool, input, result, call) {
+	extractStats.calls++;
+	const path = editPath(tool, input);
+	if (!path || tool !== "Edit" && tool !== "Write" && tool !== "MultiEdit" && tool !== "NotebookEdit") return void 0;
+	const res = isObj(result) ? result : void 0;
+	const kind = tool;
+	if (res?.staged === true) return void 0;
+	if (kind === "NotebookEdit") return notebook(call, path, input, res);
+	let patch = res ? validHunks(res.structuredPatch) : void 0;
+	const orig = res && "originalFile" in res ? res.originalFile : void 0;
+	const created = res?.type === "create";
+	if (created && !patch?.length) {
+		const text = typeof res?.content === "string" ? res.content : typeof input.content === "string" ? input.content : void 0;
+		if (text !== void 0) patch = text ? [allAdded(text)] : [];
+	}
+	const flags = {
+		...res?.replaceAll === true || input.replace_all === true ? { replaceAll: true } : {},
+		...res?.userModified === true ? { userModified: true } : {}
+	};
+	if (patch && (patch.length > 0 || created)) {
+		const added = created || orig === null && patch.length > 0 && patch.every((h) => h.oldLines === 0);
+		return withSnapshots({
+			call,
+			tool: kind,
+			path,
+			status: added ? "added" : "modified",
+			hunks: patch,
+			located: true,
+			...flags
+		}, kind === "Write" && typeof res?.content === "string" ? res.content : void 0, added ? "" : orig);
+	}
+	if (patch && typeof orig === "string") return void 0;
+	return reconstruct(kind, path, input, call, created, flags);
+}
+/** What the input alone says (no patch recorded): see D2.3. */
+function reconstruct(tool, path, input, call, created, flags) {
+	const str = (k) => typeof input[k] === "string" ? input[k] : void 0;
+	if (tool === "Write") {
+		const content = str("content");
+		if (content === void 0) return void 0;
+		return finish({
+			call,
+			tool,
+			path,
+			status: created ? "added" : "modified",
+			hunks: content ? [unlocated("", content)] : [],
+			located: false,
+			...flags,
+			...created ? {} : { note: "previous-unknown" }
+		});
+	}
+	if (tool === "MultiEdit") {
+		const hunks = (Array.isArray(input.edits) ? input.edits : []).flatMap((e) => isObj(e) && typeof e.old_string === "string" && typeof e.new_string === "string" ? [unlocated(e.old_string, e.new_string)] : []);
+		return hunks.length ? finish({
+			call,
+			tool,
+			path,
+			status: "modified",
+			hunks,
+			located: false,
+			...flags
+		}) : void 0;
+	}
+	const o = str("old_string"), n = str("new_string");
+	if (o === void 0 || n === void 0) return void 0;
+	return finish({
+		call,
+		tool,
+		path,
+		status: o === "" ? "added" : "modified",
+		hunks: [unlocated(o, n)],
+		located: false,
+		...flags
+	});
+}
+/** Snapshots (D4): `before`/`after` hashes when the file's content before the call is known and small enough. */
+function withSnapshots(c, content, orig) {
+	if (typeof orig !== "string") return finish(c);
+	if (orig.length > LIMITS$1.snapshot) return finish({
+		...c,
+		noSnap: "too-large"
+	});
+	const snaps = /* @__PURE__ */ new Map();
+	const keep = (s) => {
+		const h = s ? sha1$1(s) : EMPTY;
+		if (s) snaps.set(h, s);
+		return h;
+	};
+	const before = keep(orig);
+	let after = content ?? applyPatch(orig, {
+		oldFileName: "a",
+		newFileName: "b",
+		oldHeader: void 0,
+		newHeader: void 0,
+		hunks: c.hunks
+	});
+	if (after === false) return finish({
+		...c,
+		before
+	}, snaps);
+	if (after.length > LIMITS$1.snapshot) return finish({
+		...c,
+		before,
+		noSnap: "too-large"
+	}, snaps);
+	return finish({
+		...c,
+		before,
+		after: keep(after)
+	}, snaps);
+}
+/** NotebookEdit: a line diff of the cell's old source against the new one; cell-relative line numbers, no file snapshot. */
+function notebook(call, path, input, res) {
+	const mode = input.edit_mode ?? res?.edit_mode ?? "replace";
+	if (typeof mode !== "string" || !MODES.has(mode)) return void 0;
+	const m = mode;
+	const id = typeof input.cell_id === "string" ? input.cell_id : typeof res?.cell_id === "string" ? res.cell_id : void 0;
+	const cell = {
+		...id ? { id } : {},
+		mode: m
+	};
+	const next = m === "delete" ? "" : typeof input.new_source === "string" ? input.new_source : typeof res?.new_source === "string" ? res.new_source : void 0;
+	if (next === void 0) return void 0;
+	const prev = m === "insert" ? "" : typeof res?.old_source === "string" ? res.old_source : void 0;
+	const base = {
+		call,
+		tool: "NotebookEdit",
+		path,
+		status: "modified",
+		cell
+	};
+	if (prev === void 0) {
+		if (m === "delete") return void 0;
+		return finish({
+			...base,
+			hunks: next ? [unlocated("", next)] : [],
+			located: false,
+			note: "previous-unknown"
+		});
+	}
+	const d = diffText(prev ? `${prev}\n` : "", next ? `${next}\n` : "", 3);
+	return d === "too-different" ? finish({
+		...base,
+		hunks: [unlocated(prev, next)],
+		located: false
+	}) : finish({
+		...base,
+		hunks: d,
+		located: true
+	});
+}
+var stats = { computed: 0 };
+var lru = /* @__PURE__ */ new Map();
+/**
+* Line diff of two texts as hunks (`ctx` lines of context, or the whole file). 'too-different' when jsdiff gave up.
+* Results are pure functions of the two texts, so the cache is keyed by their hashes when the caller has them.
+*/
+function diffText(a, b, ctx, keys) {
+	const key = keys && `${keys[0]}:${keys[1]}:${ctx}`;
+	const hit = key && lru.get(key);
+	if (hit) {
+		lru.delete(key);
+		lru.set(key, hit);
+		return hit;
+	}
+	stats.computed++;
+	const p = structuredPatch("a", "b", a, b, void 0, void 0, {
+		context: ctx === "all" ? 1e400 : ctx,
+		timeout: LIMITS$1.diffMs
+	});
+	const out = p ? p.hunks : "too-different";
+	if (key) {
+		lru.set(key, out);
+		while (lru.size > LIMITS$1.lru) lru.delete(lru.keys().next().value);
+	}
+	return out;
+}
+/** Hunks cut at `limit` lines: whole hunks while they fit, else the first hunk's first lines. `truncated.lines` is the total. */
+function cutHunks(hunks, limit) {
+	const total = hunkLines(hunks);
+	if (total <= limit) return { hunks };
+	const kept = [];
+	let n = 0;
+	for (const h of hunks) {
+		if (n + h.lines.length > limit) break;
+		kept.push(h);
+		n += h.lines.length;
+	}
+	if (!kept.length && hunks[0] && limit > 0) {
+		const lines = hunks[0].lines.slice(0, limit);
+		const oldLines = lines.filter((l) => l[0] === " " || l[0] === "-").length;
+		const newLines = lines.filter((l) => l[0] === " " || l[0] === "+").length;
+		kept.push({
+			...hunks[0],
+			oldLines,
+			newLines,
+			lines
+		});
+	}
+	return {
+		hunks: kept,
+		truncated: { lines: total }
+	};
+}
 // src/daemon/turns.ts
 var sha1 = (s) => createHash("sha1").update(s).digest("hex");
 var PLUGIN_FRAME = /^The [\w.@/-]+ plugin sent a message:[ \t]*\n?([\s\S]*?)\s*This is how Claude Code surfaces a prompt a plugin submits[\s\S]*$/;
@@ -767,7 +2188,7 @@ function splitPrompt(cleaned, scope) {
 	} : { prompt: cleaned };
 }
 /** Model one turn (rev 0, unsealed: the caller stamps those) from its messages. */
-function buildTurn(n, messages, scope) {
+function buildTurn(n, messages, scope, memo) {
 	const results = /* @__PURE__ */ new Map();
 	for (const m of messages) for (const r of m.toolResults ?? []) results.set(r.tool_use_id, r);
 	let prompt = "";
@@ -775,7 +2196,9 @@ function buildTurn(n, messages, scope) {
 	const items = [];
 	const blobs = /* @__PURE__ */ new Map();
 	const editPaths = [];
+	const snaps = /* @__PURE__ */ new Map();
 	let failed = false;
+	let recorded = false;
 	const attachmentRead = (t) => {
 		const fp = t.input?.file_path;
 		if (!attachments || !scope || t.tool !== "Read" || typeof fp !== "string") return void 0;
@@ -796,6 +2219,39 @@ function buildTurn(n, messages, scope) {
 		for (const t of m.toolUses ?? []) {
 			const call = buildCall(t, results.get(t.tool_use_id), blobs);
 			const att = attachmentRead(t);
+			if (EDIT_TOOLS.has(t.tool)) {
+				recorded = true;
+				const result = t.result ?? results.get(t.tool_use_id)?.result;
+				const key = call.status === "done" ? `${t.tool_use_id}:${sha1(JSON.stringify([
+					t.tool,
+					t.input ?? {},
+					result ?? null
+				]))}` : void 0;
+				let m = key !== void 0 ? memo?.prev.get(key) : void 0;
+				if (key !== void 0 && !m) {
+					const ex = extractChange(t.tool, t.input ?? {}, result, t.tool_use_id);
+					const json = ex && JSON.stringify(ex.change);
+					m = {
+						ex,
+						...json !== void 0 ? {
+							json,
+							ref: sha1(json)
+						} : {}
+					};
+				}
+				if (key !== void 0 && m) memo?.next.set(key, m);
+				const ex = m?.ex;
+				if (ex && m?.json !== void 0 && m.ref !== void 0) {
+					const { json, ref } = m;
+					blobs.set(ref, json);
+					for (const [h, text] of ex.snaps) snaps.set(h, text);
+					call.change = {
+						ref,
+						add: ex.change.add,
+						del: ex.change.del
+					};
+				}
+			}
 			if (att) {
 				call.attachment = att.id;
 				call.label = `${t.tool} — ${oneLine$1(att.name, 80)}`;
@@ -821,10 +2277,12 @@ function buildTurn(n, messages, scope) {
 			prompt,
 			...attachments ? { attachments } : {},
 			items,
-			failed
+			failed,
+			...recorded ? { recorded: true } : {}
 		},
 		blobs,
 		editPaths,
+		snaps,
 		hash: sha1(JSON.stringify(attachments ? [
 			prompt,
 			items,
@@ -833,6 +2291,8 @@ function buildTurn(n, messages, scope) {
 	};
 }
 // src/daemon/ingest.ts
+/** Per session, in memory only (never persisted): what extracting each edit call's change gave (see buildTurn's ExtractMemo). */
+var memos = /* @__PURE__ */ new WeakMap();
 var newState = (id) => ({
 	id,
 	seq: 0,
@@ -846,6 +2306,7 @@ var newState = (id) => ({
 var noWrites = () => ({
 	dirty: false,
 	blobs: /* @__PURE__ */ new Map(),
+	snaps: /* @__PURE__ */ new Map(),
 	sealed: []
 });
 var same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -959,14 +2420,19 @@ function applyIngest(s, body, sessionsRoot) {
 		for (const it of oldLive?.items ?? []) if (it.kind === "tools") for (const c of it.calls) {
 			known.add(c.inRef);
 			if (c.outRef) known.add(c.outRef);
+			if (c.change) known.add(c.change.ref);
 		}
 		const records = oldRecords.slice(0, firstN - 1);
+		const memo = {
+			prev: memos.get(s) ?? /* @__PURE__ */ new Map(),
+			next: /* @__PURE__ */ new Map()
+		};
 		groups.forEach((g, i) => {
 			const n = firstN + i;
 			const b = buildTurn(n, g.messages, sessionsRoot === void 0 ? void 0 : {
 				sessionsRoot,
 				sid: s.id
-			});
+			}, memo);
 			const old = oldRecords[n - 1];
 			if (old && old.hash === b.hash) {
 				records.push({
@@ -993,7 +2459,9 @@ function applyIngest(s, body, sessionsRoot) {
 			});
 			built.set(n, b.turn);
 			for (const [h, text] of b.blobs) if (!(oldLive?.n === n && known.has(h))) writes.blobs.set(h, text);
+			for (const [h, text] of b.snaps) writes.snaps.set(h, text);
 		});
+		memos.set(s, memo.next);
 		s.records = records;
 		s.hashes = s.hashes.slice(0, from).concat(newHashes);
 		const last = groups.at(-1);
@@ -1052,6 +2520,7 @@ function applyIngest(s, body, sessionsRoot) {
 		turns
 	};
 	if (liveChange) changed.live = liveChange;
+	if ([...changedN].some((n) => built.has(n) && completedWorkspaceCall(built.get(n), oldLive))) changed.touched = true;
 	return {
 		result: {
 			status: 200,
@@ -1070,6 +2539,18 @@ function applyIngest(s, body, sessionsRoot) {
 		};
 	}
 }
+/** Did an edit or Bash call of `next` become done or failed in this push (it was absent or running in `old`)? change-review D9. */
+function completedWorkspaceCall(next, old) {
+	const before = /* @__PURE__ */ new Map();
+	if (old?.n === next.n) {
+		for (const it of old.items) if (it.kind === "tools") for (const c of it.calls) before.set(c.id, c.status);
+	}
+	for (const it of next.items) {
+		if (it.kind !== "tools") continue;
+		for (const c of it.calls) if ((c.name === "Bash" || EDIT_TOOLS.has(c.name)) && c.status !== "running" && (before.get(c.id) ?? "running") === "running") return true;
+	}
+	return false;
+}
 function fromItem(old, next) {
 	if (!old || old.n !== next.n || old.prompt !== next.prompt) return 0;
 	const k = Math.min(old.items.length, next.items.length);
@@ -1078,6 +2559,9 @@ function fromItem(old, next) {
 }
 // src/daemon/store.ts
 var defaultSessionsRoot = () => join(homedir(), ".claude", "markdown-preview", "sessions");
+var gz = promisify(gzip$1);
+var gunz = promisify(gunzip);
+var EMPTY_SHA = "da39a3ee5e6b4b0d3255bfef95601890afd80709";
 var ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 var HASH = /^[0-9a-f]{40}$/;
 var isSessionId = (id) => typeof id === "string" && ID.test(id);
@@ -1169,6 +2653,16 @@ var SessionStore = class {
 		if (!isSessionId(id) || !HASH.test(hash)) return void 0;
 		return readFile(join(this.dir(id), "blobs", hash)).catch(() => void 0);
 	}
+	/** A file snapshot a change names (D4): its text; undefined when it was never stored. The empty file needs none. */
+	async snap(id, hash) {
+		if (!isSessionId(id) || !HASH.test(hash)) return void 0;
+		if (hash === EMPTY_SHA) return "";
+		try {
+			return (await gunz(await readFile(join(this.dir(id), "snap", `${hash}.gz`)))).toString("utf8");
+		} catch {
+			return;
+		}
+	}
 	async files(id) {
 		return (await this.index(id))?.files ?? [];
 	}
@@ -1195,6 +2689,7 @@ var SessionStore = class {
 			state: newState(id),
 			fresh: true,
 			blobs: /* @__PURE__ */ new Set(),
+			snaps: /* @__PURE__ */ new Set(),
 			queue: Promise.resolve()
 		};
 		return {
@@ -1205,6 +2700,7 @@ var SessionStore = class {
 			},
 			fresh: false,
 			blobs: /* @__PURE__ */ new Set(),
+			snaps: /* @__PURE__ */ new Set(),
 			queue: Promise.resolve()
 		};
 	}
@@ -1224,6 +2720,13 @@ var SessionStore = class {
 			if (l.blobs.has(hash)) continue;
 			await writeIfAbsent(join(dir, "blobs", hash), text);
 			l.blobs.add(hash);
+		}
+		if (w.snaps.size) await mkdir(join(dir, "snap"), { recursive: true });
+		for (const [hash, text] of w.snaps) {
+			if (l.snaps.has(hash)) continue;
+			const file = join(dir, "snap", `${hash}.gz`);
+			if (!await exists(file)) await writeAtomic(file, await gz(text));
+			l.snaps.add(hash);
 		}
 		for (const { turn, text } of w.sealed) {
 			const base = join(dir, "t", `${turn.n}.${turn.rev}`);
@@ -1368,7 +2871,7 @@ function readBridgeFile(o) {
 /** One JSON-lines `hello` (role ui) against the bridge named by `f`, answered within `timeoutMs`. */
 function checkLive(f, timeoutMs = LIVE_CHECK_MS) {
 	return new Promise((resolve) => {
-		const c = net.connect({
+		const c = net$1.connect({
 			host: "127.0.0.1",
 			port: f.port
 		});
@@ -3580,6 +5083,1055 @@ var BridgeError = class BridgeError extends Error {
 		return new BridgeError(e.code, e.message, e.data);
 	}
 };
+// src/daemon/changes-view.ts
+/** Lines of hunks an answer may still carry. */
+var Budget = class {
+	left;
+	constructor(left) {
+		this.left = left;
+	}
+	/** hunks cut to what the file limit and the budget allow; `omitted` when none is left */
+	take(hunks, limit) {
+		if (this.left <= 0 && hunks.length) return {
+			hunks: [],
+			omitted: true
+		};
+		const out = cutHunks(hunks, Math.min(limit, this.left));
+		this.left -= hunkLines(out.hunks);
+		return out;
+	}
+};
+var isEditChange = (v) => {
+	const c = v;
+	return !!c && typeof c === "object" && c.v === 1 && typeof c.path === "string" && typeof c.call === "string" && !!validHunks(c.hunks) && Number.isInteger(c.add) && Number.isInteger(c.del) && (c.status === "added" || c.status === "modified");
+};
+/** The turn's edit changes in call order: recorded ones from their blob; reconstructed from input for a turn stored before the feature (D3). */
+async function editsOf(turn, src) {
+	const out = [];
+	for (const it of turn.items) {
+		if (it.kind !== "tools") continue;
+		for (const c of it.calls) {
+			if (c.status !== "done" || !EDIT_TOOLS.has(c.name)) continue;
+			if (c.change) {
+				let rec;
+				try {
+					rec = JSON.parse(await src.blob(c.change.ref) ?? "null");
+				} catch {
+					rec = void 0;
+				}
+				if (isEditChange(rec)) {
+					out.push(rec);
+					continue;
+				}
+			} else if (turn.recorded) continue;
+			let input;
+			try {
+				input = JSON.parse(await src.blob(c.inRef) ?? "null");
+			} catch {
+				input = void 0;
+			}
+			if (!input || typeof input !== "object") continue;
+			const ex = extractChange(c.name, input, void 0, c.id);
+			if (ex) out.push(ex.change);
+		}
+	}
+	return out;
+}
+var linesIn = (s) => s ? s.split("\n").length - (s.endsWith("\n") ? 1 : 0) : 0;
+/** The diff already holds the whole file (so `ctx=all` would give nothing more). */
+function whole(hunks, before) {
+	const n = linesIn(before);
+	if (n === 0) return true;
+	const h = hunks[0];
+	return hunks.length === 1 && !!h && h.oldStart <= 1 && h.oldStart + h.oldLines - 1 >= n;
+}
+/** Net diff of a file's edits (first `before` to last `after`) and whether something changed it between the edits (D4). */
+async function net(edits, src, ctx) {
+	const first = edits[0], last = edits.at(-1);
+	let outside = false;
+	for (let i = 1; i < edits.length; i++) {
+		const a = edits[i - 1].after, b = edits[i].before;
+		if (a && b && a !== b) outside = true;
+	}
+	const flag = outside ? { outside: true } : {};
+	if (!first.before || !last.after) return {
+		why: !first.before && first.noSnap || !last.after && last.noSnap ? "too-large" : "unknown",
+		...flag
+	};
+	const [a, b] = await Promise.all([first.before === EMPTY ? "" : src.snap(first.before), last.after === EMPTY ? "" : src.snap(last.after)]);
+	if (a === void 0 || b === void 0) return {
+		why: "unknown",
+		...flag
+	};
+	const d = diffText(a, b, ctx ?? 3, [first.before, last.after]);
+	if (d === "too-different") return {
+		why: "too-different",
+		...flag
+	};
+	return {
+		hunks: d,
+		...flag,
+		expandable: !ctx && d.length > 0 && !whole(d, a)
+	};
+}
+var diffOf = (path, status, full, b, limit, expandable) => {
+	const { add, del } = countHunks(full);
+	const cut = b.take(full, limit);
+	return {
+		path,
+		status,
+		add,
+		del,
+		hunks: cut.hunks,
+		...cut.truncated ? { truncated: cut.truncated } : {},
+		...cut.omitted ? { omitted: true } : {},
+		expandable: expandable && !cut.truncated
+	};
+};
+async function editEntry(e, src, o, b, limit) {
+	let hunks = e.hunks;
+	const snapshots = !!(e.before && e.after);
+	if (o.ctx === "all" && snapshots) {
+		const [x, y] = await Promise.all([e.before === EMPTY ? "" : src.snap(e.before), e.after === EMPTY ? "" : src.snap(e.after)]);
+		const d = x !== void 0 && y !== void 0 ? diffText(x, y, "all", [e.before, e.after]) : "too-different";
+		if (d !== "too-different") hunks = d;
+	}
+	const cut = b.take(hunks, limit);
+	return {
+		call: e.call,
+		tool: e.tool,
+		status: e.status,
+		add: e.add,
+		del: e.del,
+		located: e.located,
+		...e.cell ? { cell: e.cell } : {},
+		...e.note ? { note: e.note } : {},
+		...e.replaceAll ? { replaceAll: true } : {},
+		...e.userModified ? { userModified: true } : {},
+		...cut.omitted ? { omitted: true } : { hunks: cut.hunks },
+		...cut.truncated ? { truncated: cut.truncated } : {},
+		expandable: o.ctx !== "all" && snapshots && !cut.truncated
+	};
+}
+async function fileEntry(path, edits, src, o, b, limit) {
+	const status = edits[0].status;
+	const n = await net(edits, src, o.ctx);
+	const netDiff = n.hunks ? diffOf(path, status, n.hunks, b, limit, !!n.expandable) : null;
+	const entries = [];
+	for (const e of edits) entries.push(await editEntry(e, src, o, b, limit));
+	const counts = netDiff ?? {
+		add: entries.reduce((s, e) => s + e.add, 0),
+		del: entries.reduce((s, e) => s + e.del, 0)
+	};
+	return {
+		path,
+		status,
+		add: counts.add,
+		del: counts.del,
+		net: netDiff,
+		...n.why ? { netWhy: n.why } : {},
+		...n.outside ? { outside: true } : {},
+		edits: entries
+	};
+}
+var budgets = (o) => {
+	const hard = !!(o.full || o.ctx === "all");
+	return {
+		limit: hard ? LIMITS$1.hardLines : LIMITS$1.fileLines,
+		budget: new Budget(hard && o.path ? LIMITS$1.hardLines : LIMITS$1.answerLines)
+	};
+};
+/** `changes/t/<n>`: the files the turn's edit calls changed, in first-edit order; undefined when the turn does not exist. */
+async function turnChanges(src, n, rev, o = {}) {
+	const turn = await src.turn(n, rev);
+	if (!turn) return void 0;
+	const byPath = /* @__PURE__ */ new Map();
+	for (const e of await editsOf(turn, src)) {
+		if (o.path !== void 0 && e.path !== o.path) continue;
+		byPath.set(e.path, [...byPath.get(e.path) ?? [], e]);
+	}
+	const { limit, budget } = budgets(o);
+	const files = [];
+	for (const [path, edits] of byPath) files.push(await fileEntry(path, edits, src, o, budget, limit));
+	return {
+		answer: {
+			n: turn.n,
+			rev: turn.rev,
+			files
+		},
+		sealed: turn.sealed
+	};
+}
+/** `changes/file`: each turn's change to the file and the session net; `file` must come from the session's edited-files list. */
+async function fileChanges(src, file, o = {}) {
+	const { limit, budget } = budgets({
+		...o,
+		path: file.path
+	});
+	const all = [];
+	const perTurn = [];
+	for (const n of file.turns) {
+		const turn = await src.turn(n);
+		if (!turn) continue;
+		const edits = (await editsOf(turn, src)).filter((e) => e.path === file.path);
+		if (!edits.length) continue;
+		perTurn.push({
+			turn,
+			edits
+		});
+		all.push(...edits);
+	}
+	let session = null;
+	let sessionWhy;
+	let outside = false;
+	if (all.length) {
+		const s = await net(all, src, o.ctx);
+		outside = !!s.outside;
+		if (s.hunks) session = diffOf(file.path, all[0].status, s.hunks, budget, limit, !!s.expandable);
+		else sessionWhy = s.why;
+	}
+	const turnOpts = { path: file.path };
+	const turnBudget = new Budget(LIMITS$1.answerLines);
+	const turns = [];
+	for (const { turn, edits } of perTurn) {
+		const { path: _p, ...rest } = await fileEntry(file.path, edits, src, turnOpts, turnBudget, LIMITS$1.fileLines);
+		turns.push({
+			n: turn.n,
+			rev: turn.rev,
+			...rest
+		});
+	}
+	return {
+		path: file.path,
+		turns,
+		session,
+		...sessionWhy ? { sessionWhy } : {},
+		...outside ? { outside: true } : {}
+	};
+}
+// src/daemon/changes-routes.ts
+var SID$2 = "([A-Za-z0-9][A-Za-z0-9._-]{0,127})";
+var MAX_PATH$1 = 4096;
+var sourceOf = (store, id) => ({
+	turn: (n, rev) => store.turn(id, n, rev),
+	blob: async (h) => (await store.blob(id, h))?.toString("utf8"),
+	snap: (h) => store.snap(id, h)
+});
+/** The query keys the change routes take, checked: `full` only as `1`, `ctx` only as `all`. A string is an error answer. */
+function options(url, needsPath) {
+	const q = url.searchParams;
+	const full = q.get("full"), ctx = q.get("ctx"), path = q.get("path");
+	if (full !== null && full !== "1") return "full must be 1";
+	if (ctx !== null && ctx !== "all") return "ctx must be all";
+	if (path !== null && (!path || path.length > MAX_PATH$1 || path.includes("\0"))) return "bad path";
+	if ((full !== null || ctx !== null) && path === null && needsPath) return "full and ctx need a path";
+	return {
+		...full ? { full: true } : {},
+		...ctx ? { ctx: "all" } : {},
+		...path !== null ? { path } : {}
+	};
+}
+function registerChanges(d, o) {
+	const { store } = o;
+	const bad = (ctx, why) => send(ctx.res, 400, {
+		error: "bad_request",
+		message: why
+	});
+	d.tcp.get(new RegExp(`^/api/s/${SID$2}/changes/t/(\\d+)(?:\\.(\\d+))?$`), async (ctx) => {
+		const id = ctx.match[1], n = Number(ctx.match[2]);
+		const q = ctx.url.searchParams;
+		const revQ = q.get("rev");
+		if (revQ !== null && !/^\d+$/.test(revQ)) return bad(ctx, "bad rev");
+		if (revQ !== null && ctx.match[3] !== void 0 && revQ !== ctx.match[3]) return bad(ctx, "rev given twice");
+		const rev = revQ !== null ? Number(revQ) : ctx.match[3] !== void 0 ? Number(ctx.match[3]) : void 0;
+		const opts = options(ctx.url, true);
+		if (typeof opts === "string") return bad(ctx, opts);
+		const idx = await store.index(id);
+		if (!idx || n < 1 || n > idx.turnCount) return send(ctx.res, 404, "not found");
+		const r = await turnChanges(sourceOf(store, id), n, rev, opts);
+		if (!r) return send(ctx.res, 404, "not found");
+		const body = JSON.stringify(r.answer);
+		if (!r.sealed) return reply(ctx.req, ctx.res, {
+			type: "application/json",
+			body,
+			cache: "no-store"
+		});
+		const query = [...q].filter(([k]) => k !== "rev").map(([k, v]) => `${k}=${v}`).sort().join("&");
+		const etag = `"${r.answer.rev}${query ? `.${crypto.createHash("sha1").update(query).digest("hex").slice(0, 8)}` : ""}"`;
+		await reply(ctx.req, ctx.res, {
+			type: "application/json",
+			body,
+			cache: rev === void 0 ? "no-cache" : IMMUTABLE,
+			etag
+		});
+	});
+	d.tcp.get(new RegExp(`^/api/s/${SID$2}/changes/file$`), async (ctx) => {
+		const id = ctx.match[1];
+		const path = ctx.url.searchParams.get("path");
+		if (!path) return bad(ctx, "path is required");
+		const opts = options(ctx.url, false);
+		if (typeof opts === "string") return bad(ctx, opts);
+		const idx = await store.index(id);
+		const file = idx?.files.find((f) => f.path === path);
+		if (!idx || !file) return send(ctx.res, 404, "not found");
+		const body = JSON.stringify(await fileChanges(sourceOf(store, id), file, opts));
+		const key = JSON.stringify([
+			path,
+			opts.ctx ?? null,
+			file.turns.map((t) => idx.turns[t - 1]?.rev)
+		]);
+		await reply(ctx.req, ctx.res, {
+			type: "application/json",
+			body,
+			cache: "no-cache",
+			etag: `"${crypto.createHash("sha1").update(key).digest("hex").slice(0, 16)}"`
+		});
+	});
+}
+// src/daemon/git-parse.ts
+var RAW = /^:\d+ \d+ [0-9a-f]+ [0-9a-f]+ ([A-Z])\d*$/;
+var NUM = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/;
+var STATUS = {
+	A: "added",
+	D: "deleted",
+	M: "modified",
+	T: "modified",
+	U: "modified",
+	R: "renamed",
+	C: "added"
+};
+/**
+* The tracked part of the summary from `git diff --raw --numstat -z -M <base>`: raw records first (`:<modes> <shas> <status>\0path\0`,
+* two paths for a rename), then numstat records (`add\tdel\tpath\0`, or `add\tdel\t\0old\0new\0` for a rename). `partial` drops a
+* record cut by an output limit.
+*/
+function parseRaw(out, partial = false) {
+	const tok = out.split("\0");
+	if (partial || tok.at(-1) === "") tok.pop();
+	const files = [];
+	const byPath = /* @__PURE__ */ new Map();
+	let i = 0;
+	while (i < tok.length) {
+		const t = tok[i];
+		const raw = RAW.exec(t);
+		if (raw) {
+			const letter = raw[1];
+			const two = letter === "R" || letter === "C";
+			const a = tok[i + 1], b = two ? tok[i + 2] : void 0;
+			i += two ? 3 : 2;
+			if (a === void 0 || two && b === void 0) break;
+			const f = {
+				path: two ? b : a,
+				...two && letter === "R" ? { oldPath: a } : {},
+				status: STATUS[letter] ?? "modified",
+				add: 0,
+				del: 0
+			};
+			files.push(f);
+			byPath.set(f.path, f);
+			continue;
+		}
+		const num = NUM.exec(t);
+		if (num) {
+			let path = num[3];
+			i++;
+			if (path === "") {
+				path = tok[i + 1] ?? "";
+				i += 2;
+			}
+			const f = byPath.get(path);
+			if (f) {
+				if (num[1] === "-") f.binary = true;
+				else {
+					f.add = Number(num[1]);
+					f.del = Number(num[2]);
+				}
+			}
+			continue;
+		}
+		i++;
+	}
+	return files;
+}
+/** A C-quoted path as git writes it with core.quotepath off (`"a\tb"`, `"a\"b"`, `"a\\b"`, octal escapes). */
+function unquote(s) {
+	if (!(s.length >= 2 && s.startsWith("\"") && s.endsWith("\""))) return s;
+	const bytes = [];
+	const body = s.slice(1, -1);
+	for (let i = 0; i < body.length; i++) {
+		const c = body[i];
+		if (c !== "\\") {
+			bytes.push(...Buffer.from(c));
+			continue;
+		}
+		const n = body[++i];
+		const oct = /^[0-7]{3}/.exec(body.slice(i, i + 3));
+		if (oct) {
+			bytes.push(parseInt(oct[0], 8));
+			i += 2;
+		} else bytes.push(...Buffer.from({
+			t: "	",
+			n: "\n",
+			r: "\r",
+			a: "\x07",
+			b: "\b",
+			f: "\f",
+			v: "\v"
+		}[n] ?? n));
+	}
+	return Buffer.from(bytes).toString("utf8");
+}
+var HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
+/** The path of a `--- a/x` / `+++ b/x` line, `undefined` for /dev/null. */
+function side(line) {
+	let p = unquote(line.slice(4).replace(/\t$/, ""));
+	if (p === "/dev/null") return void 0;
+	if (/^[ab]\//.test(p)) p = p.slice(2);
+	return p;
+}
+/** `diff --git a/x b/y`: both paths when no rename/---/+++ lines name them (unquoted, no space in either). */
+function gitLine(line) {
+	const rest = line.slice(11);
+	const q = /^("(?:[^"\\]|\\.)*"|\S+) ("(?:[^"\\]|\\.)*"|\S+)$/.exec(rest);
+	if (q) return {
+		a: unquote(q[1]).replace(/^a\//, ""),
+		b: unquote(q[2]).replace(/^b\//, "")
+	};
+	const mid = Math.floor((rest.length - 1) / 2);
+	return {
+		a: rest.slice(2, mid),
+		b: rest.slice(mid + 3)
+	};
+}
+/** The sections of `git diff` output (-U<n>, no color) as FileDiffs, hunks in full: the caller cuts. */
+function parseDiff(text) {
+	const L = text.split("\n");
+	const out = [];
+	let i = 0;
+	while (i < L.length) {
+		if (!L[i].startsWith("diff --git ")) {
+			i++;
+			continue;
+		}
+		const names = gitLine(L[i]);
+		i++;
+		let status = "modified";
+		let oldPath, path = names.b;
+		let binary = false;
+		let renamed = false;
+		const hunks = [];
+		while (i < L.length && !L[i].startsWith("diff --git ")) {
+			const l = L[i];
+			const h = HUNK.exec(l);
+			if (h) {
+				let o = h[2] === void 0 ? 1 : Number(h[2]), n = h[4] === void 0 ? 1 : Number(h[4]);
+				const hunk = {
+					oldStart: Number(h[1]),
+					oldLines: o,
+					newStart: Number(h[3]),
+					newLines: n,
+					lines: []
+				};
+				i++;
+				while (i < L.length && (o > 0 || n > 0)) {
+					const b = L[i];
+					const c = b[0];
+					if (c === "\\") {
+						hunk.lines.push(b);
+						i++;
+						continue;
+					}
+					if (c === "-") o--;
+					else if (c === "+") n--;
+					else {
+						o--;
+						n--;
+					}
+					hunk.lines.push(c === " " || c === "-" || c === "+" ? b : ` ${b}`);
+					i++;
+				}
+				while (i < L.length && L[i][0] === "\\") hunk.lines.push(L[i++]);
+				hunks.push(hunk);
+				continue;
+			}
+			if (l.startsWith("new file mode")) status = "added";
+			else if (l.startsWith("deleted file mode")) status = "deleted";
+			else if (l.startsWith("rename from ")) {
+				renamed = true;
+				oldPath = unquote(l.slice(12));
+			} else if (l.startsWith("rename to ")) path = unquote(l.slice(10));
+			else if (l.startsWith("--- ")) {
+				const p = side(l);
+				if (p !== void 0 && !renamed) oldPath = void 0;
+				if (p === void 0) status = "added";
+			} else if (l.startsWith("+++ ")) {
+				const p = side(l);
+				if (p === void 0) status = "deleted";
+				else path = p;
+			} else if (l.startsWith("Binary files ") || l.startsWith("GIT binary patch")) binary = true;
+			i++;
+		}
+		if (renamed) status = "renamed";
+		if (status === "deleted") path = names.a;
+		out.push({
+			path,
+			...oldPath !== void 0 && renamed ? { oldPath } : {},
+			status,
+			...countHunks(hunks),
+			...binary ? { binary: true } : {},
+			hunks
+		});
+	}
+	return out;
+}
+// src/daemon/git.ts
+var GIT_LIMITS = {
+	summaryMs: 5e3,
+	fileMs: 1e4,
+	summaryBytes: 16777216,
+	fileBytes: 8388608,
+	files: 1e3,
+	untrackedRead: 1e6,
+	/** untracked bytes read for one summary, all files together */
+	untrackedBudget: 33554432,
+	sniff: 8192,
+	perSession: 1,
+	overall: 4,
+	/** a summary this young vouches for `git/file` paths */
+	freshMs: 2e3
+};
+var EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+var SAFE_OPTS = [
+	"--no-pager",
+	"-c",
+	"core.fsmonitor=false",
+	"-c",
+	"core.quotepath=off",
+	"-c",
+	"diff.external=",
+	"-c",
+	"color.ui=false"
+];
+var Timeout = class extends Error {};
+var GitFail = class extends Error {
+	code;
+	stderr;
+	constructor(code, stderr) {
+		super(stderr || `git exited ${code}`);
+		this.code = code;
+		this.stderr = stderr;
+	}
+};
+/** At most `perSession` tasks per key and `overall` in all; the rest queue in arrival order. */
+var Limiter = class {
+	running = 0;
+	busy = /* @__PURE__ */ new Set();
+	waiting = [];
+	overall;
+	perSession;
+	constructor(overall, perSession = 1) {
+		this.overall = overall;
+		this.perSession = perSession;
+	}
+	/** most tasks that ran at once (tests) */
+	peak = 0;
+	run(key, fn) {
+		return new Promise((resolve, reject) => {
+			const go = () => {
+				this.running++;
+				this.busy.add(key);
+				this.peak = Math.max(this.peak, this.running);
+				fn().then(resolve, reject).finally(() => {
+					this.running--;
+					this.busy.delete(key);
+					this.pump();
+				});
+			};
+			this.waiting.push({
+				key,
+				go
+			});
+			this.pump();
+		});
+	}
+	pump() {
+		for (let i = 0; i < this.waiting.length && this.running < this.overall; i++) {
+			const w = this.waiting[i];
+			if (this.busy.has(w.key)) continue;
+			this.waiting.splice(i--, 1);
+			w.go();
+		}
+	}
+};
+/** A path the summary does not list: the route answers 404 and no `git diff` ran for it. */
+var NOT_LISTED = Symbol("not-listed");
+var un = (unavailable, message) => ({
+	unavailable,
+	message
+});
+var short = (sha) => sha.slice(0, 7);
+var refOk = (r) => /^[A-Za-z0-9._/@{}-]+$/.test(r) && !r.startsWith("-");
+var Git = class {
+	limiter;
+	lim;
+	/** git processes started (tests) */
+	spawned = 0;
+	bin;
+	now;
+	roots = /* @__PURE__ */ new Map();
+	cache = /* @__PURE__ */ new Map();
+	inflight = /* @__PURE__ */ new Map();
+	constructor(o = {}) {
+		this.lim = {
+			...GIT_LIMITS,
+			...o.limits
+		};
+		this.bin = o.bin ?? "git";
+		this.now = o.now ?? Date.now;
+		this.limiter = new Limiter(this.lim.overall, this.lim.perSession);
+	}
+	forget(sid) {
+		this.roots.delete(sid);
+		for (const k of [...this.cache.keys()]) if (k.startsWith(`${sid}\0`)) this.cache.delete(k);
+	}
+	env(index) {
+		const e = {
+			...index ? { GIT_INDEX_FILE: index } : {},
+			GIT_OPTIONAL_LOCKS: "0",
+			GIT_TERMINAL_PROMPT: "0",
+			GIT_LITERAL_PATHSPECS: "1",
+			LC_ALL: "C"
+		};
+		for (const k of [
+			"PATH",
+			"HOME",
+			"TMPDIR",
+			"USER",
+			"LOGNAME",
+			"SYSTEMROOT"
+		]) if (process.env[k] !== void 0) e[k] = process.env[k];
+		return e;
+	}
+	/** One git process, killed at the deadline; output beyond `maxBuffer` is cut (truncated), not an error. */
+	exec(cwd, deadline, index) {
+		return (args, o = {}) => new Promise((resolve, reject) => {
+			const left = deadline - this.now();
+			if (left <= 0) return reject(new Timeout());
+			this.spawned++;
+			execFile(this.bin, [...SAFE_OPTS, ...args], {
+				cwd,
+				env: this.env(index),
+				encoding: "buffer",
+				timeout: left,
+				killSignal: "SIGKILL",
+				maxBuffer: o.maxBuffer ?? 1e6,
+				windowsHide: true
+			}, (err, stdout, stderr) => {
+				if (!err) return resolve({
+					stdout,
+					truncated: false
+				});
+				const e = err;
+				if (e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return resolve({
+					stdout: Buffer.from(e.stdout ?? stdout ?? ""),
+					truncated: true
+				});
+				if (e.killed || e.signal === "SIGKILL") return reject(new Timeout());
+				reject(new GitFail(typeof e.code === "number" ? e.code : e.code ?? null, Buffer.from(stderr ?? "").toString("utf8").trim()));
+			});
+		});
+	}
+	/** Run `fn` in the session's git slot; map the failures every operation shares to an `unavailable` answer. */
+	async guarded(sid, cwd, ms, fn) {
+		if (!cwd || !path.isAbsolute(cwd)) return un("no-workspace", "the session has no workspace");
+		try {
+			if (!fs.statSync(cwd).isDirectory()) return un("no-workspace", "the workspace is not a directory");
+		} catch {
+			return un("no-workspace", "the workspace no longer exists");
+		}
+		return this.limiter.run(sid, async () => {
+			const deadline = this.now() + ms;
+			const x = this.exec(cwd, deadline);
+			try {
+				let known = this.roots.get(sid);
+				if (known?.cwd !== cwd) known = void 0;
+				let root = known?.root;
+				if (!root) {
+					root = (await x(["rev-parse", "--show-toplevel"])).stdout.toString("utf8").trim();
+					this.roots.set(sid, {
+						cwd,
+						root
+					});
+				}
+				const priv = fs.mkdtempSync(path.join(os.tmpdir(), "mdp-git-"));
+				try {
+					const real = (await this.exec(root, deadline)([
+						"rev-parse",
+						"--git-path",
+						"index"
+					])).stdout.toString("utf8").trim();
+					const copy = path.join(priv, "index");
+					try {
+						const src = path.resolve(root, real);
+						fs.copyFileSync(src, copy);
+						const st = fs.statSync(src);
+						fs.utimesSync(copy, st.atime, st.mtime);
+					} catch {}
+					return await fn(this.exec(root, deadline, copy), root);
+				} finally {
+					fs.rmSync(priv, {
+						recursive: true,
+						force: true
+					});
+				}
+			} catch (e) {
+				this.roots.delete(sid);
+				if (e instanceof Timeout) return un("timeout", "git took too long");
+				if (e instanceof GitFail) return /not a git repository/i.test(e.stderr) ? un("not-a-repo", "the workspace is not a git repository") : un("error", e.stderr.slice(0, 300) || "git failed");
+				return un("error", e instanceof Error ? e.message : "git failed");
+			}
+		});
+	}
+	async resolveBase(x, kind) {
+		const out = async (args) => {
+			try {
+				return (await x(args)).stdout.toString("utf8").trim() || void 0;
+			} catch (e) {
+				if (e instanceof GitFail) return void 0;
+				throw e;
+			}
+		};
+		const commit = (ref) => refOk(ref) ? out([
+			"rev-parse",
+			"--verify",
+			"-q",
+			`${ref}^{commit}`
+		]) : Promise.resolve(void 0);
+		const head = await commit("HEAD");
+		const headBase = head ? {
+			sha: head,
+			label: `HEAD @ ${short(head)}`
+		} : {
+			sha: EMPTY_TREE,
+			label: "empty tree (no commits)"
+		};
+		if (kind === "head" || !head) return headBase;
+		let def;
+		const remoteHead = await out([
+			"symbolic-ref",
+			"-q",
+			"--short",
+			"refs/remotes/origin/HEAD"
+		]);
+		if (remoteHead && await commit(remoteHead)) def = remoteHead;
+		else for (const c of [
+			"origin/main",
+			"origin/master",
+			"main",
+			"master"
+		]) if (await commit(c)) {
+			def = c;
+			break;
+		}
+		if (!def) return {
+			...headBase,
+			label: `${headBase.label} (no default branch)`
+		};
+		const current = await out([
+			"symbolic-ref",
+			"-q",
+			"--short",
+			"HEAD"
+		]);
+		if (current !== void 0 && current === def.replace(/^origin\//, "")) {
+			const up = await out([
+				"rev-parse",
+				"--abbrev-ref",
+				"--symbolic-full-name",
+				"@{upstream}"
+			]);
+			const upSha = up ? await commit(up) : void 0;
+			return up && upSha ? {
+				sha: upSha,
+				label: `${up} @ ${short(upSha)}`
+			} : headBase;
+		}
+		const mb = await out([
+			"merge-base",
+			"HEAD",
+			def
+		]);
+		return mb ? {
+			sha: mb,
+			label: `${def} @ ${short(mb)}`
+		} : headBase;
+	}
+	/** The summary of the workspace diff against `kind`, or why there is none. */
+	async summary(sid, cwd, kind) {
+		const key = `${sid}\0${kind}`;
+		const p = this.inflight.get(key) ?? this.compute(sid, cwd, kind, key).finally(() => this.inflight.delete(key));
+		this.inflight.set(key, p);
+		return p;
+	}
+	async compute(sid, cwd, kind, key) {
+		const r = await this.guarded(sid, cwd, this.lim.summaryMs, async (x, root) => {
+			const base = await this.resolveBase(x, kind);
+			const diff = await x([
+				"diff",
+				"--raw",
+				"--numstat",
+				"-z",
+				"-M",
+				"--no-ext-diff",
+				"--no-textconv",
+				"--no-color",
+				base.sha,
+				"--"
+			], { maxBuffer: this.lim.summaryBytes });
+			const tracked = parseRaw(diff.stdout.toString("utf8"), diff.truncated);
+			const ls = await x([
+				"ls-files",
+				"--others",
+				"--exclude-standard",
+				"-z"
+			], { maxBuffer: this.lim.summaryBytes });
+			const names = ls.stdout.toString("utf8").split("\0");
+			if (ls.truncated || names.at(-1) === "") names.pop();
+			const total = tracked.length + names.length;
+			const room = Math.max(0, this.lim.files - tracked.length);
+			const untracked = await this.untracked(root, names.slice(0, room));
+			const files = [...tracked, ...untracked].slice(0, this.lim.files);
+			return {
+				root,
+				base: {
+					kind,
+					sha: base.sha,
+					label: base.label
+				},
+				files,
+				total,
+				...total > files.length || diff.truncated || ls.truncated ? { truncated: true } : {}
+			};
+		});
+		if ("unavailable" in r) return { r };
+		const etag = `"${createHash("sha1").update(JSON.stringify(r)).digest("hex").slice(0, 16)}"`;
+		this.cache.set(key, {
+			at: this.now(),
+			value: r,
+			etag
+		});
+		return {
+			r,
+			etag
+		};
+	}
+	/** Untracked files as added: lines counted from disk, never following a symlink; -1 when not counted. */
+	async untracked(root, names) {
+		let budget = this.lim.untrackedBudget;
+		const out = [];
+		for (const p of names) {
+			const f = {
+				path: p,
+				status: "untracked",
+				add: -1,
+				del: 0
+			};
+			out.push(f);
+			const c = await readUntracked(root, p, Math.min(this.lim.untrackedRead, budget), this.lim.sniff);
+			if (!c) continue;
+			budget -= c.read;
+			if (c.binary) {
+				f.binary = true;
+				f.add = 0;
+			} else if (c.hunk) f.add = c.hunk.lines.filter((l) => l[0] === "+").length;
+			else f.add = 0;
+		}
+		return out;
+	}
+	/** One file's diff. `NOT_LISTED` when the summary (at most `freshMs` old, else recomputed) does not list the path. */
+	async file(sid, cwd, kind, p, o = {}) {
+		const key = `${sid}\0${kind}`;
+		let c = this.cache.get(key);
+		if (!c || this.now() - c.at > this.lim.freshMs) {
+			const s = await this.summary(sid, cwd, kind);
+			if ("unavailable" in s.r) return s.r;
+			c = this.cache.get(key);
+			if (!c) return un("error", "summary missing");
+		}
+		const entry = c.value.files.find((f) => f.path === p);
+		if (!entry) return NOT_LISTED;
+		const base = { sha: c.value.base.sha };
+		const cap = o.full || o.ctx ? LIMITS$1.hardLines : LIMITS$1.fileLines;
+		const shape = (d, expandable) => {
+			const total = hunkLines(d.hunks);
+			const cut = cutHunks(d.hunks, cap);
+			return {
+				...d,
+				hunks: cut.hunks,
+				...cut.truncated ? { truncated: cut.truncated } : {},
+				expandable: expandable && !cut.truncated && total > 0,
+				base
+			};
+		};
+		if (entry.status === "untracked") {
+			const r = await readUntracked(c.value.root, p, this.lim.untrackedRead, this.lim.sniff);
+			if (!r || r.binary || !r.hunk) return {
+				path: p,
+				status: "untracked",
+				add: r?.binary || r ? 0 : -1,
+				del: 0,
+				...r?.binary ? { binary: true } : {},
+				hunks: [],
+				expandable: false,
+				base
+			};
+			return shape({
+				path: p,
+				status: "untracked",
+				add: r.hunk.lines.filter((l) => l[0] === "+").length,
+				del: 0,
+				hunks: [r.hunk]
+			}, false);
+		}
+		return await this.guarded(sid, cwd, this.lim.fileMs, async (x) => {
+			const run = await x([
+				"diff",
+				o.ctx ? "-U1000000" : "-U3",
+				"-M",
+				"--no-ext-diff",
+				"--no-textconv",
+				"--no-color",
+				c.value.base.sha,
+				"--",
+				p,
+				...entry.oldPath ? [entry.oldPath] : []
+			], { maxBuffer: this.lim.fileBytes });
+			const d = parseDiff(run.stdout.toString("utf8")).find((s) => s.path === p || s.oldPath === p) ?? {
+				path: p,
+				status: entry.status,
+				add: 0,
+				del: 0,
+				hunks: []
+			};
+			const counts = run.truncated ? {
+				add: entry.add,
+				del: entry.del
+			} : {
+				add: d.add,
+				del: d.del
+			};
+			const whole = d.status === "added" || d.status === "deleted";
+			return shape({
+				...d,
+				path: p,
+				...entry.oldPath ? { oldPath: entry.oldPath } : {},
+				status: entry.status,
+				...counts
+			}, !o.ctx && !whole && !d.binary);
+		});
+	}
+};
+/** An untracked file read for its counts and hunk: `lstat`, a symlink shown as its target, a NUL in the first bytes means binary. */
+async function readUntracked(root, rel, limit, sniff) {
+	try {
+		const abs = path.resolve(root, rel);
+		const realRoot = await fs.promises.realpath(root);
+		const dir = await fs.promises.realpath(path.dirname(abs));
+		if (dir !== realRoot && !dir.startsWith(realRoot + path.sep)) return void 0;
+		const st = await fs.promises.lstat(path.join(dir, path.basename(abs)));
+		if (st.isSymbolicLink()) return {
+			binary: false,
+			hunk: {
+				oldStart: 0,
+				oldLines: 0,
+				newStart: 1,
+				newLines: 1,
+				lines: [`+${await fs.promises.readlink(path.join(dir, path.basename(abs)))}`, "\\ No newline at end of file"]
+			},
+			read: 0
+		};
+		if (!st.isFile() || st.size > limit) return void 0;
+		const buf = await fs.promises.readFile(path.join(dir, path.basename(abs)));
+		if (buf.subarray(0, sniff).includes(0)) return {
+			binary: true,
+			read: buf.length
+		};
+		const text = buf.toString("utf8");
+		return {
+			binary: false,
+			hunk: text ? allAdded(text) : void 0,
+			read: buf.length
+		};
+	} catch {
+		return;
+	}
+}
+// src/daemon/git-routes.ts
+var SID$1 = "([A-Za-z0-9][A-Za-z0-9._-]{0,127})";
+var MAX_PATH = 4096;
+function registerGit(d, o) {
+	const git = o.git instanceof Git ? o.git : new Git(o.git);
+	const bad = (res, why) => send(res, 400, {
+		error: "bad_request",
+		message: why
+	});
+	const baseOf = (v) => v === "head" || v === "branch" ? v : void 0;
+	const workspace = async (id) => {
+		const idx = await o.store.index(id);
+		return idx ? { cwd: idx.meta?.workspace || o.rootOf?.(id) } : void 0;
+	};
+	d.tcp.get(new RegExp(`^/api/s/${SID$1}/git$`), async (ctx) => {
+		const id = ctx.match[1], q = ctx.url.searchParams;
+		const base = baseOf(q.get("base"));
+		if (!base) return bad(ctx.res, "base must be head or branch");
+		if (!isSessionId(id)) return send(ctx.res, 404, "not found");
+		const ws = await workspace(id);
+		if (!ws) return send(ctx.res, 404, "not found");
+		const { r, etag } = await git.summary(id, ws.cwd, base);
+		const body = JSON.stringify(r);
+		if ("unavailable" in r) return reply(ctx.req, ctx.res, {
+			type: "application/json",
+			body,
+			cache: "no-store"
+		});
+		await reply(ctx.req, ctx.res, {
+			type: "application/json",
+			body,
+			cache: "no-cache",
+			etag
+		});
+	});
+	d.tcp.get(new RegExp(`^/api/s/${SID$1}/git/file$`), async (ctx) => {
+		const id = ctx.match[1], q = ctx.url.searchParams;
+		const base = baseOf(q.get("base")), path = q.get("path"), full = q.get("full"), cx = q.get("ctx");
+		if (!base) return bad(ctx.res, "base must be head or branch");
+		if (!path || path.length > MAX_PATH || path.includes("\0")) return bad(ctx.res, "bad path");
+		if (full !== null && full !== "1") return bad(ctx.res, "full must be 1");
+		if (cx !== null && cx !== "all") return bad(ctx.res, "ctx must be all");
+		if (!isSessionId(id)) return send(ctx.res, 404, "not found");
+		const ws = await workspace(id);
+		if (!ws) return send(ctx.res, 404, "not found");
+		const r = await git.file(id, ws.cwd, base, path, {
+			...full ? { full: true } : {},
+			...cx ? { ctx: "all" } : {}
+		});
+		if (r === NOT_LISTED) return send(ctx.res, 404, "not found");
+		const body = JSON.stringify(r);
+		if ("unavailable" in r) return reply(ctx.req, ctx.res, {
+			type: "application/json",
+			body,
+			cache: "no-store"
+		});
+		const etag = `"${createHash("sha1").update(body).digest("hex").slice(0, 16)}"`;
+		await reply(ctx.req, ctx.res, {
+			type: "application/json",
+			body,
+			cache: "no-cache",
+			etag
+		});
+	});
+	return git;
+}
 // src/shared/themes.ts
 var THEMES = {
 	"catppuccin-mocha": {
@@ -4323,6 +6875,24 @@ function registerRoutes(d, o) {
 		};
 	};
 	const lastWorking = /* @__PURE__ */ new Map();
+	const hintAt = /* @__PURE__ */ new Map();
+	const hintMs = o.worktreeMs ?? 1e3;
+	function worktreeHint(id, seq) {
+		const st = hintAt.get(id) ?? { last: -1e400 };
+		hintAt.set(id, st);
+		const fire = () => {
+			st.last = Date.now();
+			st.timer = void 0;
+			hub.broadcast(id, "worktree", {}, seq);
+		};
+		if (st.timer) return;
+		const wait = st.last + hintMs - Date.now();
+		if (wait <= 0) fire();
+		else {
+			st.timer = setTimeout(fire, wait);
+			st.timer.unref?.();
+		}
+	}
 	async function emitChanges(id, seq, ch) {
 		const idx = await store.index(id);
 		if (!idx) return;
@@ -4350,6 +6920,7 @@ function registerRoutes(d, o) {
 			});
 		}
 		if (styleChanged) hub.emit(id, seq, "style", {});
+		if (ch.touched) worktreeHint(id, seq);
 	}
 	d.sock.post("/ingest", async ({ req, res }) => {
 		let body;
@@ -4752,6 +7323,12 @@ function registerRoutes(d, o) {
 			etag: `"${t.rev}"`
 		});
 	});
+	registerChanges(d, { store });
+	registerGit(d, {
+		store,
+		rootOf: paths.rootOf,
+		git: o.git
+	});
 	d.tcp.get(new RegExp(`^/api/s/${SID}/blob/([0-9a-f]{40})$`), async ({ req, res, url, match }) => {
 		const blob = await store.blob(match[1], match[2]);
 		if (!blob) return notFound(res);
@@ -4906,6 +7483,7 @@ function registerRoutes(d, o) {
 			});
 		},
 		close() {
+			for (const h of hintAt.values()) clearTimeout(h.timer);
 			clearInterval(timer);
 			clearInterval(fileTimer);
 			clearInterval(sweepTimer);
@@ -5149,7 +7727,7 @@ var BridgeClient = class {
 	}
 	open(port) {
 		return new Promise((resolve) => {
-			const s = net.connect({
+			const s = net$1.connect({
 				host: "127.0.0.1",
 				port
 			});

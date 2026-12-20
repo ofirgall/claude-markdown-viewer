@@ -1,12 +1,12 @@
 // Pure ingest logic (design D3, D4): applies a push to a session's in-memory
 // state and says what to persist. No HTTP, no disk.
 import type {
-  ChangeSummary, IndexTurn, IngestBody, IngestResult, SessionIndex, SessionMeta, SessionOptions, Turn, TurnText,
+  Call, ChangeSummary, IndexTurn, IngestBody, IngestResult, SessionIndex, SessionMeta, SessionOptions, Turn, TurnText,
 } from '../shared/model.ts'
 import type { SessionMessage } from '../shared/messages.ts'
 import { analyzeTurn } from './text.ts'
-import { deriveFiles } from './files.ts'
-import { buildTurn, hashMessage, oneLine, splitTurns } from './turns.ts'
+import { deriveFiles, EDIT_TOOLS } from './files.ts'
+import { buildTurn, hashMessage, oneLine, splitTurns, type MemoEntry } from './turns.ts'
 import { attachmentLabel } from '../shared/attachment-block.ts'
 
 /** An index entry plus what ingest needs to recompute: not served to pages. */
@@ -36,6 +36,9 @@ export interface SessionState {
   live?: Turn
 }
 
+/** Per session, in memory only (never persisted): what extracting each edit call's change gave (see buildTurn's ExtractMemo). */
+const memos = new WeakMap<SessionState, Map<string, MemoEntry>>()
+
 export const newState = (id: string): SessionState => ({
   id, seq: 0, options: {}, hashes: [], records: [], tail: [], liveStart: 0, ended: false,
 })
@@ -45,6 +48,8 @@ export interface Writes {
   dirty: boolean
   /** tool input/output text not yet known for this session, by hash */
   blobs: Map<string, string>
+  /** file snapshot texts (change-review D4) not yet known for this session, by hash; stored gzipped, never served */
+  snaps: Map<string, string>
   /** turns to write as t/<n>.<rev>.json (+ text), each at a rev never written before */
   sealed: { turn: Turn; text: TurnText }[]
 }
@@ -54,7 +59,7 @@ export interface Outcome {
   writes: Writes
 }
 
-const noWrites = (): Writes => ({ dirty: false, blobs: new Map(), sealed: [] })
+const noWrites = (): Writes => ({ dirty: false, blobs: new Map(), snaps: new Map(), sealed: [] })
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 export function titleOf(s: Pick<SessionState, 'meta'>): string {
@@ -151,11 +156,13 @@ export function applyIngest(s: SessionState, body: IngestBody, sessionsRoot?: st
     for (const it of oldLive?.items ?? []) if (it.kind === 'tools') for (const c of it.calls) {
       known.add(c.inRef)
       if (c.outRef) known.add(c.outRef)
+      if (c.change) known.add(c.change.ref)
     }
     const records = oldRecords.slice(0, firstN - 1)
+    const memo = { prev: memos.get(s) ?? new Map<string, MemoEntry>(), next: new Map<string, MemoEntry>() }
     groups.forEach((g, i) => {
       const n = firstN + i
-      const b = buildTurn(n, g.messages, sessionsRoot === undefined ? undefined : { sessionsRoot, sid: s.id })
+      const b = buildTurn(n, g.messages, sessionsRoot === undefined ? undefined : { sessionsRoot, sid: s.id }, memo)
       const old = oldRecords[n - 1]
       if (old && old.hash === b.hash) {
         records.push({ ...old, start: g.start })
@@ -173,7 +180,9 @@ export function applyIngest(s: SessionState, body: IngestBody, sessionsRoot?: st
       })
       built.set(n, b.turn)
       for (const [h, text] of b.blobs) if (!(oldLive?.n === n && known.has(h))) writes.blobs.set(h, text)
+      for (const [h, text] of b.snaps) writes.snaps.set(h, text)
     })
+    memos.set(s, memo.next)
     s.records = records
     s.hashes = s.hashes.slice(0, from).concat(newHashes)
     const last = groups.at(-1)
@@ -216,11 +225,25 @@ export function applyIngest(s: SessionState, body: IngestBody, sessionsRoot?: st
   s.seq = nextSeq
   const changed: ChangeSummary = { index, turns }
   if (liveChange) changed.live = liveChange
+  if ([...changedN].some(n => built.has(n) && completedWorkspaceCall(built.get(n)!, oldLive))) changed.touched = true
   return { result: { status: 200, seq: s.seq, changed }, writes }
 
   function resync(): Outcome {
     return { result: { status: 409, resync: true }, writes: noWrites() }
   }
+}
+
+/** Did an edit or Bash call of `next` become done or failed in this push (it was absent or running in `old`)? change-review D9. */
+function completedWorkspaceCall(next: Turn, old: Turn | undefined): boolean {
+  const before = new Map<string, Call['status']>()
+  if (old?.n === next.n) for (const it of old.items) if (it.kind === 'tools') for (const c of it.calls) before.set(c.id, c.status)
+  for (const it of next.items) {
+    if (it.kind !== 'tools') continue
+    for (const c of it.calls) {
+      if ((c.name === 'Bash' || EDIT_TOOLS.has(c.name)) && c.status !== 'running' && (before.get(c.id) ?? 'running') === 'running') return true
+    }
+  }
+  return false
 }
 
 function fromItem(old: Turn | undefined, next: Turn): number {

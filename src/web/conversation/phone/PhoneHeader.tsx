@@ -5,9 +5,10 @@ import type { Session } from '../data/session'
 import { toggleSearch } from '../search/state'
 import { hostActions } from '../host'
 import { theme, toggleTheme } from '../prefs'
-import { embedded, filesPinned, searchOpen, setTurnsOpen, toggleAllTools, toggleFilesPinned, toolsOpen, turnsOpen } from '../ui'
+import { embedded, filesPinned, searchOpen, setFilesPinned, setTurnsOpen, toggleAllTools, toggleFilesPinned, toolsOpen, turnsOpen } from '../ui'
 import { BranchIcon, FilesIcon, MoonIcon, PrIcon, SearchIcon, SunIcon, TurnsIcon } from '../icons'
 import { Chip, branchUrl } from '../Header'
+import { canReview, openReview } from '../review/state'
 
 export function PhoneHeader(p: { session: Session }) {
   const idx = () => p.session.state.index
@@ -49,6 +50,9 @@ export function PhoneHeader(p: { session: Session }) {
         </Show>
         <Show when={more()}>
           <div class="ph-more" data-testid="more-menu" role="menu">
+            <Show when={canReview(p.session.state)}>
+              <button type="button" class="btn btn-text" data-testid="review-btn" onClick={() => { setMore(false); setFilesPinned(false); setTurnsOpen(false); openReview() }}><span aria-hidden="true">±</span><span>Review changes</span></button>
+            </Show>
             <button type="button" class="btn btn-text" classList={{ active: toolsOpen() }} data-testid="tools-btn" onClick={() => { toggleAllTools(); setMore(false) }}>{toolsOpen() ? 'Collapse tool calls' : 'Expand tool calls'}</button>
             <button type="button" class="btn btn-text" data-testid="theme-btn" onClick={() => { toggleTheme(); setMore(false) }}>
               <Show when={theme() === 'dark'} fallback={<SunIcon />}><MoonIcon /></Show><span>{theme() === 'dark' ? 'Light theme' : 'Dark theme'}</span>

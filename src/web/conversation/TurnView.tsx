@@ -5,6 +5,8 @@ import { Md } from './Md'
 import { ToolGroup } from './ToolCalls'
 import { PromptAttachments } from './attachments/PromptAttachments'
 import { PaperclipGlyph } from './attachments/glyphs'
+import { TurnChanges } from './review/TurnChanges'
+import { canReview } from './review/state'
 
 /** Prompts the reader opened ("Show less" closes them again): kept while the page is open, keyed by turn number. */
 const openPrompts = new Set<number>()
@@ -98,6 +100,8 @@ export function TurnView(p: { session: Session; entry: IndexTurn; onReady: () =>
       check()
     }
   })
+  // the review's entry points in this turn's calls (change-review U4): only when the daemon serves changes
+  const review = () => (canReview(p.session.state) ? { n: p.entry.n, rev: p.entry.sealed ? p.entry.rev : undefined, workspace: p.session.state.index?.meta?.workspace } : undefined)
   return (
     <>
       <div class="sticky-prompt" data-testid="sticky-prompt" title="Back to the start of this turn" onClick={p.onBar}>
@@ -114,11 +118,12 @@ export function TurnView(p: { session: Session; entry: IndexTurn; onReady: () =>
               <div class="assistant-msg"><Md text={(item() as Extract<Item, { kind: 'text' }>).md} onSettled={once()} /></div>
             </Match>
             <Match when={item().kind === 'tools'}>
-              <ToolGroup session={p.session.id} calls={(item() as Extract<Item, { kind: 'tools' }>).calls} attachments={turn()?.attachments} />
+              <ToolGroup session={p.session.id} calls={(item() as Extract<Item, { kind: 'tools' }>).calls} attachments={turn()?.attachments} review={review()} />
             </Match>
           </Switch>
         )}</Index>
       </div>
+      <Show when={turn()}>{t => <TurnChanges session={p.session} n={p.entry.n} turn={t()} />}</Show>
     </>
   )
 }

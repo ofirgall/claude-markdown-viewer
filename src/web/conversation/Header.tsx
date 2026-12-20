@@ -4,6 +4,7 @@ import { toggleFollow } from './nav'
 import { hostActions } from './host'
 import { peekIn, peekOut } from './files'
 import { toggleSearch } from './search/state'
+import { canReview, openReview } from './review/state'
 import { cycleWidth, headerPinned, setWidth, theme, toggleHeaderPinned, toggleTheme, width } from './prefs'
 import {
   embedded, filesPinned, follow, searchOpen, setTurnsOpen, toggleFilesPinned, toggleAllTools, toolsOpen, turnsOpen,
@@ -80,6 +81,9 @@ export function Header(p: { session: Session }) {
             <span>{idx()!.files.length}</span>
           </button>
         </div>
+      </Show>
+      <Show when={canReview(p.session.state)}>
+        <button class="btn btn-text review-btn" title="Review changes (c)" aria-label="Review changes" data-testid="review-btn" onClick={() => openReview()}>±</button>
       </Show>
       <button class="btn" classList={{ active: searchOpen() }} title="Search (/ or Ctrl+F)" data-testid="search-btn" onClick={toggleSearch}><SearchIcon /></button>
       <button class="btn" title="Toggle light/dark" data-testid="theme-btn" onClick={toggleTheme}>

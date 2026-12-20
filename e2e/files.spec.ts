@@ -52,7 +52,9 @@ test('the panel lists the current turn\'s files; hover peeks, F pins', async ({ 
   await expect(items.nth(0)).toContainText('Write')
   await expect(items.nth(1)).toContainText('notes.txt')
   await expect(items.nth(1)).toContainText('Edit')
-  await expect(items.nth(1)).toContainText('not Markdown')
+  // the daemon serves changes: every row offers its diff, and a file that is not Markdown is no longer tagged so
+  await expect(items.nth(1)).not.toContainText('not Markdown')
+  await expect(page.getByTestId('files-diff')).toHaveCount(2)
   expect(await items.nth(0).innerText()).not.toContain(ws) // relative to the workspace
   await page.getByTestId('files-all').click()
   await expect(items).toHaveCount(3)
@@ -148,10 +150,11 @@ test('open a Markdown file, edit it on disk, the page updates within 1 s; Esc an
   await expect(view).toBeVisible()
   await page.getByTestId('file-back').click() // the button
   await same()
-  // a file that is not Markdown shows its path only
+  // a file that is not Markdown opens its diff: the review of its turn, over the conversation as the file view is
   await page.getByTestId('files-edge').hover()
   await page.getByTestId('files-item').nth(1).click()
-  await expect(page.getByTestId('file-msg')).toContainText('not Markdown')
+  await expect(page.getByTestId('review-view')).toBeVisible()
+  await expect(page.getByTestId('rv-title')).toHaveText('Changes: Turn 12')
   await page.keyboard.press('Escape')
   await same()
 })

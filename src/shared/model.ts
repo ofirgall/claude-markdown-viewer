@@ -19,6 +19,8 @@ export interface Call {
   outBytes: number
   /** a `Read` of one of its turn's attachments (prompt-attachments U13): that attachment's id; the label then names the file, not its storage path */
   attachment?: string
+  /** a successful edit call's recorded change (change-review D2): the blob `ref` holds an `EditChange`; `add`/`del` are its line counts */
+  change?: { ref: string; add: number; del: number }
 }
 
 /** A file attached to a prompt (prompt-attachments): what a turn, a queued send and an upload answer carry. */
@@ -46,6 +48,11 @@ export interface Turn {
   attachments?: Attachment[]
   items: Item[]
   failed: boolean
+  /**
+   * Set on a turn built with edit calls once changes are recorded (change-review D3): an edit call without `change` then
+   * has none (failed, staged, wrote nothing). Absent on turns stored before: their edit calls are reconstructed from input.
+   */
+  recorded?: true
 }
 
 export interface TurnCounts {
@@ -150,6 +157,8 @@ export interface ChangeSummary {
   turns: number[]
   /** the unsealed turn changed: items from `fromItem` on are new or different */
   live?: { n: number; rev: number; fromItem: number }
+  /** an edit or Bash call became done or failed: the workspace may have changed (the `worktree` hint, change-review D9) */
+  touched?: true
 }
 
 export type IngestResult =
@@ -185,6 +194,8 @@ export interface SseEvents {
   queue: QueueEvent
   /** the session's controls changed, or became (un)available (controls-protocol.ts) */
   controls: ControlsView
+  /** the session's workspace may have changed (an edit or Bash call completed); at most one per second per session (change-review D9) */
+  worktree: Record<string, never>
   /** theme options or the custom CSS changed: re-link theme.css/custom.css */
   style: Record<string, never>
 }
@@ -200,3 +211,116 @@ export interface SearchResult {
   total: number
   hits: SearchHit[]
 }
+
+// ---- Change review (change-review D2, D5, D6, D12). One diff shape for every source.
+
+/** One hunk, exactly Claude Code's `structuredPatch` element and jsdiff's. Lines are prefixed ' ', '-', '+' or '\\' (`\ No newline at end of file`). */
+export interface Hunk { oldStart: number; oldLines: number; newStart: number; newLines: number; lines: string[] }
+
+export type DiffStatus = 'added' | 'modified' | 'deleted' | 'renamed' | 'untracked'
+
+export interface FileDiff {
+  path: string
+  oldPath?: string
+  status: DiffStatus
+  add: number
+  del: number
+  binary?: true
+  hunks: Hunk[]
+  /** hunks were cut at the line limit: `lines` is the total number of lines the diff holds (add/del are always the full counts) */
+  truncated?: { lines: number }
+  /** the answer's line budget was spent: counts are given, hunks are not (ask again with `path`) */
+  omitted?: true
+  /** `ctx=all` would give more context (the file's content is known and the answer is not already whole) */
+  expandable?: boolean
+}
+
+/** Why a net diff is not given. */
+export type NetWhy = 'unknown' | 'too-large' | 'too-different'
+
+/** The blob behind `Call.change`. */
+export interface EditChange {
+  v: 1
+  /** tool_use_id */
+  call: string
+  tool: 'Edit' | 'Write' | 'MultiEdit' | 'NotebookEdit'
+  path: string
+  status: 'added' | 'modified'
+  hunks: Hunk[]
+  add: number
+  del: number
+  /** false: reconstructed from input, line numbers unknown (oldStart/newStart = 0) */
+  located: boolean
+  /** snapshot hashes (`snap/<sha1>.gz`, never served); sha1('') for a created file's before */
+  before?: string
+  after?: string
+  /** content was too large to snapshot (> 1 MB) */
+  noSnap?: 'too-large'
+  replaceAll?: true
+  userModified?: true
+  cell?: { id?: string; mode: 'replace' | 'insert' | 'delete' }
+  /** a Write update whose previous content is not known */
+  note?: 'previous-unknown'
+}
+
+/** One edit inside `changes/t/<n>` and `changes/file`: an `EditChange` without its blob-only fields, with hunks while the budget lasts. */
+export interface EditEntry {
+  call: string
+  tool: EditChange['tool']
+  status: EditChange['status']
+  add: number
+  del: number
+  located: boolean
+  cell?: EditChange['cell']
+  note?: 'previous-unknown'
+  replaceAll?: true
+  userModified?: true
+  hunks?: Hunk[]
+  truncated?: { lines: number }
+  omitted?: true
+  /** `ctx=all` would give this edit with full context (its before and after content is known) */
+  expandable?: boolean
+}
+
+/** One file's changes in one turn. `add`/`del` are the net counts when `net` is given, else the sum over `edits`. */
+export interface TurnFileChanges {
+  path: string
+  status: 'added' | 'modified'
+  add: number
+  del: number
+  net: FileDiff | null
+  netWhy?: NetWhy
+  /** the file also changed between Claude's edits (Bash, a formatter, the person); the net diff includes that */
+  outside?: true
+  edits: EditEntry[]
+}
+
+/** `GET changes/t/<n>`: files in first-edit order, edits in call order. */
+export interface TurnChanges { n: number; rev: number; files: TurnFileChanges[] }
+
+/** `GET changes/file?path=`: each touching turn in order, and the session net. */
+export interface FileChanges {
+  path: string
+  turns: (Omit<TurnFileChanges, 'path' | 'status'> & { n: number; rev: number; status: 'added' | 'modified' })[]
+  session: FileDiff | null
+  sessionWhy?: NetWhy
+  /** the file changed between turns' edits outside Claude's edit calls */
+  outside?: true
+}
+
+export type WorktreeBase = 'head' | 'branch'
+export interface WorktreeFile { path: string; oldPath?: string; status: DiffStatus; add: number; del: number; binary?: true }
+/** `GET git?base=`; `add`/`del` of -1: not counted (an untracked file over the read limit). */
+export interface WorktreeSummary {
+  root: string
+  base: { kind: WorktreeBase; sha: string; label: string }
+  files: WorktreeFile[]
+  /** number of changed files in all, also when `files` was cut */
+  total: number
+  truncated?: true
+}
+/** The 200 answer of `git` and `git/file` when the workspace diff can't be given. */
+export interface Unavailable { unavailable: 'no-workspace' | 'not-a-repo' | 'timeout' | 'error'; message: string }
+export type WorktreeResult = WorktreeSummary | Unavailable
+/** `GET git/file?base=&path=`: the file's diff and the commit it was taken against. */
+export type GitFileDiff = FileDiff & { base: { sha: string } }

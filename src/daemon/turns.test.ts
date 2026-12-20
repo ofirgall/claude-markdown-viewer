@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import { buildTurn, clean, oneLine, sha1, splitTurns, toolLabel } from './turns'
 import { asst, results, tool, user } from './test-fixtures'
+import { editCall } from './changes-fixtures'
 import { compose } from '../shared/attachment-block.ts'
 import { applyIngest, buildIndex, newState } from './ingest.ts'
 import type { SessionMessage } from '../shared/messages.ts'
@@ -196,5 +197,40 @@ describe('attachment blocks in prompts (prompt-attachments D9)', () => {
       applyIngest(s, { session: SID, base: 0, from: 0, messages: [user(compose('hi', [shot]))] })
       expect(buildIndex(s).turns[0]!.prompt).toContain('mdp-attachments')
     })
+  })
+})
+
+describe('edit calls carry their change (change-review D2)', () => {
+  const a = 'one\ntwo\nthree\n'
+  const msgs = (): SessionMessage[] => [
+    user('edit'),
+    asst('on it', editCall('e1', '/w/a.ts', a, 'one\nTWO\nthree\n'), editCall('e2', '/w/b.ts', 'x\n', 'x\ny\n')),
+    asst('', { ...tool('e3', 'Edit', { file_path: '/w/c.ts', old_string: 'q', new_string: 'r' }, 'String to replace not found', true) }),
+  ]
+
+  test('a done call has a ref and counts and the turn resource holds no hunk; a failed call has none', () => {
+    const b = buildTurn(1, msgs())
+    const calls = b.turn.items.flatMap(i => (i.kind === 'tools' ? i.calls : []))
+    expect(calls.map(c => c.change && { add: c.change.add, del: c.change.del })).toEqual([{ add: 1, del: 1 }, { add: 1, del: 0 }, undefined])
+    expect(calls[2]!.status).toBe('failed')
+    expect(JSON.stringify(b.turn)).not.toContain('hunks')
+    const blob = JSON.parse(b.blobs.get(calls[0]!.change!.ref)!)
+    expect(blob).toMatchObject({ v: 1, call: 'e1', path: '/w/a.ts', add: 1, del: 1 })
+    expect(blob.hunks).toHaveLength(1)
+    expect(b.turn.recorded).toBe(true)
+    expect(b.snaps.size).toBe(4) // a, a', 'x\n', 'x\ny\n'
+  })
+
+  test('building the same messages again gives the same turn hash and refs', () => {
+    expect(buildTurn(1, msgs()).hash).toBe(buildTurn(1, msgs()).hash)
+    const s = newState('s')
+    applyIngest(s, { session: 's', base: 0, from: 0, messages: msgs() })
+    const hash = s.records[0]!.hash
+    applyIngest(s, { session: 's', base: 1, from: 0, messages: msgs() })
+    expect(s.records[0]!.hash).toBe(hash)
+  })
+
+  test('a turn without edit calls is built as before (no marker)', () => {
+    expect(buildTurn(1, [user('hi'), asst('yo', tool('b1', 'Bash', { command: 'ls' }, 'x'))]).turn.recorded).toBeUndefined()
   })
 })

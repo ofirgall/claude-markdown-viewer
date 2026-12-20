@@ -71,3 +71,13 @@ export const prefs = store
 
 /** Set the mode from outside (the embed's `theme` option); not remembered. */
 export const setTheme = (m: Mode): void => applyTheme(m)
+
+// ---- the review's diff view (change-review U7): unified or split, remembered; a narrow column shows unified without changing it
+export type DiffView = 'unified' | 'split'
+const [diffView, setDiffViewSignal] = createSignal<DiffView>(store.get('cp-diff-view') === 'split' ? 'split' : 'unified')
+export { diffView }
+export function setDiffView(v: DiffView): void {
+  store.set('cp-diff-view', v)
+  setDiffViewSignal(v)
+}
+export const toggleDiffView = (): void => setDiffView(diffView() === 'split' ? 'unified' : 'split')

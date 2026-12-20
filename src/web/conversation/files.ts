@@ -13,6 +13,8 @@ export const peekOut = (): void => { clearTimeout(leaveTimer); leaveTimer = setT
 export const filesVisible = (): boolean => filesPinned() || (!isPhone() && peek())
 /** all turns' files instead of the current turn's */
 export const [filesAll, setFilesAll] = createSignal(false)
+/** The review scope of the list a file was opened from (the file view's `Diff`): its turn, or the session for the all-turns list. */
+export const [fileScope, setFileScope] = createSignal<'s' | `t:${number}`>('s')
 
 // ---- paths
 /** The path relative to the session's workspace when it lies below it. */
