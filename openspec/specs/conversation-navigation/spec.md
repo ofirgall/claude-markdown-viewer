@@ -50,11 +50,15 @@ The keyboard model of the conversation page: moving between turns and through th
 - **THEN** the page goes to the first code block of the next turn that has one
 
 ### Requirement: Toggles
-`t` SHALL toggle the turns list, `f` follow mode, `e` expanding all tool calls, `w` the content width presets, `F` pinning the files panel, `H` pinning the header open, `/` and `Ctrl+F` search, `r` reload.
+`t` SHALL toggle the turns list, `f` follow mode, `e` expanding all tool calls, `w` the content width presets, `F` pinning the files panel, `H` pinning the header open, `/` and `Ctrl+F` search, `r` reload. `c` SHALL open the review of changes.
 
 #### Scenario: f while scrolled up
 - **WHEN** the reader presses `f` with follow mode off
 - **THEN** the page goes to the end and follow mode is on
+
+#### Scenario: c opens the review
+- **WHEN** the reader presses `c` in the conversation
+- **THEN** the review of changes opens over the conversation
 
 ### Requirement: Keys yield to typing and overlays
 Navigation keys SHALL NOT act while focus is in a text field, or with Ctrl, Alt or Meta held (except `Ctrl+F`). While a diagram is full screen, `←`/`→` SHALL step diagrams and `Esc` SHALL close it.
