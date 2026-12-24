@@ -21,6 +21,25 @@ On the desktop layout the reader SHALL be able to add a note to the selected tex
 - **WHEN** the reader presses `v` and then `ap` in cursor mode
 - **THEN** the paragraph is selected and no note field opens
 
+### Requirement: Annotating from the right-click menu
+On the desktop layout, a right click on the page with text selected in the view in front, by the mouse or in cursor mode, SHALL open a small menu of the page in place of the browser's, with "Add note", which opens the note field as `a` does, and "Copy", which copies the selection. Without a selection, and with Shift held, the browser's own menu SHALL open. The menu SHALL work from the keyboard and close on `Esc`, a click elsewhere or scrolling, giving the focus and the selection back.
+
+#### Scenario: Note from the menu
+- **WHEN** the reader selects a sentence with the mouse, right-clicks it and picks "Add note"
+- **THEN** the note field opens for that sentence, as with `a`
+
+#### Scenario: No selection
+- **WHEN** the reader right-clicks text with nothing selected
+- **THEN** the browser's own menu opens
+
+#### Scenario: Shift
+- **WHEN** the reader holds Shift and right-clicks a selection
+- **THEN** the browser's own menu opens
+
+#### Scenario: Esc
+- **WHEN** the menu is open and the reader presses `Esc`
+- **THEN** the menu closes and the selection is still there
+
 ### Requirement: Annotating by label
 `a` with nothing selected SHALL show the labels quick copy shows, and typing one SHALL open the note field for that thing. The labels SHALL say which of the two they are for.
 

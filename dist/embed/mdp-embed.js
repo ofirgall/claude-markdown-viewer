@@ -18452,99 +18452,198 @@ function pE(e, t) {
 		UT();
 	};
 }
+// src/web/conversation/cursor/SelectionMenu.tsx
+var mE = /*#__PURE__*/ U("<div class=sel-menu role=menu aria-label=\"Selected text\"data-testid=selmenu tabindex=-1><div class=sel-menu-hint aria-hidden=true>Shift+right-click: browser menu"), hE = /*#__PURE__*/ U("<button type=button role=menuitem class=sel-menu-item><span></span><kbd>"), gE = (e) => !!e && (e.isContentEditable || /^(TEXTAREA|SELECT|INPUT)$/.test(e.tagName));
+function _E(e) {
+	let [t, n] = C(null), r, i = null, a = (e) => {
+		t() && (n(null), e && i?.isConnected && i.focus({ preventScroll: !0 }), i = null);
+	}, o = [{
+		label: "Add note",
+		key: "a",
+		testid: "selmenu-note",
+		act: (e) => {
+			a(!1), Lw.annotate?.(e);
+		}
+	}, {
+		label: "Copy",
+		key: "y",
+		testid: "selmenu-copy",
+		act: (t) => {
+			a(!0), e.copy(t.text, t.range);
+		}
+	}];
+	N(() => {
+		let e = (e) => {
+			if (e.shiftKey) return a(!1);
+			if (gn() || d0() || Av() || so() || w8() || FT()) return;
+			let t = e.target instanceof Element ? e.target : null;
+			if (!t || gE(t) || t.closest(".sel-menu") || !(Ew()?.surface.root())?.contains(t)) return;
+			let o = Ow();
+			o?.text && (e.preventDefault(), i = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null, n({
+				x: e.clientX,
+				y: e.clientY,
+				sel: o
+			}), queueMicrotask(() => {
+				if (!r) return;
+				let t = r.getBoundingClientRect();
+				r.style.left = `${Math.max(4, Math.min(e.clientX, innerWidth - t.width - 4))}px`, r.style.top = `${Math.max(4, Math.min(e.clientY, innerHeight - t.height - 4))}px`, r.querySelector("[role=menuitem]")?.focus({ preventScroll: !0 });
+			}));
+		}, o = (e) => {
+			t() && !(e.target instanceof Node && r?.contains(e.target)) && a(!1);
+		}, s = () => a(!1);
+		window.addEventListener("contextmenu", e, !0), window.addEventListener("pointerdown", o, !0), window.addEventListener("scroll", s, !0), window.addEventListener("resize", s), window.addEventListener("blur", s), P(() => {
+			window.removeEventListener("contextmenu", e, !0), window.removeEventListener("pointerdown", o, !0), window.removeEventListener("scroll", s, !0), window.removeEventListener("resize", s), window.removeEventListener("blur", s), n(null);
+		});
+	});
+	let s = (e) => {
+		let n = t();
+		if (!n) return;
+		e.stopPropagation();
+		let i = [...r?.querySelectorAll("[role=menuitem]") ?? []], s = i.indexOf(document.activeElement), c = (t) => {
+			e.preventDefault(), i[(t + i.length) % i.length]?.focus();
+		};
+		if (e.key === "Escape") e.preventDefault(), a(!0);
+		else if (e.key === "ArrowDown") c(s + 1);
+		else if (e.key === "ArrowUp") c(s - 1);
+		else if (e.key === "Home") c(0);
+		else if (e.key === "End") c(-1);
+		else if (e.key === "Tab") e.preventDefault(), c(s + (e.shiftKey ? -1 : 1));
+		else {
+			let t = o.find((t) => t.key === e.key);
+			t && !e.ctrlKey && !e.metaKey && !e.altKey && (e.preventDefault(), t.act(n.sel));
+		}
+	};
+	return R(B, {
+		get when() {
+			return t();
+		},
+		children: (e) => R(bt, { get children() {
+			var t = mE(), n = t.firstChild;
+			t.$$contextmenu = (e) => e.preventDefault(), t.$$keydown = s;
+			var i = r;
+			return typeof i == "function" ? q(i, t) : r = t, J(t, R(z, {
+				each: o,
+				children: (t) => (() => {
+					var n = hE(), r = n.firstChild, i = r.nextSibling;
+					return n.$$click = () => t.act(e().sel), n.$$mousedown = (e) => e.preventDefault(), J(r, () => t.label), J(i, () => t.key), T(() => G(n, "data-testid", t.testid)), n;
+				})()
+			}), n), T((n) => {
+				var r = `${e().x}px`, i = `${e().y}px`;
+				return r !== n.e && it(t, "left", n.e = r), i !== n.t && it(t, "top", n.t = i), n;
+			}, {
+				e: void 0,
+				t: void 0
+			}), t;
+		} })
+	});
+}
+W([
+	"keydown",
+	"contextmenu",
+	"mousedown",
+	"click"
+]);
 // src/web/conversation/cursor/Cursor.tsx
-var mE = /*#__PURE__*/ U("<span class=cursor-pending data-testid=cursor-pending>"), hE = /*#__PURE__*/ U("<div class=cursor-indicator data-testid=cursor-indicator aria-hidden=true>"), gE = /*#__PURE__*/ U("<div class=sr-only role=status aria-live=polite data-testid=cursor-live>"), _E = /*#__PURE__*/ U("<span class=cursor-mode-name data-testid=cursor-mode>"), vE = /*#__PURE__*/ U("<span class=cursor-notice data-testid=cursor-notice>"), yE = {
+var vE = /*#__PURE__*/ U("<span class=cursor-pending data-testid=cursor-pending>"), yE = /*#__PURE__*/ U("<div class=cursor-indicator data-testid=cursor-indicator aria-hidden=true>"), bE = /*#__PURE__*/ U("<div class=sr-only role=status aria-live=polite data-testid=cursor-live>"), xE = /*#__PURE__*/ U("<span class=cursor-mode-name data-testid=cursor-mode>"), SE = /*#__PURE__*/ U("<span class=cursor-notice data-testid=cursor-notice>"), CE = {
 	cursor: "Cursor",
 	visual: "Visual",
 	line: "Visual line"
 };
-function bE(e) {
+function wE(e) {
 	let t = Ot(), [n, r] = C("");
-	return E(M(Q, (e, t) => {
-		e === "cursor" && t && Aw() || (e ? r(e === "cursor" && !t ? "Cursor mode" : `${yE[e]} mode`) : t && r("Cursor mode off"));
+	E(M(Q, (e, t) => {
+		e === "cursor" && t && Aw() || (e ? r(e === "cursor" && !t ? "Cursor mode" : `${CE[e]} mode`) : t && r("Cursor mode off"));
 	})), E(M(Aw, (e) => {
 		e && r(e.text);
-	})), N(() => {
+	}));
+	let i;
+	return N(() => {
 		Tw(qw(e.session));
-		let n = rT(), r = qT(n);
+		let n = rT();
+		i = n;
+		let r = qT(n);
 		Xh(() => void n.searchEnter());
-		let i = pE(e.session, t);
+		let a = pE(e.session, t);
 		E(M(Mb, () => n.leave(), { defer: !0 })), E(M(_w, () => n.refresh(), { defer: !0 }));
-		let a = 0, o = () => {
-			Q() && (a ||= requestAnimationFrame(() => {
-				a = 0, w8() || n.refresh();
+		let o = 0, s = () => {
+			Q() && (o ||= requestAnimationFrame(() => {
+				o = 0, w8() || n.refresh();
 			}));
 		};
 		E(M(w8, (e) => {
-			e || o();
+			e || s();
 		}, { defer: !0 }));
-		let s = null, c = new MutationObserver((e) => {
-			e.some((e) => e.type !== "childList" || [...e.addedNodes, ...e.removedNodes].some((e) => !e.classList?.contains("cursor-layer"))) && o();
-		}), l = new ResizeObserver(o);
+		let c = null, l = new MutationObserver((e) => {
+			e.some((e) => e.type !== "childList" || [...e.addedNodes, ...e.removedNodes].some((e) => !e.classList?.contains("cursor-layer"))) && s();
+		}), u = new ResizeObserver(s);
 		E(M(Q, (e) => {
 			let t = e ? Ew()?.surface.root() ?? null : null;
-			if (t !== s && (c.disconnect(), l.disconnect(), s = t, t)) {
-				c.observe(t, {
+			if (t !== c && (l.disconnect(), u.disconnect(), c = t, t)) {
+				l.observe(t, {
 					subtree: !0,
 					childList: !0,
 					characterData: !0,
 					attributes: !0,
 					attributeFilter: ["open", "hidden"]
-				}), l.observe(t);
-				for (let e of t.children) l.observe(e);
+				}), u.observe(t);
+				for (let e of t.children) u.observe(e);
 			}
 		}));
-		let u = () => n.cancel(), d = (e) => {
+		let d = () => n.cancel(), f = (e) => {
 			if (n.writing() || kb() || Q() !== "visual" && Q() !== "line" || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return;
 			let t = Ow();
 			t?.text && e.clipboardData && (e.clipboardData.setData("text/plain", t.text), e.preventDefault(), e.stopImmediatePropagation());
-		}, f = (e) => n.mouseDown(e), p = (e) => n.mouseUp(e);
-		window.addEventListener("wheel", u, { passive: !0 }), window.addEventListener("scroll", o, {
+		}, p = (e) => n.mouseDown(e), m = (e) => n.mouseUp(e);
+		window.addEventListener("wheel", d, { passive: !0 }), window.addEventListener("scroll", s, {
 			passive: !0,
 			capture: !0
-		}), window.addEventListener("resize", o), window.addEventListener("copy", d, !0), window.addEventListener("mousedown", f, !0), window.addEventListener("mouseup", p, !0), P(() => {
-			r(), i(), Xh(void 0), c.disconnect(), l.disconnect(), cancelAnimationFrame(a), window.removeEventListener("wheel", u), window.removeEventListener("scroll", o, !0), window.removeEventListener("resize", o), window.removeEventListener("copy", d, !0), window.removeEventListener("mousedown", f, !0), window.removeEventListener("mouseup", p, !0), n.dispose(), Tw(void 0), zw();
+		}), window.addEventListener("resize", s), window.addEventListener("copy", f, !0), window.addEventListener("mousedown", p, !0), window.addEventListener("mouseup", m, !0), P(() => {
+			r(), a(), Xh(void 0), l.disconnect(), u.disconnect(), cancelAnimationFrame(o), window.removeEventListener("wheel", d), window.removeEventListener("scroll", s, !0), window.removeEventListener("resize", s), window.removeEventListener("copy", f, !0), window.removeEventListener("mousedown", p, !0), window.removeEventListener("mouseup", m, !0), n.dispose(), i = void 0, Tw(void 0), zw();
 		});
-	}), [R(B, {
-		get when() {
-			return Q() || Aw();
-		},
-		get children() {
-			var e = hE();
-			return J(e, R(B, {
-				get when() {
-					return Q();
-				},
-				children: (e) => (() => {
-					var t = _E();
-					return J(t, () => yE[e()]), t;
-				})()
-			}), null), J(e, R(B, {
-				get when() {
-					return pw();
-				},
-				get children() {
-					var e = mE();
-					return J(e, pw), e;
-				}
-			}), null), J(e, R(B, {
-				get when() {
-					return Aw();
-				},
-				children: (e) => (() => {
-					var t = vE();
-					return J(t, () => e().text), T(() => t.classList.toggle("failed", !!e().failed)), t;
-				})()
-			}), null), e;
-		}
-	}), (() => {
-		var e = gE();
-		return J(e, n), e;
-	})()];
+	}), [
+		R(B, {
+			get when() {
+				return Q() || Aw();
+			},
+			get children() {
+				var e = yE();
+				return J(e, R(B, {
+					get when() {
+						return Q();
+					},
+					children: (e) => (() => {
+						var t = xE();
+						return J(t, () => CE[e()]), t;
+					})()
+				}), null), J(e, R(B, {
+					get when() {
+						return pw();
+					},
+					get children() {
+						var e = vE();
+						return J(e, pw), e;
+					}
+				}), null), J(e, R(B, {
+					get when() {
+						return Aw();
+					},
+					children: (e) => (() => {
+						var t = SE();
+						return J(t, () => e().text), T(() => t.classList.toggle("failed", !!e().failed)), t;
+					})()
+				}), null), e;
+			}
+		}),
+		(() => {
+			var e = bE();
+			return J(e, n), e;
+		})(),
+		R(_E, { copy: (e, t) => i?.copy(e, t) ?? Promise.resolve(!1) })
+	];
 }
 // src/web/conversation/notes/NotesLayer.tsx
-var xE = /*#__PURE__*/ U("<div class=notes-alone data-testid=notes-alone>");
-function SE(e) {
+var TE = /*#__PURE__*/ U("<div class=notes-alone data-testid=notes-alone>");
+function EE(e) {
 	_1(e.session.id), M8(e.session), P(() => {
 		M8(void 0), E8(), R8(null), F8(/* @__PURE__ */ new Set()), v8();
 	});
@@ -18557,31 +18656,31 @@ function SE(e) {
 				return H(() => !t())() && r1().length;
 			},
 			get children() {
-				return R(CE, {});
+				return R(DE, {});
 			}
 		})
 	];
 }
-function CE() {
+function DE() {
 	let e, t = new ResizeObserver(() => {
 		document.documentElement.style.setProperty("--composer-h", `${e?.offsetHeight ?? 0}px`), Cn() && er();
 	});
 	return N(() => t.observe(e)), P(() => {
 		t.disconnect(), document.documentElement.style.removeProperty("--composer-h");
 	}), (() => {
-		var t = xE(), n = e;
+		var t = TE(), n = e;
 		return typeof n == "function" ? q(n, t) : e = t, J(t, R(yx, {})), t;
 	})();
 }
 // src/web/conversation/phone/PhoneHeader.tsx
-var wE = /*#__PURE__*/ U("<button type=button class=\"btn btn-text ph-action\">"), TE = /*#__PURE__*/ U("<button type=button class=\"btn btn-text\"title=\"Files Claude edited\"aria-label=\"Edited files\"data-testid=files-btn><span>"), EE = /*#__PURE__*/ U("<span class=updated data-testid=conn>offline, reconnecting…"), DE = /*#__PURE__*/ U("<div class=ph-meta data-testid=meta>"), OE = /*#__PURE__*/ U("<button type=button class=\"btn btn-text\"data-testid=review-btn><span aria-hidden=true>±</span><span>Review changes"), kE = /*#__PURE__*/ U("<button type=button class=\"btn btn-text\"data-testid=more-agents><span aria-hidden=true>⚇</span><span>Agents · "), AE = /*#__PURE__*/ U("<div class=ph-more data-testid=more-menu role=menu><button type=button class=\"btn btn-text\"data-testid=tools-btn></button><button type=button class=\"btn btn-text\"data-testid=theme-btn><span>"), jE = /*#__PURE__*/ U("<header class=\"pinned phone-header\"data-testid=header><div class=header-bar><div class=ph-row><button type=button class=btn title=Turns aria-label=Turns data-testid=turns-btn></button><h1 data-testid=title></h1><button type=button class=btn title=Search aria-label=Search data-testid=search-btn></button><button type=button class=btn title=More aria-label=More data-testid=more-btn>⋯");
-function ME(e) {
+var OE = /*#__PURE__*/ U("<button type=button class=\"btn btn-text ph-action\">"), kE = /*#__PURE__*/ U("<button type=button class=\"btn btn-text\"title=\"Files Claude edited\"aria-label=\"Edited files\"data-testid=files-btn><span>"), AE = /*#__PURE__*/ U("<span class=updated data-testid=conn>offline, reconnecting…"), jE = /*#__PURE__*/ U("<div class=ph-meta data-testid=meta>"), ME = /*#__PURE__*/ U("<button type=button class=\"btn btn-text\"data-testid=review-btn><span aria-hidden=true>±</span><span>Review changes"), NE = /*#__PURE__*/ U("<button type=button class=\"btn btn-text\"data-testid=more-agents><span aria-hidden=true>⚇</span><span>Agents · "), PE = /*#__PURE__*/ U("<div class=ph-more data-testid=more-menu role=menu><button type=button class=\"btn btn-text\"data-testid=tools-btn></button><button type=button class=\"btn btn-text\"data-testid=theme-btn><span>"), FE = /*#__PURE__*/ U("<header class=\"pinned phone-header\"data-testid=header><div class=header-bar><div class=ph-row><button type=button class=btn title=Turns aria-label=Turns data-testid=turns-btn></button><h1 data-testid=title></h1><button type=button class=btn title=Search aria-label=Search data-testid=search-btn></button><button type=button class=btn title=More aria-label=More data-testid=more-btn>⋯");
+function IE(e) {
 	let t = () => e.session.state.index, n = () => t()?.meta ?? null, r = () => t()?.title || n()?.title || "Conversation", [i, a] = C(!1);
 	E(() => {
 		Gn() || (document.title = `${r()} - Markdown preview`);
 	});
 	let o = (e) => sr().filter((t) => (t.placement ?? "end") === e), s = (e) => (() => {
-		var t = wE();
+		var t = OE();
 		return K(t, "click", e.onClick, !0), J(t, () => e.label), T((n) => {
 			var r = e.title ?? e.label, i = `action-${e.id}`;
 			return r !== n.e && G(t, "title", n.e = r), i !== n.t && G(t, "data-testid", n.t = i), n;
@@ -18591,7 +18690,7 @@ function ME(e) {
 		}), t;
 	})(), c = () => e.session.state.status;
 	return (() => {
-		var l = jE(), u = l.firstChild, d = u.firstChild, f = d.firstChild, p = f.nextSibling, m = p.nextSibling, h = m.nextSibling;
+		var l = FE(), u = l.firstChild, d = u.firstChild, f = d.firstChild, p = f.nextSibling, m = p.nextSibling, h = m.nextSibling;
 		return J(d, R(z, {
 			get each() {
 				return o("start");
@@ -18602,7 +18701,7 @@ function ME(e) {
 				return (t()?.files.length ?? 0) > 0;
 			},
 			get children() {
-				var e = TE(), n = e.firstChild;
+				var e = kE(), n = e.firstChild;
 				return K(e, "click", bn, !0), J(e, R(hc, {}), n), J(n, () => t().files.length), T(() => e.classList.toggle("active", !!vn())), e;
 			}
 		}), h), J(d, R(z, {
@@ -18615,7 +18714,7 @@ function ME(e) {
 				return n()?.branch || n()?.pr || c() === "offline";
 			},
 			get children() {
-				var e = DE();
+				var e = jE();
 				return J(e, R(B, {
 					get when() {
 						return n()?.branch;
@@ -18661,7 +18760,7 @@ function ME(e) {
 						return c() === "offline";
 					},
 					get children() {
-						return EE();
+						return AE();
 					}
 				}), null), e;
 			}
@@ -18670,13 +18769,13 @@ function ME(e) {
 				return i();
 			},
 			get children() {
-				var t = AE(), n = t.firstChild, r = n.nextSibling, i = r.firstChild;
+				var t = PE(), n = t.firstChild, r = n.nextSibling, i = r.firstChild;
 				return J(t, R(B, {
 					get when() {
 						return Ci(e.session.state);
 					},
 					get children() {
-						var e = OE();
+						var e = ME();
 						return e.$$click = () => {
 							a(!1), yn(!1), sn(!1), wi();
 						}, e;
@@ -18686,7 +18785,7 @@ function ME(e) {
 						return H(() => !!e.session.agents.on())() && e.session.agents.total() > 0;
 					},
 					get children() {
-						var t = kE(), n = t.firstChild.nextSibling;
+						var t = NE(), n = t.firstChild.nextSibling;
 						return n.firstChild, t.$$click = () => {
 							a(!1), yn(!1), sn(!1), no(!0);
 						}, J(n, (() => {
@@ -18723,15 +18822,15 @@ function ME(e) {
 }
 W(["click"]);
 // src/web/conversation/agents/ChangesAction.tsx
-var NE = /*#__PURE__*/ U("<button type=button class=ag-act data-testid=agent-changes>Changes · ");
-function PE(e) {
+var LE = /*#__PURE__*/ U("<button type=button class=ag-act data-testid=agent-changes>Changes · ");
+function RE(e) {
 	let t = () => e.summary.edits ?? 0;
 	return R(B, {
 		get when() {
 			return H(() => !!(t() > 0 && Ci(e.session.state)))() && e.summary.turn !== void 0;
 		},
 		get children() {
-			var n = NE();
+			var n = LE();
 			return n.firstChild, n.$$click = () => {
 				no(!1), wi({
 					scope: `t:${e.summary.turn}`,
@@ -18741,26 +18840,26 @@ function PE(e) {
 		}
 	});
 }
-Ef(PE), W(["click"]);
+Ef(RE), W(["click"]);
 // src/web/conversation/agents/announce.ts
-var [FE, IE] = C(""), LE = FE, RE;
-function zE(e) {
-	clearTimeout(RE), IE(""), queueMicrotask(() => IE(e)), RE = setTimeout(() => IE(""), 7e3);
+var [zE, BE] = C(""), VE = zE, HE;
+function UE(e) {
+	clearTimeout(HE), BE(""), queueMicrotask(() => BE(e)), HE = setTimeout(() => BE(""), 7e3);
 }
-var BE = (e) => e ? [`Agent ${e.type}`.trim(), e.description].filter(Boolean).join(", ") : "Agent", VE = {
+var WE = (e) => e ? [`Agent ${e.type}`.trim(), e.description].filter(Boolean).join(", ") : "Agent", GE = {
 	completed: "completed",
 	failed: "failed",
 	stopped: "stopped"
-}, HE = (e) => VE[e] ?? null;
+}, KE = (e) => GE[e] ?? null;
 Yn(() => {
-	clearTimeout(RE), IE("");
+	clearTimeout(HE), BE("");
 });
 // src/web/conversation/agents/StopAgent.tsx
-var UE = /*#__PURE__*/ U("<button type=button class=\"ag-act ag-stop\"data-testid=agent-stop>"), WE = /*#__PURE__*/ U("<span class=ag-stop-wrap data-testid=agent-stop-wrap>"), GE = /*#__PURE__*/ U("<button type=button class=ag-link data-testid=agent-stop-retry>Try again"), KE = /*#__PURE__*/ U("<span class=ag-stop-note data-testid=agent-stop-note>"), qE = /*#__PURE__*/ U("<div class=\"ctl-confirm-backdrop ag-confirm-backdrop\"data-testid=agent-stop-backdrop><div class=\"ctl-confirm danger ag-confirm\"role=alertdialog aria-modal=true aria-labelledby=ag-confirm-title aria-describedby=ag-confirm-body data-testid=agent-stop-confirm><h2 id=ag-confirm-title>Stop this agent?</h2><p id=ag-confirm-body><span class=ctl-confirm-session data-testid=agent-stop-who></span><span data-testid=agent-stop-text></span></p><div class=ctl-confirm-actions><button type=button class=\"btn ctl-confirm-btn\"data-testid=agent-stop-cancel>Cancel</button><button type=button class=\"btn ctl-confirm-btn ok danger\"data-testid=agent-stop-ok>Stop the agent"), JE = 1e4, YE = (e, t) => !!t && !!e.state.controls?.available && ty.has(t.status) && !t.statusOnly && t.runs > 0, XE = "What the agent already did (edits, commands) stays.";
-function ZE(e, t) {
-	return e.kind === "teammate" ? e.status === "idle" ? "The teammate is waiting for a message. Stopping removes it from the team. Claude and the other agents keep running." : "The teammate stops its current work and leaves the team; the engine drops it from its list. Claude and the other agents keep running. What it already did stays." : e.parent ? `The agent that started it, “${t ? t.description || t.type : "the agent that started it"}”, sees its call as interrupted and decides what to do. Claude's turn and the other agents keep running. ${XE}` : e.background ? `It stops now. Claude is told that it was stopped, which can start a new turn. The other agents keep running. ${XE}` : `Claude is waiting for this agent. If you stop it, Claude sees the Agent call as interrupted and may ask you what to do next. Claude's turn and the other agents keep running. ${XE}`;
+var qE = /*#__PURE__*/ U("<button type=button class=\"ag-act ag-stop\"data-testid=agent-stop>"), JE = /*#__PURE__*/ U("<span class=ag-stop-wrap data-testid=agent-stop-wrap>"), YE = /*#__PURE__*/ U("<button type=button class=ag-link data-testid=agent-stop-retry>Try again"), XE = /*#__PURE__*/ U("<span class=ag-stop-note data-testid=agent-stop-note>"), ZE = /*#__PURE__*/ U("<div class=\"ctl-confirm-backdrop ag-confirm-backdrop\"data-testid=agent-stop-backdrop><div class=\"ctl-confirm danger ag-confirm\"role=alertdialog aria-modal=true aria-labelledby=ag-confirm-title aria-describedby=ag-confirm-body data-testid=agent-stop-confirm><h2 id=ag-confirm-title>Stop this agent?</h2><p id=ag-confirm-body><span class=ctl-confirm-session data-testid=agent-stop-who></span><span data-testid=agent-stop-text></span></p><div class=ctl-confirm-actions><button type=button class=\"btn ctl-confirm-btn\"data-testid=agent-stop-cancel>Cancel</button><button type=button class=\"btn ctl-confirm-btn ok danger\"data-testid=agent-stop-ok>Stop the agent"), QE = 1e4, $E = (e, t) => !!t && !!e.state.controls?.available && ty.has(t.status) && !t.statusOnly && t.runs > 0, eD = "What the agent already did (edits, commands) stays.";
+function tD(e, t) {
+	return e.kind === "teammate" ? e.status === "idle" ? "The teammate is waiting for a message. Stopping removes it from the team. Claude and the other agents keep running." : "The teammate stops its current work and leaves the team; the engine drops it from its list. Claude and the other agents keep running. What it already did stays." : e.parent ? `The agent that started it, “${t ? t.description || t.type : "the agent that started it"}”, sees its call as interrupted and decides what to do. Claude's turn and the other agents keep running. ${eD}` : e.background ? `It stops now. Claude is told that it was stopped, which can start a new turn. The other agents keep running. ${eD}` : `Claude is waiting for this agent. If you stop it, Claude sees the Agent call as interrupted and may ask you what to do next. Claude's turn and the other agents keep running. ${eD}`;
 }
-function QE(e) {
+function nD(e) {
 	return e.code === "network" ? {
 		text: "The viewer could not be reached: nothing was stopped.",
 		retry: !0
@@ -18781,44 +18880,44 @@ function QE(e) {
 		retry: !0
 	};
 }
-var $E = "Stop was sent, but the agent still reports running.", eD = /* @__PURE__ */ new Map(), tD = (e) => {
-	eD.get(e)?.(), eD.delete(e);
+var rD = "Stop was sent, but the agent still reports running.", iD = /* @__PURE__ */ new Map(), aD = (e) => {
+	iD.get(e)?.(), iD.delete(e);
 };
 Yn(() => {
-	for (let e of [...eD.keys()]) tD(e);
+	for (let e of [...iD.keys()]) aD(e);
 });
-async function nD(e, t) {
+async function oD(e, t) {
 	let n = uo(t);
 	if (n === "sending" || n === "stopped") return;
-	tD(t), fo(t, "sending");
+	aD(t), fo(t, "sending");
 	let r = await e.agents.stop(t, iy(), pr() ? "phone" : "desktop");
 	if (uo(t) !== "sending") return;
-	let i = BE(e.agents.state.agents[t]);
+	let i = WE(e.agents.state.agents[t]);
 	if (r.ok && r.result === "stopped") fo(t, "stopped"), x((n) => {
 		let r = setTimeout(() => {
-			tD(t), uo(t) === "stopped" && (fo(t, {
-				error: $E,
+			aD(t), uo(t) === "stopped" && (fo(t, {
+				error: rD,
 				retry: !0
-			}), zE(`${i}: ${$E}`));
-		}, JE);
-		eD.set(t, () => {
+			}), UE(`${i}: ${rD}`));
+		}, QE);
+		iD.set(t, () => {
 			clearTimeout(r), n();
 		}), E(() => {
 			let n = e.agents.state.agents[t];
-			n && ty.has(n.status) || (tD(t), uo(t) === "stopped" && fo(t, void 0));
+			n && ty.has(n.status) || (aD(t), uo(t) === "stopped" && fo(t, void 0));
 		});
 	});
-	else if (r.ok) fo(t, "not-running"), zE(`${i}: it had already finished.`);
+	else if (r.ok) fo(t, "not-running"), UE(`${i}: it had already finished.`);
 	else {
-		let e = QE(r);
+		let e = nD(r);
 		fo(t, {
 			error: e.text,
 			status: r.status,
 			retry: e.retry
-		}), zE(`${i}: ${e.text}`);
+		}), UE(`${i}: ${e.text}`);
 	}
 }
-function rD(e) {
+function sD(e) {
 	return !e || e === "sending" || e === "stopped" ? null : e === "not-running" ? {
 		text: "It had already finished.",
 		retry: !1
@@ -18827,8 +18926,8 @@ function rD(e) {
 		retry: !!e.retry
 	};
 }
-function iD(e) {
-	let t = () => e.summary.id, n = () => uo(t()), r = () => n() === "sending" || n() === "stopped", i = () => YE(e.session, e.summary), a = () => rD(n()), o = (e) => {
+function cD(e) {
+	let t = () => e.summary.id, n = () => uo(t()), r = () => n() === "sending" || n() === "stopped", i = () => $E(e.session, e.summary), a = () => sD(n()), o = (e) => {
 		r() || ao() || (n() && typeof n() == "object" && fo(t(), void 0), oo({
 			agent: t(),
 			opener: e
@@ -18839,13 +18938,13 @@ function iD(e) {
 			return i() || a();
 		},
 		get children() {
-			var n = WE();
+			var n = JE();
 			return J(n, R(B, {
 				get when() {
 					return i();
 				},
 				get children() {
-					var e = UE();
+					var e = qE();
 					return e.$$click = (e) => o(e.currentTarget), J(e, () => r() ? "Stopping…" : "Stop"), T((t) => {
 						var n = r(), i = r() ? "true" : void 0, a = r() ? "Stopping this agent" : "Stop this agent (asks first)";
 						return n !== t.e && (e.disabled = t.e = n), i !== t.t && G(e, "aria-busy", t.t = i), a !== t.a && G(e, "title", t.a = a), t;
@@ -18860,15 +18959,15 @@ function iD(e) {
 					return a();
 				},
 				children: (n) => (() => {
-					var r = KE();
+					var r = XE();
 					return J(r, () => n().text, null), J(r, R(B, {
 						get when() {
 							return H(() => !!n().retry)() && i();
 						},
 						get children() {
 							return [" ", (() => {
-								var n = GE();
-								return n.$$click = () => void nD(e.session, t()), n;
+								var n = YE();
+								return n.$$click = () => void oD(e.session, t()), n;
 							})()];
 						}
 					}), null), T(() => r.classList.toggle("ag-stop-err", n().text !== "It had already finished.")), r;
@@ -18877,14 +18976,14 @@ function iD(e) {
 		}
 	});
 }
-Df(iD);
-function aD(e) {
+Df(cD);
+function lD(e) {
 	return R(B, {
 		get when() {
 			return ao();
 		},
 		keyed: !0,
-		children: (t) => R(oD, {
+		children: (t) => R(uD, {
 			get session() {
 				return e.session;
 			},
@@ -18897,7 +18996,7 @@ function aD(e) {
 		})
 	});
 }
-function oD(e) {
+function uD(e) {
 	let t, n, r = () => e.session.agents.summary(e.agent), i = () => {
 		let t = r()?.parent;
 		return t ? e.session.agents.summary(t) : void 0;
@@ -18907,12 +19006,12 @@ function oD(e) {
 		let n = e.opener;
 		n?.isConnected && queueMicrotask(() => {
 			n.isConnected && !n.disabled ? n.focus({ preventScroll: !0 }) : n.closest(".ag-actions")?.querySelector("button:not(:disabled)")?.focus({ preventScroll: !0 });
-		}), t && nD(e.session, e.agent);
+		}), t && oD(e.session, e.agent);
 	};
 	N(() => t.focus());
 	let s = performance.now();
 	E(() => {
-		YE(e.session, r()) || o(!1);
+		$E(e.session, r()) || o(!1);
 	}), P(() => {
 		!a && ao()?.agent === e.agent && oo(null);
 	});
@@ -18924,12 +19023,12 @@ function oD(e) {
 			return X();
 		},
 		get children() {
-			var e = qE(), a = e.firstChild, l = a.firstChild.nextSibling, u = l.firstChild, d = u.nextSibling, f = l.nextSibling.firstChild, p = f.nextSibling;
+			var e = ZE(), a = e.firstChild, l = a.firstChild.nextSibling, u = l.firstChild, d = u.nextSibling, f = l.nextSibling.firstChild, p = f.nextSibling;
 			e.$$mousedown = (e) => {
 				e.target === e.currentTarget && (e.preventDefault(), performance.now() - s > 500 && o(!1));
 			}, a.$$keydown = c, J(u, () => [r()?.type, r()?.description].filter(Boolean).join(" · ")), J(d, (() => {
 				var e = H(() => !!r());
-				return () => e() ? ZE(r(), i()) : "";
+				return () => e() ? tD(r(), i()) : "";
 			})()), f.$$click = () => o(!1);
 			var m = t;
 			typeof m == "function" ? q(m, f) : t = f, p.$$click = () => o(!0);
@@ -18944,8 +19043,8 @@ W([
 	"keydown"
 ]);
 // src/web/conversation/agents/Announcer.tsx
-var sD = /*#__PURE__*/ U("<div class=sr-only role=status aria-live=polite aria-atomic=true data-testid=agents-live>");
-function cD(e) {
+var dD = /*#__PURE__*/ U("<div class=sr-only role=status aria-live=polite aria-atomic=true data-testid=agents-live>");
+function fD(e) {
 	let t = /* @__PURE__ */ new Map();
 	return E(() => {
 		let n = e.session.agents.state, r = [];
@@ -18954,21 +19053,21 @@ function cD(e) {
 			if (!i) continue;
 			let a = t.get(e);
 			if (t.set(e, i.status), a === void 0 || a === i.status) continue;
-			let o = HE(i.status);
-			o && !HE(a) && r.push(`${BE(i)}: ${o}`);
+			let o = KE(i.status);
+			o && !KE(a) && r.push(`${WE(i)}: ${o}`);
 		}
-		r.length && zE(r.join(". "));
+		r.length && UE(r.join(". "));
 	}), (() => {
-		var e = sD();
-		return J(e, LE), e;
+		var e = dD();
+		return J(e, VE), e;
 	})();
 }
 // src/web/conversation/agents/AgentView.tsx
-var lD = /*#__PURE__*/ U("<span class=ag-type>"), uD = /*#__PURE__*/ U("<span class=av-name>@"), dD = /*#__PURE__*/ U("<span class=av-time>started "), fD = /*#__PURE__*/ U("<span class=av-turn>turn "), pD = /*#__PURE__*/ U("<div class=av-bar data-testid=agent-view-bar><div class=av-row><button type=button class=\"btn btn-text av-back\"data-testid=agent-view-back title=\"Back (Esc)\">← </button><h2 class=av-title tabindex=-1 data-testid=agent-view-title><span class=av-desc></span></h2></div><div class=\"av-row av-meta\">"), mD = /*#__PURE__*/ U("<span class=av-back-to>"), hD = /*#__PURE__*/ U("<span class=ag-mark>"), gD = /*#__PURE__*/ U("<span class=ag-model>"), _D = /*#__PURE__*/ U("<div class=av-menu role=menu data-testid=agent-view-menu><button type=button role=menuitem class=ag-act data-testid=agent-show-call>"), vD = /*#__PURE__*/ U("<div class=\"av-bar av-phone\"data-testid=agent-view-bar><div class=av-row><button type=button class=av-back-ph data-testid=agent-view-back>‹</button><h2 class=av-title tabindex=-1 data-testid=agent-view-title><span class=av-desc></span></h2><button type=button class=av-more data-testid=agent-view-more aria-label=More aria-haspopup=menu>⋯</button></div><div class=\"av-row av-meta\"><span class=av-spacer>"), yD = /*#__PURE__*/ U("<button type=button class=av-latest data-testid=agent-view-latest>↓ Latest"), bD = /*#__PURE__*/ U("<div class=agent-view data-testid=agent-view role=region aria-label=Agent><div class=av-content>"), xD = /*#__PURE__*/ U("<div class=ag-note data-testid=agent-status-only>Steps are not recorded for this agent."), SD = 40, CD = (e) => e === void 0 ? "" : new Date(e).toLocaleTimeString([], {
+var pD = /*#__PURE__*/ U("<span class=ag-type>"), mD = /*#__PURE__*/ U("<span class=av-name>@"), hD = /*#__PURE__*/ U("<span class=av-time>started "), gD = /*#__PURE__*/ U("<span class=av-turn>turn "), _D = /*#__PURE__*/ U("<div class=av-bar data-testid=agent-view-bar><div class=av-row><button type=button class=\"btn btn-text av-back\"data-testid=agent-view-back title=\"Back (Esc)\">← </button><h2 class=av-title tabindex=-1 data-testid=agent-view-title><span class=av-desc></span></h2></div><div class=\"av-row av-meta\">"), vD = /*#__PURE__*/ U("<span class=av-back-to>"), yD = /*#__PURE__*/ U("<span class=ag-mark>"), bD = /*#__PURE__*/ U("<span class=ag-model>"), xD = /*#__PURE__*/ U("<div class=av-menu role=menu data-testid=agent-view-menu><button type=button role=menuitem class=ag-act data-testid=agent-show-call>"), SD = /*#__PURE__*/ U("<div class=\"av-bar av-phone\"data-testid=agent-view-bar><div class=av-row><button type=button class=av-back-ph data-testid=agent-view-back>‹</button><h2 class=av-title tabindex=-1 data-testid=agent-view-title><span class=av-desc></span></h2><button type=button class=av-more data-testid=agent-view-more aria-label=More aria-haspopup=menu>⋯</button></div><div class=\"av-row av-meta\"><span class=av-spacer>"), CD = /*#__PURE__*/ U("<button type=button class=av-latest data-testid=agent-view-latest>↓ Latest"), wD = /*#__PURE__*/ U("<div class=agent-view data-testid=agent-view role=region aria-label=Agent><div class=av-content>"), TD = /*#__PURE__*/ U("<div class=ag-note data-testid=agent-status-only>Steps are not recorded for this agent."), ED = 40, DD = (e) => e === void 0 ? "" : new Date(e).toLocaleTimeString([], {
 	hour: "2-digit",
 	minute: "2-digit"
 });
-function wD(e) {
+function OD(e) {
 	let t, n, r, [i, a] = C(!0), o = za, s = () => {
 		let t = o();
 		return t ? e.session.agents.summary(t) : void 0;
@@ -18976,7 +19075,7 @@ function wD(e) {
 		let t = Ra();
 		return t.length > 1 ? e.session.agents.summary(t[t.length - 2].agent) : void 0;
 	}, l = () => ih(s()), u = !0, d = 0, f = null, p = () => t.scrollHeight - t.clientHeight - t.scrollTop, m = () => {
-		let e = p() <= SD;
+		let e = p() <= ED;
 		e ? u = !0 : performance.now() < d && (u = !1), a(u || e);
 	}, h = () => {
 		f = null, t.scrollTop = t.scrollHeight, u = !0, a(!0);
@@ -18985,7 +19084,7 @@ function wD(e) {
 	};
 	N(() => {
 		let e = new ResizeObserver(() => {
-			Ba() && (f && performance.now() < f.until ? Math.abs(t.scrollTop - f.top) >= 1 && (t.scrollTop = f.top) : (f = null, u && !Kh() ? t.scrollTop = t.scrollHeight : a(p() <= SD)));
+			Ba() && (f && performance.now() < f.until ? Math.abs(t.scrollTop - f.top) >= 1 && (t.scrollTop = f.top) : (f = null, u && !Kh() ? t.scrollTop = t.scrollHeight : a(p() <= ED)));
 		});
 		e.observe(n), P(() => e.disconnect()), P(Za());
 	}), E(M(() => Ra().map((e) => e.agent).join("/"), (e, n) => {
@@ -18998,7 +19097,7 @@ function wD(e) {
 			top: o,
 			until: performance.now() + 1500
 		} : null, queueMicrotask(() => {
-			u ? t.scrollTop = t.scrollHeight : t.scrollTop !== o && (t.scrollTop = o), a(u || p() <= SD), n || r?.focus({ preventScroll: !0 });
+			u ? t.scrollTop = t.scrollHeight : t.scrollTop !== o && (t.scrollTop = o), a(u || p() <= ED), n || r?.focus({ preventScroll: !0 });
 		});
 	}));
 	let _ = (e) => {
@@ -19054,7 +19153,7 @@ function wD(e) {
 		addEventListener("keydown", e), P(() => removeEventListener("keydown", e));
 	});
 	let x = () => (() => {
-		var t = pD(), n = t.firstChild, i = n.firstChild;
+		var t = _D(), n = t.firstChild, i = n.firstChild;
 		i.firstChild;
 		var a = i.nextSibling, o = a.firstChild, u = n.nextSibling;
 		i.$$click = v, J(i, R(B, {
@@ -19063,7 +19162,7 @@ function wD(e) {
 			},
 			fallback: "Conversation",
 			children: (e) => (() => {
-				var t = mD();
+				var t = vD();
 				return J(t, () => e().description || e().type), t;
 			})()
 		}), null);
@@ -19073,20 +19172,20 @@ function wD(e) {
 				return s()?.type;
 			},
 			get children() {
-				var e = lD();
+				var e = pD();
 				return J(e, () => s().type), e;
 			}
 		}), o), J(o, () => s()?.description ?? ""), J(u, R(l2, { get st() {
 			return l();
 		} }), null), J(u, () => nh(s()).map((e) => (() => {
-			var t = hD();
+			var t = yD();
 			return J(t, e), t;
 		})()), null), J(u, R(B, {
 			get when() {
 				return s()?.name;
 			},
 			get children() {
-				var e = uD();
+				var e = mD();
 				return e.firstChild, J(e, () => s().name, null), e;
 			}
 		}), null), J(u, R(B, {
@@ -19094,7 +19193,7 @@ function wD(e) {
 				return Qm(s()?.model);
 			},
 			children: (e) => (() => {
-				var t = gD();
+				var t = bD();
 				return J(t, e), T(() => G(t, "title", s()?.model)), t;
 			})()
 		}), null), J(u, R(B, {
@@ -19102,15 +19201,15 @@ function wD(e) {
 				return s()?.startedAt;
 			},
 			get children() {
-				var e = dD();
-				return e.firstChild, J(e, () => CD(s().startedAt), null), e;
+				var e = hD();
+				return e.firstChild, J(e, () => DD(s().startedAt), null), e;
 			}
 		}), null), J(u, R(B, {
 			get when() {
 				return s()?.turn !== void 0;
 			},
 			get children() {
-				var e = fD();
+				var e = gD();
 				return e.firstChild, J(e, () => s().turn, null), e;
 			}
 		}), null), J(u, R(Sy, {
@@ -19129,7 +19228,7 @@ function wD(e) {
 			scroller: () => t
 		},
 		get children() {
-			var a = bD(), u = a.firstChild;
+			var a = wD(), u = a.firstChild;
 			a.addEventListener("scroll", m), a.$$keydown = (e) => {
 				/^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End)$/.test(e.key) && g();
 			}, a.$$pointerdown = (e) => {
@@ -19146,7 +19245,7 @@ function wD(e) {
 					return x();
 				},
 				get children() {
-					var t = vD(), n = t.firstChild, i = n.firstChild, a = i.nextSibling, o = a.firstChild, u = a.nextSibling, d = n.nextSibling, f = d.firstChild;
+					var t = SD(), n = t.firstChild, i = n.firstChild, a = i.nextSibling, o = a.firstChild, u = a.nextSibling, d = n.nextSibling, f = d.firstChild;
 					i.$$click = v;
 					var p = r;
 					return typeof p == "function" ? q(p, a) : r = a, J(a, R(B, {
@@ -19154,7 +19253,7 @@ function wD(e) {
 							return s()?.type;
 						},
 						get children() {
-							var e = lD();
+							var e = pD();
 							return J(e, () => s().type), e;
 						}
 					}), o), J(o, () => s()?.description ?? ""), u.$$click = () => b(!y()), J(d, R(l2, { get st() {
@@ -19164,7 +19263,7 @@ function wD(e) {
 							return Qm(s()?.model);
 						},
 						children: (e) => (() => {
-							var t = gD();
+							var t = bD();
 							return J(t, e), T(() => G(t, "title", s()?.model)), t;
 						})()
 					}), f), J(d, R(B, {
@@ -19190,7 +19289,7 @@ function wD(e) {
 							return H(() => !!y())() && s();
 						},
 						get children() {
-							var t = _D(), n = t.firstChild;
+							var t = xD(), n = t.firstChild;
 							return n.$$click = () => {
 								b(!1), py(e.session, s().id);
 							}, J(n, () => s().turn === void 0 ? "Show call (not placed yet)" : "Show call"), J(t, R(B, {
@@ -19233,7 +19332,7 @@ function wD(e) {
 						return !s()?.statusOnly;
 					},
 					get fallback() {
-						return xD();
+						return TD();
 					},
 					get children() {
 						return R(zy, {
@@ -19250,7 +19349,7 @@ function wD(e) {
 					return H(() => !!Ba())() && !i();
 				},
 				get children() {
-					var e = yD();
+					var e = CD();
 					return e.$$click = h, e;
 				}
 			}), null), T((e) => {
@@ -19270,15 +19369,15 @@ W([
 	"keydown"
 ]);
 // src/web/conversation/agents/AgentsChip.tsx
-var TD = /*#__PURE__*/ U("<button type=button class=agents-chip data-testid=agents-chip title=\"Agents (A)\"><span class=ag-spin aria-hidden=true></span><span>");
-function ED(e) {
+var kD = /*#__PURE__*/ U("<button type=button class=agents-chip data-testid=agents-chip title=\"Agents (A)\"><span class=ag-spin aria-hidden=true></span><span>");
+function AD(e) {
 	let t = () => e.session.agents.on() ? e.session.agents.running() : 0, n = () => pr() ? `${t()} agent${t() === 1 ? "" : "s"}` : `${t()} agent${t() === 1 ? "" : "s"} running`;
 	return R(B, {
 		get when() {
 			return H(() => t() > 0)() && !(pr() && x1());
 		},
 		get children() {
-			var e = TD(), r = e.firstChild.nextSibling;
+			var e = kD(), r = e.firstChild.nextSibling;
 			return e.$$click = (e) => no(!eo(), e.currentTarget), J(r, n), T((n) => {
 				var r = eo(), i = `${t()} agent${t() === 1 ? "" : "s"} running: show the agents`;
 				return r !== n.e && G(e, "aria-expanded", n.e = r), i !== n.t && G(e, "aria-label", n.t = i), n;
@@ -19291,8 +19390,8 @@ function ED(e) {
 }
 W(["click"]);
 // src/web/conversation/App.tsx
-var DD = /*#__PURE__*/ U("<div class=sheet-backdrop data-testid=sheet-backdrop>");
-function OD(e) {
+var jD = /*#__PURE__*/ U("<div class=sheet-backdrop data-testid=sheet-backdrop>");
+function MD(e) {
 	let t = ur(), n = () => t() === "phone";
 	return E(() => {
 		X().classList.toggle("turns-open", on());
@@ -19323,7 +19422,7 @@ function OD(e) {
 				} });
 			},
 			get children() {
-				return R(ME, { get session() {
+				return R(IE, { get session() {
 					return e.session;
 				} });
 			}
@@ -19336,7 +19435,7 @@ function OD(e) {
 				return H(() => !!n())() && (on() || vn() || eo() && e.session.agents.on());
 			},
 			get children() {
-				var e = DD();
+				var e = jD();
 				return e.$$click = () => {
 					sn(!1), yn(!1), no(!1);
 				}, e;
@@ -19357,7 +19456,7 @@ function OD(e) {
 				return e.session.agents.on();
 			},
 			get children() {
-				return R(wD, { get session() {
+				return R(OD, { get session() {
 					return e.session;
 				} });
 			}
@@ -19380,7 +19479,7 @@ function OD(e) {
 		R(Vh, { get session() {
 			return e.session;
 		} }),
-		R(ED, { get session() {
+		R(AD, { get session() {
 			return e.session;
 		} }),
 		R(tC, { get session() {
@@ -19397,9 +19496,9 @@ function OD(e) {
 				return e.session.agents.on();
 			},
 			get children() {
-				return [R(aD, { get session() {
+				return [R(lD, { get session() {
 					return e.session;
-				} }), R(cD, { get session() {
+				} }), R(fD, { get session() {
 					return e.session;
 				} })];
 			}
@@ -19410,7 +19509,7 @@ function OD(e) {
 				return !n();
 			},
 			get children() {
-				return R(bE, { get session() {
+				return R(wE, { get session() {
 					return e.session;
 				} });
 			}
@@ -19420,7 +19519,7 @@ function OD(e) {
 				return !n();
 			},
 			get children() {
-				return R(SE, { get session() {
+				return R(EE, { get session() {
 					return e.session;
 				} });
 			}
@@ -19437,21 +19536,21 @@ function OD(e) {
 }
 W(["click"]);
 // src/web/conversation/data/controls.ts
-function kD(e, t) {
+function ND(e, t) {
 	if (!e || !t.available || !e.available) return t;
-	let n = AD(e), r = AD(t);
+	let n = PD(e), r = PD(t);
 	return n !== void 0 && r !== void 0 && r !== n ? r > n ? t : e : t.state ? e.state && t.state.rev < e.state.rev ? e : t : e.state ? e : t;
 }
-var AD = (e) => e.epoch ?? e.state?.epoch;
-function jD(e, t) {
-	return e?.available ? kD(e, {
+var PD = (e) => e.epoch ?? e.state?.epoch;
+function FD(e, t) {
+	return e?.available ? ND(e, {
 		available: !0,
 		...t.epoch === void 0 ? {} : { epoch: t.epoch },
 		state: t
 	}) : e;
 }
 // src/web/conversation/data/sse.ts
-function MD(e, t) {
+function ID(e, t) {
 	let n, r, i = !1, a = t.since, o = 0, s, c = t.minDelay ?? 400, l = t.maxDelay ?? 8e3, u = () => {
 		if (i) return;
 		t.onStatus?.("connecting");
@@ -19488,8 +19587,8 @@ function MD(e, t) {
 	};
 }
 // src/web/conversation/data/session.ts
-var ND = { state: "unloaded" }, PD = (e) => e.reduce((e, t) => e + (t.kind === "text" ? 1 : t.calls.length), 0);
-function FD(e, t = {}) {
+var LD = { state: "unloaded" }, RD = (e) => e.reduce((e, t) => e + (t.kind === "text" ? 1 : t.calls.length), 0);
+function zD(e, t = {}) {
 	let n = t.transport ?? Mt(e), r = t.maxConcurrent ?? 6, [i, a] = Zt({
 		index: null,
 		status: "connecting",
@@ -19527,7 +19626,7 @@ function FD(e, t = {}) {
 				});
 			} catch {
 				setTimeout(() => {
-					g || v.get(e) !== r || (i.turns[e]?.state === "data" ? w(e, !1) : a("turns", e, ND));
+					g || v.get(e) !== r || (i.turns[e]?.state === "data" ? w(e, !1) : a("turns", e, LD));
 				}, 2e3);
 			} finally {
 				b--, x();
@@ -19565,7 +19664,7 @@ function FD(e, t = {}) {
 			for (let t of u) t(e.ended);
 		}
 	}, N = (e) => {
-		let t = kD(i.controls, e);
+		let t = ND(i.controls, e);
 		t !== i.controls && a("controls", tn(t));
 	}, P = (e) => {
 		a("sessionStatus", tn(e));
@@ -19581,7 +19680,7 @@ function FD(e, t = {}) {
 			}));
 			for (let e of Object.keys(i.turns)) {
 				let t = Number(e), n = c.turns[t - 1], r = i.turns[t];
-				!n || n.n !== t ? (v.set(t, (v.get(t) ?? 0) + 1), a("turns", t, ND)) : (r.state === "data" && n.sealed && r.rev < n.rev || r.state === "data" && r.turn.sealed !== n.sealed && n.sealed) && D(t);
+				!n || n.n !== t ? (v.set(t, (v.get(t) ?? 0) + 1), a("turns", t, LD)) : (r.state === "data" && n.sealed && r.rev < n.rev || r.state === "data" && r.turn.sealed !== n.sealed && n.sealed) && D(t);
 			}
 		});
 		let u = c.turns.at(-1);
@@ -19598,10 +19697,10 @@ function FD(e, t = {}) {
 			added: 0
 		});
 	}, ee = (e) => {
-		let t = i.turns[e.n], n = PD(e.items);
+		let t = i.turns[e.n], n = RD(e.items);
 		if (t?.state === "data") {
 			if (e.rev <= t.rev) return;
-			e.fromItem <= t.turn.items.length && (n = Math.max(0, n - PD(t.turn.items.slice(e.fromItem)))), e.fromItem > t.turn.items.length ? D(e.n) : A(() => {
+			e.fromItem <= t.turn.items.length && (n = Math.max(0, n - RD(t.turn.items.slice(e.fromItem)))), e.fromItem > t.turn.items.length ? D(e.n) : A(() => {
 				a("turns", e.n, an((t) => {
 					t.state === "data" && (t.turn.items.splice(e.fromItem, t.turn.items.length - e.fromItem, ...e.items), t.rev = e.rev, t.turn.rev = e.rev);
 				}));
@@ -19620,7 +19719,7 @@ function FD(e, t = {}) {
 			if (!e.ok) throw Error(String(e.status));
 			let r = await e.json();
 			if (g || (F(r), g)) return;
-			h = MD(n, {
+			h = ID(n, {
 				since: r.seq,
 				reload: t.reload,
 				minDelay: t.minDelay,
@@ -19662,7 +19761,7 @@ function FD(e, t = {}) {
 			return E(() => {
 				let e = t();
 				(i.turns[e]?.state ?? "unloaded") === "unloaded" && i.index?.turns[e - 1] && T(e);
-			}), () => i.turns[t()] ?? ND;
+			}), () => i.turns[t()] ?? LD;
 		},
 		onStyle: (e) => void o.push(e),
 		onFile(e) {
@@ -19680,7 +19779,7 @@ function FD(e, t = {}) {
 		},
 		onActivity: (e) => void m.push(e),
 		applyControlsState(e) {
-			let t = jD(i.controls, e);
+			let t = FD(i.controls, e);
 			t && t !== i.controls && a("controls", tn(t));
 		},
 		agents: _,
@@ -19689,16 +19788,16 @@ function FD(e, t = {}) {
 		}
 	};
 }
-function ID(e, t) {
+function BD(e, t) {
 	return x((n) => {
-		let r = FD(e, t), i = r.close;
+		let r = zD(e, t), i = r.close;
 		return r.close = () => {
 			i(), n();
 		}, r;
 	});
 }
 // src/web/conversation/data/fetch-events.ts
-function LD(e) {
+function VD(e) {
 	let t = "", n = !0, r = [], i = "", a, o = (t) => {
 		if (t === "") {
 			r.length && e(i || "message", r.join("\n"), a), r = [], i = "";
@@ -19716,7 +19815,7 @@ function LD(e) {
 		}
 	} };
 }
-function RD(e) {
+function HD(e) {
 	return (t, n, r) => {
 		let i = new AbortController(), a = !1, o = () => {
 			a || (a = !0, i.abort(), r("offline"));
@@ -19731,7 +19830,7 @@ function RD(e) {
 				if (a) return;
 				if (!s.ok || !s.body) return o();
 				r("live");
-				let c = new TextDecoder(), l = LD((e, t, r) => {
+				let c = new TextDecoder(), l = VD((e, t, r) => {
 					if (!a) try {
 						n(e, t, r);
 					} catch (e) {
@@ -19754,22 +19853,22 @@ function RD(e) {
 	};
 }
 // src/web/embed/index.tsx
-var zD = /*#__PURE__*/ U("<div class=mdp-update role=alert data-testid=update-notice><h2>Update needed</h2><p>This conversation view and the preview daemon on the computer speak different versions of the data protocol. Update the app (or the viewer on the computer) to see this conversation."), BD = Ct.major, VD;
-function HD() {
-	return zD();
+var UD = /*#__PURE__*/ U("<div class=mdp-update role=alert data-testid=update-notice><h2>Update needed</h2><p>This conversation view and the preview daemon on the computer speak different versions of the data protocol. Update the app (or the viewer on the computer) to see this conversation."), WD = Ct.major, GD;
+function KD() {
+	return UD();
 }
-var UD = (e) => !e || e.major === BD;
-function WD(e) {
+var qD = (e) => !e || e.major === WD;
+function JD(e) {
 	let [t, n] = C("pending");
 	E(() => {
 		if (t() !== "pending") return;
 		let r = e.session.state;
 		if (!r.index && r.status !== "missing") return;
 		let i = r.index?.protocol;
-		if (UD(i)) return n("ok");
+		if (qD(i)) return n("ok");
 		n("update"), e.session.close(), e.options.on?.update?.({
 			daemon: i ?? null,
-			supported: BD
+			supported: WD
 		});
 	});
 	let r = e.options.on ?? {};
@@ -19789,7 +19888,7 @@ function WD(e) {
 				return t() === "update";
 			},
 			get children() {
-				return R(HD, {});
+				return R(KD, {});
 			}
 		}), R(V, {
 			get when() {
@@ -19806,7 +19905,7 @@ function WD(e) {
 								return e.options.layout ?? "phone";
 							},
 							get children() {
-								return R(OD, { get session() {
+								return R(MD, { get session() {
 									return e.session;
 								} });
 							}
@@ -19817,22 +19916,22 @@ function WD(e) {
 		})];
 	} });
 }
-function GD(e, t) {
-	if (VD) throw Error("a conversation is already mounted: unmount it first");
+function YD(e, t) {
+	if (GD) throw Error("a conversation is already mounted: unmount it first");
 	let n = {
 		x: window.scrollX,
 		y: window.scrollY
 	};
 	e.classList.add("mdp-embed"), navigator.userAgentData && e.classList.add("cv"), Kn(!0), qn(e), Hr(e), Xn(), cr(t.actions ?? []), ti(), t.theme ? oi(t.theme) : Jr();
-	let r = ID(t.session, {
+	let r = BD(t.session, {
 		transport: t.transport,
 		reload: () => {}
-	}), i = Qe(() => R(WD, {
+	}), i = Qe(() => R(JD, {
 		session: r,
 		options: t
 	}), e), a = !1, o = () => {
 		if (a) return;
-		a = !0, VD = void 0, i(), r.close(), ql(), Ql(), Qn(void 0), u0(), Zv(), Xn(), cr([]);
+		a = !0, GD = void 0, i(), r.close(), ql(), Ql(), Qn(void 0), u0(), Zv(), Xn(), cr([]);
 		let t = document.documentElement;
 		for (let e of [
 			"--composer-h",
@@ -19845,9 +19944,9 @@ function GD(e, t) {
 		for (let t of ["class", "style"]) e.getAttribute(t) || e.removeAttribute(t);
 		qn(void 0), Kn(!1), Hr(void 0), window.scrollTo(n.x, n.y), requestAnimationFrame(() => window.scrollTo(n.x, n.y));
 	};
-	return VD = o, Object.assign(o, {
+	return GD = o, Object.assign(o, {
 		unmount: o,
 		openAsk: I0
 	});
 }
-export { Tt as SSE_NAMES, BD as SUPPORTED_PROTOCOL_MAJOR, RD as fetchEvents, GD as mountConversation };
+export { Tt as SSE_NAMES, WD as SUPPORTED_PROTOCOL_MAJOR, HD as fetchEvents, YD as mountConversation };

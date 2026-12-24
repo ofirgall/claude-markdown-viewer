@@ -44,6 +44,7 @@
 - [x] 5.4 Add the notes row and list above the composer: go to, edit, delete, "Copy all", and the row without a composer. Verify with e2e by keyboard only, going to a note in each view, and that the page's bottom inset follows the row
 - [x] 5.5 Add notes to `send()` and steer; commands leave them; drafts never hold them (D11). Verify with unit tests of the built prompt, and e2e against the bridge stub for success, failure, notes only, a command, and with attachments
 - [x] 5.6 Document notes in the README, with the text Claude receives. Verify it matches a prompt captured in a test
+- [x] 5.7 Right click on a selection: a menu of the page with "Add note" and "Copy", the browser's menu without a selection or with Shift (D13). Verify with e2e for a mouse and a cursor selection, the keyboard, Esc, Shift, and no selection; document it in the README
 
 ## 6. Integration
 

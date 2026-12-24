@@ -10,3 +10,10 @@ body.turns-open .cursor-indicator{left:calc(280px + 1rem)}
 .cursor-pending{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 .cursor-notice.failed{color:var(--err-fg)}
 ::highlight(cursor-yank){background-color:rgba(250,204,21,.6);color:#000}
+/* the right click on a selection (D13) */
+.sel-menu{position:fixed;z-index:40;min-width:170px;display:flex;flex-direction:column;padding:.25rem;background:var(--panel);border:1px solid var(--stroke);border-radius:8px;
+  box-shadow:0 6px 18px rgba(0,0,0,.3);font-size:.85rem}
+.sel-menu-item{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding:.35rem .6rem;border:0;border-radius:5px;background:none;color:var(--fg);font:inherit;text-align:left;cursor:pointer}
+.sel-menu-item:hover,.sel-menu-item:focus-visible,.sel-menu-item:focus{background:color-mix(in srgb,var(--accent) 18%,transparent);outline:none}
+.sel-menu-item kbd{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--fg-muted)}
+.sel-menu-hint{padding:.25rem .6rem .15rem;border-top:1px solid var(--stroke);margin-top:.2rem;color:var(--fg-muted);font-size:.7rem}

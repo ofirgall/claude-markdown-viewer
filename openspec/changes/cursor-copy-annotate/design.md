@@ -155,6 +155,10 @@ Another note.
 
 `Enter` opens the form only when nothing focusable that takes `Enter` has the focus. The form then ignores `keydown` for `Enter` until it has seen a `keyup` or a fresh, non-repeat press. Without this, a held key would submit the focused choice, which on a permission ask is an approval.
 
+### D13. Right click on a selection
+
+A page cannot add to the browser's context menu, so a right click on a selection in the front view opens a menu of the page instead: "Add note" (the `annotate` hook, as `a` and `aa`) and "Copy" (D6's text). Without a selection the browser's menu stays, and Shift always gives it, so its own items (search, inspect, spell check) are one key away. The menu is a `role=menu` the cursor's keys already stand down for (D1), and it is drawn in one fixed layer like the labels.
+
 ## Risks / Trade-offs
 
 - [Held `Enter` answers a permission ask] → D12's guard, with an e2e test that holds the key.

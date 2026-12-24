@@ -12,6 +12,7 @@ import { installCursorKeys } from './keys'
 import { currentSelection, frontSurface, mode, moved, notice, pendingKeys, registerSurfaces, resetCursor, type Mode } from './state'
 import { createSurfaces } from './surface'
 import { installWire } from './wire'
+import { SelectionMenu } from './SelectionMenu'
 import './cursor.css'
 
 const NAME: Record<Mode, string> = { cursor: 'Cursor', visual: 'Visual', line: 'Visual line' }
@@ -27,9 +28,11 @@ export function CursorMode(p: { session: Session }) {
   }))
   createEffect(on(notice, n => { if (n) setSpoken(n.text) }))
 
+  let engineRef: ReturnType<typeof createEngine> | undefined
   onMount(() => {
     registerSurfaces(createSurfaces(p.session))
     const engine = createEngine()
+    engineRef = engine
     const offKeys = installCursorKeys(engine)
     setSearchEnter(() => void engine.searchEnter())
     const offWire = installWire(p.session, transport)
@@ -93,6 +96,7 @@ export function CursorMode(p: { session: Session }) {
       window.removeEventListener('mousedown', down, true)
       window.removeEventListener('mouseup', up, true)
       engine.dispose()
+      engineRef = undefined
       registerSurfaces(undefined)
       resetCursor()
     })
@@ -108,6 +112,7 @@ export function CursorMode(p: { session: Session }) {
         </div>
       </Show>
       <div class="sr-only" role="status" aria-live="polite" data-testid="cursor-live">{spoken()}</div>
+      <SelectionMenu copy={(text, range) => engineRef?.copy(text, range) ?? Promise.resolve(false)} />
     </>
   )
 }

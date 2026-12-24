@@ -118,7 +118,7 @@ Only things whose start shows and is not covered by the header, the stuck prompt
 
 Notes are comments on passages that go to Claude with your next prompt. Desktop layout only.
 
-- **Make one:** select text with the mouse and press `a`; in cursor mode select and press `aa` or `Enter`; or press `a` with nothing selected and type the label on a thing. In the field, `Enter` saves, `Shift+Enter` adds a line and `Esc` closes without saving; an empty note is not saved. The keys then go back to where they were.
+- **Make one:** select text with the mouse and press `a`; in cursor mode select and press `aa` or `Enter`; or press `a` with nothing selected and type the label on a thing; or right-click selected text and pick **Add note** (the page's menu also has **Copy**; without a selection, or with `Shift`, the browser's own menu opens). In the field, `Enter` saves, `Shift+Enter` adds a line and `Esc` closes without saving; an empty note is not saved. The keys then go back to where they were.
 - **Edit or delete:** an annotated passage stays tinted and carries the note's number. Activate the number (or `Enter` on the passage in cursor mode).
 - **The list:** while there are notes, a row above the composer counts them. It opens to each note's place, quote and text, with **Go to** (also into the review, a file or an agent), **Edit** and **Delete**; `↑` `↓` move in it. **Copy all** copies what a send would add. Without a composer (an ended session) the row is at the bottom of the page.
 - **Send:** **Send** and **Steer** add the notes after what you typed, also with an empty field, and clear them once Claude has the prompt; a failed send keeps both. A `/command` is sent as typed and the notes wait. Notes are never written to the shared draft.
