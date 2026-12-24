@@ -1,13 +1,16 @@
 // The shell for asks (mobile-viewer D3): the "asking" banner above the composer and the form over the page: a dialog on the
 // desktop, a full-screen sheet on the phone (the layout only restyles them: conversation.css). The forms are layout-agnostic (forms.tsx).
-import { Show, createEffect, onCleanup, onMount } from 'solid-js'
+import { Show, createEffect, createSignal, onCleanup, onMount } from 'solid-js'
 import type { Session } from '../data/session'
 import { useTransport } from '../data/transport'
 import { useLayout } from '../layout'
 import { scrollToEnd } from '../nav'
-import { follow } from '../ui'
+import { follow, openFile, overlayOpen } from '../ui'
+import { agentOpen, confirmOpen } from '../agents/state'
+import { controlsOpen } from '../controls/state'
+import { reviewOpen } from '../review/state'
 import { AskForm, askKindLabel, askTitle } from './forms'
-import { answer, closeForm, current, ended, error, formOpen, initAsks, openForm, pending, position, sending, step } from './state'
+import { answer, askKeyOff, closeForm, current, ended, error, formOpen, initAsks, openForm, pending, position, sending, step, takesEnter } from './state'
 
 export function AskLayer(p: { session: Session }) {
   const layout = useLayout()
@@ -30,13 +33,27 @@ function Banner() {
   onMount(() => ro.observe(root))
   onCleanup(() => { ro.disconnect(); document.documentElement.style.removeProperty('--ask-h') })
   const first = () => pending()[0]!
+  // name the key only while it would open the form: the page keymap's stand-downs (keys.ts) and the focus (D12)
+  const away = () => askKeyOff() || formOpen() || overlayOpen() || controlsOpen() || confirmOpen() || reviewOpen() || agentOpen() || !!openFile()
+  const [taken, setTaken] = createSignal(false)
+  // Enter on the banner's own button opens the form too
+  const look = (t: EventTarget | null) => setTaken(takesEnter(t) && !root.contains(t as Node))
+  onMount(() => {
+    const onIn = (e: FocusEvent) => look(e.target)
+    const onOut = (e: FocusEvent) => look(e.relatedTarget)
+    document.addEventListener('focusin', onIn)
+    document.addEventListener('focusout', onOut)
+    onCleanup(() => { document.removeEventListener('focusin', onIn); document.removeEventListener('focusout', onOut) })
+  })
+  // a focused element that is removed (the closed form's choice) may report no focusout: read again
+  createEffect(() => { away(); queueMicrotask(() => look(document.activeElement)) })
   return (
     <div ref={root} class="ask-banner" role="status" data-testid="ask-banner" onClick={openForm}>
       <span class="ask-pulse" aria-hidden="true" />
       <span class="ask-banner-text"><b>Claude is asking</b> · {askKindLabel(first())}: <span class="ask-banner-title">{askTitle(first())}</span></span>
       <Show when={pending().length > 1}><span class="ask-count" data-testid="ask-count">{pending().length} asks</span></Show>
       <Show when={!first().answerable}><span class="ask-count">answer on the computer</span></Show>
-      <button type="button" class="ask-btn primary" data-testid="ask-open" onClick={e => { e.stopPropagation(); openForm() }}>{first().answerable ? 'Answer' : 'View'} <kbd>a</kbd></button>
+      <button type="button" class="ask-btn primary" data-testid="ask-open" onClick={e => { e.stopPropagation(); openForm() }}>{first().answerable ? 'Answer' : 'View'}<Show when={!away() && !taken()}> <kbd>Enter</kbd></Show></button>
     </div>
   )
 }
@@ -53,6 +70,17 @@ function Overlay() {
     const onFocusIn = (e: FocusEvent) => { if (!dlg.contains(e.target as Node)) dlg.querySelector<HTMLElement>('[data-nav]:not(:disabled)')?.focus() }
     document.addEventListener('focusin', onFocusIn)
     onCleanup(() => document.removeEventListener('focusin', onFocusIn))
+  })
+  // The press that opened the form (or answered the ask before this one) must not answer, however long it is held (D12):
+  // only a fresh press counts, and a repeat is stopped before it reaches a form or a button's own activation.
+  onMount(() => {
+    const onRepeat = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' || !e.repeat || e.target instanceof HTMLTextAreaElement) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+    }
+    window.addEventListener('keydown', onRepeat, true)
+    onCleanup(() => window.removeEventListener('keydown', onRepeat, true))
   })
   return (
     <div class="ask-overlay" classList={{ sheet: layout() === 'phone' }} data-testid="ask-overlay" onKeyDown={onKey} onMouseDown={e => { if (e.target === e.currentTarget) closeForm() }}>

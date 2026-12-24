@@ -1,0 +1,12 @@
+/* cursor mode: the block cursor, the mode indicator and the yank flash (cursor-copy-annotate D5) */
+#content.cursor-host{position:relative}
+.cursor-box{position:absolute;left:0;top:0;will-change:transform;pointer-events:none;box-sizing:border-box;border:1px solid var(--accent);background:color-mix(in srgb,var(--accent) 40%,transparent);border-radius:1px;z-index:1}
+#content>.cursor-box{z-index:5}
+.review-view>.cursor-box{z-index:2}
+.cursor-indicator{position:fixed;left:1rem;bottom:calc(.9rem + var(--composer-h,0px) + var(--status-h,0px) + var(--ask-h,0px));z-index:24;display:flex;gap:.6rem;align-items:center;
+  padding:.2rem .7rem;border-radius:999px;background:var(--panel);border:1px solid var(--accent);color:var(--fg);font-size:.75rem;pointer-events:none}
+body.turns-open .cursor-indicator{left:calc(280px + 1rem)}
+.cursor-mode-name{font-weight:600;color:var(--accent)}
+.cursor-pending{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.cursor-notice.failed{color:var(--err-fg)}
+::highlight(cursor-yank){background-color:rgba(250,204,21,.6);color:#000}

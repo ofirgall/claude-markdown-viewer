@@ -4,8 +4,8 @@
 // and a daemon that is down only costs the report: it is logged, and pending sends are reported again with the next one.
 import { QUEUE_PREVIEW, type QueueState } from '../src/shared/queue-protocol'
 
-/** the longest prompt text kept to put back into a draft */
-const MAX_TEXT = 20_000
+/** the longest prompt text kept to put back into a draft: what the daemon keeps (src/daemon/queue.ts), so notes on a prompt are not cut off */
+const MAX_TEXT = 100_000
 
 export interface QueueDeps {
   /** POST a JSON body to the daemon's socket; resolves the status, throws when unreachable */

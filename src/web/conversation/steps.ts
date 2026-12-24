@@ -23,7 +23,7 @@ const blocksOf = (sec: Element, k: StepKind): HTMLElement[] => [...sec.querySele
 const isReady = (sec: HTMLElement | null): sec is HTMLElement => !!sec && sec.dataset.ready === 'true'
 
 /** Scroll so that `b` sits under the stuck bar; re-checked a few times while content above settles. */
-function land(b: HTMLElement, my: number, line: number): void {
+function land(b: HTMLElement, my: number, line: number): HTMLElement {
   lastLanded = b
   const put = () => {
     const d = b.getBoundingClientRect().top - line
@@ -39,28 +39,35 @@ function land(b: HTMLElement, my: number, line: number): void {
     if (put()) setTimeout(again, 120)
   }
   setTimeout(again, 120)
+  return b
 }
 
-export async function stepBlock(turns: readonly IndexTurn[], kind: StepKind, dir: 1 | -1): Promise<void> {
+/** Returns the block landed on. `from` (cursor mode's cursor) makes "next" relative to it instead of the screen. */
+export async function stepBlock(turns: readonly IndexTurn[], kind: StepKind, dir: 1 | -1, from?: Node): Promise<HTMLElement | null> {
   const my = ++token
   const line = barBottom() + 6
   const total = turnTotal()
-  if (!total) return
+  if (!total) return null
   // the turn holding the landing line
   let n = Math.min(Math.max(1, currentTurn() || 1), total)
   const top = (k: number) => sectionEl(k)?.getBoundingClientRect().top ?? Infinity
   while (n < total && top(n + 1) <= line) n++
   while (n > 1 && top(n) > line) n--
+  const at = from && (from.nodeType === 1 ? (from as Element) : from.parentElement)?.closest<HTMLElement>('section.turn')
+  if (at) n = Number(at.dataset.n)
+  const beyond = (b: HTMLElement) => !!from && !b.contains(from) && !!(from.compareDocumentPosition(b) & (dir > 0 ? Node.DOCUMENT_POSITION_FOLLOWING : Node.DOCUMENT_POSITION_PRECEDING))
 
   // blocks of this turn past the line
   const cur = sectionEl(n)
   if (cur && cur.dataset.mounted === 'true' && !isReady(cur)) await waitFor(() => isReady(cur), 3000, () => my !== token)
-  if (my !== token) return
+  if (my !== token) return null
   if (isReady(cur)) {
     const list = blocksOf(cur, kind)
-    const pick = dir > 0
-      ? list.find(b => b !== lastLanded && b.getBoundingClientRect().top > line + 2)
-      : list.findLast(b => b !== lastLanded && b.getBoundingClientRect().top < line - 2)
+    const pick = from
+      ? (dir > 0 ? list.find(beyond) : list.findLast(beyond))
+      : dir > 0
+        ? list.find(b => b !== lastLanded && b.getBoundingClientRect().top > line + 2)
+        : list.findLast(b => b !== lastLanded && b.getBoundingClientRect().top < line - 2)
     if (pick) return land(pick, my, line)
   }
 
@@ -73,10 +80,11 @@ export async function stepBlock(turns: readonly IndexTurn[], kind: StepKind, dir
       const s = sectionEl(m)
       return isReady(s) && blocksOf(s, kind).length >= want ? s : null
     }, 6000, () => my !== token)
-    if (my !== token) return
+    if (my !== token) return null
     const s = sec ?? sectionEl(m)
     const list = s ? blocksOf(s, kind) : []
     if (!list.length) continue // the count and the page disagree: try the next turn
     return land(dir > 0 ? list[0]! : list.at(-1)!, my, line)
   }
+  return null
 }

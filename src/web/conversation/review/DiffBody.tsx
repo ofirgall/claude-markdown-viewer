@@ -309,6 +309,8 @@ export function renderDiff(root: HTMLElement, input: DiffInput): () => void {
       if (g) { const w = el('div', 'diff-gap-wrap'); w.dataset.gap = g.key; fillGap(w, g); root.appendChild(w) }
       const box = el('div', 'diff-hunk')
       box.dataset.h = String(hi)
+      // all of them, also when the row limit cuts what shows: quick copy reads it (cursor-copy-annotate D9)
+      ;(box as HTMLElement & { newLines?: () => string }).newLines = () => copyNewLines(h)
       box.appendChild(hunkHead(h, input.located, hi))
       const lines = hunkLines(h, hi, input.located)
       const t = table(input.mode, `Hunk ${hi + 1} of ${input.hunks.length}${input.located ? `, ${hunkHeader(h)}` : ', position in file not known'}`)

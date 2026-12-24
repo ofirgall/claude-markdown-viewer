@@ -98,6 +98,10 @@ test('`e` opens the groups and leaves the row closed, with no run request', asyn
   await foreground(ap, 'a1', 'toolu_A')
   const reqs = agentRequests(page)
   await load(page)
+  // the row asks for its summary once when it renders before the agent table arrives: only what follows `e` counts
+  await sleep(500)
+  expect(reqs.filter(r => /\/r\//.test(r))).toEqual([])
+  reqs.length = 0
   await page.keyboard.press('e')
   await expect(page.getByTestId('tool-group').first()).toHaveAttribute('open', '')
   await expect(page.getByTestId('tool-group').nth(1)).toHaveAttribute('open', '')

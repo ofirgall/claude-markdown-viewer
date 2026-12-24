@@ -15,10 +15,16 @@ export interface Match {
 export const hasHighlights = (): boolean => typeof CSS !== 'undefined' && 'highlights' in CSS && typeof Highlight !== 'undefined'
 
 /**
- * Parts of a turn that are not its text: the stuck bar, skeletons, buttons, badges, part titles, diagrams (matched by source). An opened
- * agent's own steps (`.ag-runs`) are not searched either (subagent-view U11): only its call's task and report, in its raw part.
+ * Parts of a turn that are not its text, for search and for the cursor (cursor/buffer.ts, D3): the stuck bar, skeletons, buttons, badges,
+ * part titles, diagrams.
  */
-const SKIP = '.sticky-prompt, .turn-skeleton, .code-lang, button, .call-part-title, .call-loading, .call-truncated, .mermaid-block, script, style, .turn-sentinel, .ag-runs, .ag-stop-wrap'
+export const NON_TEXT = '.sticky-prompt, .turn-skeleton, .code-lang, button, .call-part-title, .call-loading, .call-truncated, .mermaid-block, script, style, .turn-sentinel, .ag-stop-wrap'
+
+/**
+ * What search skips. Diagrams are matched by source instead. An opened agent's own steps (`.ag-runs`) are not searched either
+ * (subagent-view U11): only its call's task and report, in its raw part.
+ */
+const SKIP = `${NON_TEXT}, .ag-runs`
 
 function kindOf(el: Element): SearchKind | null {
   if (el.closest('details.tool-group, .ag-raw')) return 'tools'

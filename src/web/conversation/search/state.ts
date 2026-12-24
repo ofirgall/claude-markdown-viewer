@@ -77,6 +77,15 @@ function updateInfo(busy = false, error = false): void {
 }
 
 const currentMatch = (): Match | undefined => (cursor ? lists.get(cursor.turn)?.[cursor.i] : undefined)
+/** Where the current match is, for the cursor (cursor mode's `Enter`, `n`, `N`): a text range, or the diagram. */
+export const currentMatchAt = (): Range | Element | null => currentMatch()?.range ?? currentMatch()?.block ?? null
+
+/** Run the search that was waiting and land on a match, without stepping past the one already shown. */
+export async function settle(): Promise<void> {
+  if (pendingRun) return step(1)
+  await running
+  if (!cursor) await step(1)
+}
 
 /** Mark the matches of every mounted turn (of the scope turn only, in 'turn' scope). Resolves once the newest pass is done. */
 let latest: Promise<void> = Promise.resolve()

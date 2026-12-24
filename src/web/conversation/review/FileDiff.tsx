@@ -151,7 +151,7 @@ export function FileDiff(p: FileDiffProps) {
         <span class="rv-markers"><For each={markers()}>{m => <Marker text={m.text} why={m.why} />}</For></span>
         <span class="rv-spacer" />
         <button type="button" class="rv-btn" data-testid="rv-copy-path" aria-label={`Copy the path ${p.shown}`} title={p.absolute} onClick={copyPath}>{copied() ? 'Copied' : 'Copy path'}</button>
-        <label class="rv-viewed" title="Mark viewed (v)">
+        <label class="rv-viewed" title="Mark viewed (m)">
           <input type="checkbox" data-testid="rv-viewed" checked={viewed()} disabled={!sig()} onChange={e => markViewed(e.currentTarget.checked)} aria-label={`Viewed ${p.shown}`} />
           <span aria-hidden="true">Viewed</span>
         </label>

@@ -5,7 +5,8 @@ import { batch } from 'solid-js'
 import type { IndexTurn } from '../../../shared/model'
 import type { Session } from '../data/session'
 import { registerList, type ListNav, type ScrollOpts, type TurnScrollOpts } from '../nav'
-import { agentViewOpen, currentTurn, embedded, fileNav, follow, openFile, setCurrentTurn, setFollowSignal, setNewCount, setTurnCount } from '../ui'
+import { yieldTask } from '../viewport'
+import { agentViewOpen, appRoot, currentTurn, embedded, fileNav, follow, openFile, setCurrentTurn, setFollowSignal, setNewCount, setTurnCount } from '../ui'
 import { createHeights, type Heights } from './heights'
 import { reviewOpen } from '../review/state'
 
@@ -56,10 +57,15 @@ export function createListController(session: Session): ListController {
   let headerH = headerEl()?.offsetHeight || 50
   // the width the ResizeObserver reports later (content box), so the cache key at start matches the one afterwards
   const contentWidth = (): number => {
-    const el = content()
-    if (!el) return window.innerWidth * 0.7
+    let el = content()
+    // with the index in hand the list is made before its box is in the page: an empty one tells the width, since a guess
+    // would look the kept heights up under another width
+    const probe = el ? null : appRoot().appendChild(Object.assign(document.createElement('main'), { id: 'content' }))
+    el ??= probe!
     const cs = getComputedStyle(el)
-    return el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
+    const w = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
+    probe?.remove()
+    return w
   }
   const heights = createHeights(session.id, contentWidth())
 
@@ -97,6 +103,35 @@ export function createListController(session: Session): ListController {
   }
 
   // ---- mount / unmount (IntersectionObserver, hysteresis between 2 and 4 screens)
+  // turns a selection spans stay in the DOM, its ends and the text between (cursor-copy-annotate D7); capped by the caller
+  let held: { lo: number; hi: number } | null = null
+  const isHeld = (n: number) => !!held && n >= held.lo && n <= held.hi
+  /** let the normal rule take turns that are no longer held: observing again reports where they are now */
+  function recheck(was: { lo: number; hi: number } | null) {
+    for (let n = was?.lo ?? 1; was && n <= was.hi; n++) {
+      const s = secs.get(n)
+      if (s && !isHeld(n)) { ioUnmount.unobserve(s.el); ioUnmount.observe(s.el) }
+    }
+  }
+  async function hold(from: number, to: number): Promise<void> {
+    const next = { lo: Math.min(from, to), hi: Math.max(from, to) }
+    const was = held
+    held = next
+    recheck(was)
+    // one turn per task: thirty turns at once would be one long task
+    for (let n = next.lo; n <= next.hi; n++) {
+      const s = secs.get(n)
+      if (!s || s.mounted()) continue
+      mountSection(s)
+      await yieldTask()
+      if (held !== next || disposed) return
+    }
+  }
+  function release(): void {
+    const was = held
+    held = null
+    recheck(was)
+  }
   function mountSection(s: SectionHandle) {
     lastH.set(s.n, s.height())
     s.mount()
@@ -115,9 +150,11 @@ export function createListController(session: Session): ListController {
     }
   }, { rootMargin: '200% 0px' })
   const ioUnmount = new IntersectionObserver(es => {
-    for (const e of es) {
+    // jumps close together put an old and a new entry for a section in one batch: only the last one is true
+    const latest = new Map(es.map(e => [e.target, e]))
+    for (const e of latest.values()) {
       const s = byEl.get(e.target)
-      if (s && !e.isIntersecting && s.mounted()) unmountSection(s, e.boundingClientRect.height)
+      if (s && !e.isIntersecting && s.mounted() && !isHeld(s.n)) unmountSection(s, e.boundingClientRect.height)
     }
   }, { rootMargin: '400% 0px' })
 
@@ -225,7 +262,24 @@ export function createListController(session: Session): ListController {
   const captureSoon = () => {
     if (captureQueued) return
     captureQueued = true
-    requestAnimationFrame(() => { captureQueued = false; if (!follow()) captureAnchor() })
+    requestAnimationFrame(() => { captureQueued = false; if (!follow() && !keepAnchor()) captureAnchor() })
+  }
+  /**
+   * While the page moves a little at a time (a cursor going down line by line), the anchor picked last is still where a new
+   * pick would look: read where it is now and keep it. Picking hit-tests the page, which after each scroll repaints all of
+   * a long selection first (about 17 ms over thirty big turns, cursor-copy-annotate 3.9).
+   */
+  function keepAnchor(): boolean {
+    const a = anchor
+    if (navTarget || !a || !a.el.isConnected || a.el.classList.contains('turn')) return false
+    const r = a.el.getBoundingClientRect()
+    // as a pick would choose: under the header within its reach, and not a block taller than it settles for
+    if (r.height >= 500 || r.bottom < headerH + 3 || r.top > headerH + 180) return false
+    const y = window.scrollY
+    anchor = { el: a.el, top: r.top, y }
+    const sec = a.el.closest('section.turn')
+    anchorSection = sec ? { el: sec, top: sec.getBoundingClientRect().top, y } : null
+    return true
   }
 
   const roSections = new ResizeObserver(entries => {
@@ -430,6 +484,8 @@ export function createListController(session: Session): ListController {
     scheduleHash,
     count: () => secs.size,
     userScroll: intent,
+    hold,
+    release,
     // disarmed, and the click that asked is no scroll of the reader: the page settling (turns re-measured, the anchor
     // correcting, the end coming back into view) must not turn follow back on
     stopFollow() { followOff(); armed = false; pending = null; intentUntil = 0 },

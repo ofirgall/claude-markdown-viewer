@@ -20,6 +20,9 @@ export interface ListNav {
   userScroll(): void
   /** Follow off by the reader's choice (button, key): stays off until they scroll back to the end themselves. */
   stopFollow(): void
+  /** Keep turns `from`..`to` rendered (rendering the ones that are not) until the next `hold` or `release`. */
+  hold(from: number, to: number): Promise<void>
+  release(): void
 }
 
 let impl: ListNav | undefined
@@ -43,4 +46,6 @@ export function setFollow(on: boolean): void {
 export const toggleFollow = (): void => setFollow(!follow())
 /** Call right before moving the page from a key or pointer driver of your own (e.g. the j/k rAF scroller), so the move counts as the reader's: moving up turns follow off. */
 export const userScroll = (): void => impl?.userScroll()
+export const holdTurns = (from: number, to: number): Promise<void> => impl?.hold(from, to) ?? Promise.resolve()
+export const releaseTurns = (): void => impl?.release()
 export const turnTotal = (): number => impl?.count() ?? 0

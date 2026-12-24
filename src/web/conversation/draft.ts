@@ -4,6 +4,8 @@ import { batch, createSignal } from 'solid-js'
 import type { Session } from './data/session'
 import type { Transport } from './data/transport'
 import { addReady, clearAttachments, count as attachmentCount, busy as attachmentsBusy, hasFailed, readyIds, resetAttachments } from './attachments/state'
+import { withNotes } from './notes/prompt'
+import { notes, removeSent, resetNotes } from './notes/state'
 
 export interface Conflict { mine: string; theirs: string; rev: number }
 type Ops = NonNullable<Session['state']['prompt']>['ops']
@@ -130,15 +132,18 @@ export function blocked(): string | null {
   if (isCommandText(text())) return "Commands can't take attachments"
   return null
 }
-/** There is something to send: text, or at least one attachment. */
-export const sendable = (): boolean => !!text().trim() || attachmentCount() > 0
+/** There is something to send: text, or at least one attachment or note. */
+export const sendable = (): boolean => !!text().trim() || attachmentCount() > 0 || notes().length > 0
+/** A command goes as typed, so the notes stay for the next prompt (cursor-copy-annotate D11): the composer says so. */
+export const notesWait = (): boolean => notes().length > 0 && isCommandText(text())
 
 /** A send pressed while attachments were still uploading (U9): it goes when they are all ready; a failure calls it off. */
 export const [waitingSend, setWaitingSend] = createSignal<'submit' | 'steer' | null>(null)
 
 /**
- * Send the text, with the composer's attachments, as the next prompt (or steer the running turn). Success clears the text
- * and the chips; failure keeps both. With attachments still uploading the send waits for them (U9); with one failed, or
+ * Send the text, with the composer's attachments and the reader's notes, as the next prompt (or steer the running turn).
+ * Success clears the text, the chips and the notes sent; failure keeps all. Only the typed text is ever the draft: the
+ * notes are added to what is submitted and nowhere else. With attachments still uploading the send waits for them (U9); with one failed, or
  * on a slash command, it does not go.
  */
 export async function send(mode: 'submit' | 'steer'): Promise<void> {
@@ -146,17 +151,20 @@ export async function send(mode: 'submit' | 'steer'): Promise<void> {
   if (mode === 'steer' && !canSteer()) return
   const t = text()
   const n = attachmentCount()
-  if (!t.trim() && !n) return
+  if (!sendable()) return
   if (blocked()) return
   if (n && attachmentsBusy()) { setWaitingSend(mode); return }
   setWaitingSend(null)
   const ids = readyIds()
+  // copies: what was sent, whatever happens to the list while the request is in flight
+  const sent = isCommandText(t) ? [] : notes().map(x => ({ ...x }))
+  const body = withNotes(t, sent)
   setSending(true); setProblem(null)
   try {
     // `text` always present with attachments, also empty, so the daemon never substitutes the draft (D8)
-    const r = await api('submit', { method: 'POST', body: JSON.stringify(ids.length ? { text: t, mode, attachments: ids } : { text: t, mode }) })
+    const r = await api('submit', { method: 'POST', body: JSON.stringify(ids.length ? { text: body, mode, attachments: ids } : { text: body, mode }) })
     const d = await r.json().catch(() => ({}))
-    if (r.ok) batch(() => { rev = d.rev ?? rev; synced = d.text ?? ''; setText(synced); setConflict(null); setElsewhere(false); if (ids.length) clearAttachments() })
+    if (r.ok) batch(() => { rev = d.rev ?? rev; synced = d.text ?? ''; setText(synced); setConflict(null); setElsewhere(false); if (ids.length) clearAttachments(); removeSent(sent) })
     else if (d.reason && d.message) setProblem(String(d.message))
     else setProblem(`${REASON[d.error] ?? `Failed (${r.status})`}${d.message ? `: ${d.message}` : ''}`)
   } catch { setProblem('Could not send: the viewer is not reachable.') } finally { setSending(false) }
@@ -193,6 +201,7 @@ export function installComposerSync(): () => void {
 export function resetDraft(): void {
   batch(() => { setText(''); setFocused(false); setElsewhere(false); setConflict(null); setProblem(null); setSending(false); setGone(false); setUnsent([]); setWaitingSend(null) })
   resetAttachments() // uploads stop, thumbnails are released (the reload copy stays)
+  resetNotes() // the reload copy stays
   offQueue?.(); offQueue = undefined
   session = undefined; transport = undefined; el = undefined; rev = 0; synced = ''; writing = null
 }

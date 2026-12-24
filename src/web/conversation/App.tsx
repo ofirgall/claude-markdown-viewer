@@ -20,6 +20,8 @@ import { DropTarget } from './attachments/DropTarget'
 import { resetMedia } from './attachments/media'
 import { closeSearch } from './search/state'
 import { useLayout } from './layout'
+import { CursorMode } from './cursor/Cursor'
+import { NotesLayer } from './notes/NotesLayer'
 import { PhoneHeader } from './phone/PhoneHeader'
 import { installSwipe } from './phone/swipe'
 import { appRoot, filesPinned, openFile, setFilesPinned, setTurnsOpen, turnsOpen } from './ui'
@@ -76,6 +78,9 @@ export function App(p: { session: Session }) {
         <AgentsAnnouncer session={p.session} />
       </Show>
       <AttachmentViewer />
+      {/* vim-style cursor mode (cursor-copy-annotate): the desktop layout only */}
+      <Show when={!phone()}><CursorMode session={p.session} /></Show>
+      <Show when={!phone()}><NotesLayer session={p.session} /></Show>
       {/* file drags over the page attach to the composer (desktop only, U7) */}
       <Show when={!phone()}><DropTarget /></Show>
     </>

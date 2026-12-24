@@ -28,6 +28,12 @@ export const current = (): Ask | undefined => {
 }
 export const position = (): { i: number; n: number } => ({ i: Math.max(0, pending().findIndex(a => a.id === current()?.id)), n: pending().length })
 
+/** Set while something else owns `Enter` (cursor mode): the key opens no ask and the banner names none (D12). */
+export const [askKeyOff, setAskKeyOff] = createSignal(false)
+/** Whether the focused element does something with `Enter` itself, so the page's ask key leaves it alone (D12). */
+export const takesEnter = (t: EventTarget | null): boolean =>
+  t instanceof HTMLElement && (t.isContentEditable || !!t.closest('a,button,summary,input,select,textarea,[role=button],[role=link],[role=checkbox],[role=radio]'))
+
 export function openForm(): void {
   if (!pending().length) return
   setError(null)

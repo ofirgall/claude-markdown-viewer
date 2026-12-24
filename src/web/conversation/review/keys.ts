@@ -55,7 +55,7 @@ export function installReviewKeys(api: ReviewKeyApi): () => void {
       case 's': if (once) { eat(); api.toggleSplit() } break
       case 'x': if (once) { eat(); api.collapseCurrent() } break
       case 'e': if (once) { eat(); api.toggleAll() } break
-      case 'v': if (once) { eat(); api.markViewed() } break
+      case 'm': if (once) { eat(); api.markViewed() } break
       case 't': if (once) { eat(); api.toggleList() } break
       case 'b': if (once) { eat(); api.switchBase() } break
       case 'r': if (once) { eat(); api.refresh() } break

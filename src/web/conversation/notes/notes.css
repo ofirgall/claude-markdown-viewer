@@ -1,0 +1,37 @@
+/* notes on passages (cursor-copy-annotate): the tint and numbers in the views, the field, the row and its list */
+::highlight(note){background-color:rgba(56,139,253,.28);color:inherit}
+#content{position:relative}
+.note-layer{position:absolute;top:0;left:0;width:0;height:0;overflow:visible;z-index:2}
+.note-mark{position:absolute;box-sizing:border-box;min-width:18px;height:18px;padding:0 4px;border-radius:9px;border:1px solid var(--bg);background:var(--accent);
+  color:var(--bg);font:700 11px/16px system-ui,sans-serif;text-align:center;cursor:pointer;user-select:none;-webkit-user-select:none}
+.note-mark:focus-visible{outline:2px solid var(--fg);outline-offset:1px}
+
+.note-field{position:fixed;z-index:30;box-sizing:border-box;width:340px;max-width:calc(100vw - 16px);display:flex;flex-direction:column;gap:.4rem;padding:.6rem;
+  background:var(--panel);border:1px solid var(--stroke);border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.3);font-size:.85rem}
+.note-quote{color:var(--fg-muted);border-left:3px solid var(--accent);padding-left:.5rem;white-space:pre-wrap;overflow-wrap:anywhere;max-height:3.9em;overflow:hidden;font-size:.75rem;line-height:1.3}
+.note-field textarea{box-sizing:border-box;width:100%;resize:vertical;max-height:30vh;font:inherit;line-height:1.4;padding:.35rem .5rem;border:1px solid var(--stroke);border-radius:8px;background:var(--bg);color:var(--fg)}
+.note-field textarea:focus{outline:none;border-color:var(--accent)}
+.note-error{color:var(--diff-del-fg,#d1242f)}
+.note-actions{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;justify-content:flex-end}
+.note-hint{flex:1;min-width:8rem;font-size:.7rem;color:var(--fg-muted)}
+
+.notes-row{position:relative;display:flex;align-items:center;gap:.6rem;font-size:.8rem;min-height:26px}
+.notes-toggle,.notes-act{font:inherit;background:transparent;border:1px solid var(--stroke);border-radius:6px;color:var(--fg);cursor:pointer;padding:.1rem .55rem;white-space:nowrap}
+.notes-toggle:hover,.notes-act:hover{background:rgba(127,127,127,.12)}
+.notes-said{flex:1;min-width:0;color:var(--fg-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.notes-said.err{color:var(--diff-del-fg,#d1242f)}
+.notes-list{position:absolute;left:0;right:0;bottom:calc(100% + 8px);z-index:22;margin:0;padding:.3rem;list-style:none;max-height:min(50vh,420px);overflow-y:auto;overscroll-behavior:contain;
+  background:var(--panel);border:1px solid var(--stroke);border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.3)}
+.notes-list li{display:flex;gap:.6rem;align-items:flex-start;padding:.45rem .4rem}
+.notes-list li+li{border-top:1px solid var(--stroke)}
+.notes-n{flex:none;min-width:1.4em;text-align:center;border-radius:999px;background:var(--accent);color:var(--bg);font-weight:700;font-size:.7rem;padding:.05rem .25rem}
+.notes-body{flex:1;min-width:0}
+.notes-place{color:var(--fg-muted);font-size:.72rem;overflow-wrap:anywhere}
+.notes-changed{color:var(--diff-del-fg,#d1242f)}
+.notes-quote{color:var(--fg-muted);border-left:3px solid var(--stroke);padding-left:.5rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.notes-text{white-space:pre-wrap;overflow-wrap:anywhere;max-height:6em;overflow:hidden}
+.notes-actions{display:flex;gap:.3rem;flex:none}
+/* the list is over the ask banner and the status line, as the composer's pickers are */
+.composer:has(.notes-list),.notes-alone:has(.notes-list){z-index:21}
+.notes-alone{position:fixed;left:0;right:0;bottom:0;z-index:14;box-sizing:border-box;padding:.4rem 1.2rem;background:var(--panel);border-top:1px solid var(--stroke)}
+body.turns-open .notes-alone{left:280px}

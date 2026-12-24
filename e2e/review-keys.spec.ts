@@ -94,7 +94,7 @@ test('] into a collapsed file opens it and fetches its hunks', async ({ page }) 
   await expect(fileSections(page).nth(1).locator('.diff-hunk-head').first()).toBeVisible()
 })
 
-test('toggles: s split, x collapse, e all, v viewed, t list, b base, r refresh, w width', async ({ page }) => {
+test('toggles: s split, x collapse, e all, m viewed, t list, b base, r refresh, w width', async ({ page }) => {
   await reviewSession(page, c)
   const g = bigGitStub(4)
   await stubGit(page, g)
@@ -115,7 +115,13 @@ test('toggles: s split, x collapse, e all, v viewed, t list, b base, r refresh, 
   await expect(page.locator('section.rv-file.collapsed')).toHaveCount(4)
   await page.keyboard.press('e')
   await expect(page.locator('section.rv-file.collapsed')).toHaveCount(0)
-  await page.keyboard.press('v')
+  await page.keyboard.press('v') // no longer marks
+  await expect(page.getByTestId('rv-viewed-count')).toContainText('0 of 4 viewed')
+  await expect(page.getByTestId('rv-viewed').first()).not.toBeChecked()
+  await expect(page.locator('label.rv-viewed').first()).toHaveAttribute('title', 'Mark viewed (m)')
+  // v started the cursor (cursor-copy-annotate): leave it, so the review's keys are back
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('m')
   await expect(page.getByTestId('rv-viewed-count')).toContainText('1 of 4 viewed')
   await page.keyboard.press('t')
   await expect(page.locator('.rv-side')).toHaveCount(0)

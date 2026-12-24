@@ -2,6 +2,7 @@ import { For, Show, createEffect, createSignal, on } from 'solid-js'
 import type { SearchKind } from '../../../shared/model'
 import { SearchIcon } from '../icons'
 import { searchOpen } from '../ui'
+import { searchEnter } from '../cursor/flags'
 import { closeSearch, focusTick, hasAgents, info, kinds, query, scope, setQuery, setScope, step, toggleKind } from './state'
 
 interface KindDef { kind: SearchKind; label: string; key: string; code: string; tip: string; icon: () => any }
@@ -52,7 +53,13 @@ export function SearchBar() {
             <input ref={input} type="search" data-testid="search-input" autocomplete="off" aria-label="Search"
               placeholder={scope() === 'all' ? 'Search all turns…' : 'Search this turn…'}
               value={query()} onInput={e => setQuery(e.currentTarget.value)}
-              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void step(e.shiftKey ? -1 : 1) } }} />
+              onKeyDown={e => {
+                if (e.key !== 'Enter') return
+                e.preventDefault()
+                // in cursor mode Enter gives the keys back to the page, with the cursor on the match
+                if (!e.shiftKey && !e.repeat && searchEnter()) return
+                void step(e.shiftKey ? -1 : 1)
+              }} />
             <span class="search-count" data-testid="search-count" title={info().turns ? `${info().turns} turn${info().turns === 1 ? '' : 's'} with matches` : ''}>{text()}</span>
           </div>
           <button class="btn" title="Previous match (Shift+Enter)" data-testid="search-prev" onClick={() => void step(-1)}>↑</button>

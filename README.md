@@ -28,7 +28,7 @@ The page shows the conversation as turns (a prompt and its answer), live as it g
 - **Edited files:** the files Claude edited in the turn on screen are in a right panel. Hover the window's right edge or the header's file button to open it; click the button or press `F` to keep it open. Markdown files open rendered in the page, live as Claude edits them, and Esc returns to exactly where you were; their `Rendered | Diff` switch shows the file's diff. Every file has a `Diff` button (its change in the turn, or over the session in the all-turns list), any other file opens its diff when chosen, and "Review changes" opens the review of the session.
 - **Search** (`/` or `Ctrl+F`) covers this turn or all turns; the buttons (or `Alt+A` for the scope, `Alt+P/R/T/C/D`) filter prompts, responses, tools, code and diagrams. Enter and Shift+Enter step through matches.
 - **Status line:** when the session has reported its status, one row docked on the composer (at the bottom of the page when there is no composer) shows what the terminal's status line shows: the model with Thinking, Fast, the effort and the auto-compact window (`Opus 5.5 · Thinking · Fast · High · 300K`); a context bar that fills toward the point where Claude Code compacts, green to red, with its percentage ("AC off" when auto-compact is off, `—` before the first reading); the 5-hour and weekly limits (`5h 62%`, `wk 41%`) with this session's share as the bar's stronger leading part ("4.2% here" where there is room) and the time left once a limit reaches 80%; or, without limits (an API key), the estimated cost (`≈ $1.23`); the worktree when it is not the one the session started in; and the account's email. A narrow window drops the email, the worktree, the share text, the window tag and Thinking/Fast, in that order. Hover a part for its full sentence; click the row or press `s` for the details (every figure in full: tokens used of the threshold, the limits' reset times in your local time with the time left and when each was read, the cost, the account, the worktree's path and branch, the model's id). With composer controls available, the model name opens the model picker; otherwise it opens the details too. **Old figures are marked:** a limit reading older than 15 minutes is muted (its age is in the details), a limit whose reset time has passed reads `reset`, and when Claude is not working and the status is older than 15 minutes the whole row is muted and ends with "as of 14:32" ("as of yesterday 14:32"). On the phone the row is 32 px with the model, the effort, the context and both limits (a limit's countdown takes its bar's place from 80%); a tap opens a sheet with everything, and the row hides while you type, while a file, a full-screen diagram, the review or an ask's form is open.
-- **Asks from Claude** (a question, plan approval, a permission prompt or an MCP elicitation) show an "asking" banner above the composer (at the bottom of the page when there is no composer), which never covers the end of the newest turn. Click it or press `a` to open the form over the page, with the first choice focused: `↑`/`↓` move, `Space` toggles a multi-select choice, `1`-`9` pick the numbered choice (a single-select question is answered by it), `Enter` submits, and "Other" takes free text. A plan offers approve or reject with optional feedback; a permission ask offers the terminal's choices; an elicitation has its fields with required marks and Accept, Decline and Cancel. `Esc` closes the form and leaves the ask open (the banner stays and the terminal's dialog is unchanged). The first answer wins wherever it is given: when the terminal or the phone answers first, the form closes within 2 seconds and says where it was answered, and a late answer from the page is refused with the reason. An ask that cannot be answered from a page shows its content and "answer on the computer", with no Submit. With several open asks, ‹ › step through them. The page's keys are off while a form is open.
+- **Asks from Claude** (a question, plan approval, a permission prompt or an MCP elicitation) show an "asking" banner above the composer (at the bottom of the page when there is no composer), which never covers the end of the newest turn. Click it or press `Enter` (while no button, link or text field has the focus; the banner names the key only then) to open the form over the page, with the first choice focused. The press that opens the form never answers it, however long you hold it: let go and press again. In the form, `↑`/`↓` move, `Space` toggles a multi-select choice, `1`-`9` pick the numbered choice (a single-select question is answered by it), `Enter` submits, and "Other" takes free text. A plan offers approve or reject with optional feedback; a permission ask offers the terminal's choices; an elicitation has its fields with required marks and Accept, Decline and Cancel. `Esc` closes the form and leaves the ask open (the banner stays and the terminal's dialog is unchanged). The first answer wins wherever it is given: when the terminal or the phone answers first, the form closes within 2 seconds and says where it was answered, and a late answer from the page is refused with the reason. An ask that cannot be answered from a page shows its content and "answer on the computer", with no Submit. With several open asks, ‹ › step through them. The page's keys are off while a form is open.
 
 ### Keys
 
@@ -48,7 +48,10 @@ The page shows the conversation as turns (a prompt and its answer), live as it g
 | `F` | Pin or unpin the edited-files panel |
 | `H` | Pin the header open, or collapse it back to a strip that opens on hover |
 | `r` | Reload the page |
-| `a` | Open the form of the pending ask (shown by the "asking" banner) |
+| `Enter` | Open the form of the pending ask (shown by the "asking" banner), when no button or link has the focus |
+| `v` | Cursor mode: move over the text, select and copy it ([below](#cursor-mode)) |
+| `y` | Copy something on screen by typing the label on it, or the selected text ([quick copy](#quick-copy)) |
+| `a` | Add a note to something on screen, or to the selected text ([notes](#notes)) |
 | `i` | Focus the composer (below the conversation) |
 | `s` | Open or close the status details (when the session has a status); `Esc` closes them |
 | `c` | Open the review of changes (the last scope shown; the working tree the first time) |
@@ -57,7 +60,89 @@ The page shows the conversation as turns (a prompt and its answer), live as it g
 | `Cmd+.` / `Ctrl+.` | Stop Claude's running turn (also from the composer, which keeps its text and focus); nothing when no Stop button shows |
 | `Esc` | Close the status details or search; leave a file view or a full-screen diagram; close an ask form (the ask stays open); in the composer, save the draft and leave it |
 
-Keys are off while a text field has the focus, an ask form is open, or a control picker or its confirmation is open; while the agent view shows, it owns the scrolling keys and `Esc`.
+Keys are off while a text field has the focus, an ask form is open, or a control picker or its confirmation is open; while the agent view shows, it owns the scrolling keys and `Esc`. In cursor mode (below) the letters belong to the cursor.
+
+### Cursor mode
+
+`v` puts a vim-style cursor on the text of the view in front (the conversation, the review, an open file or an agent), to read, select and copy from the keyboard. An indicator says "Cursor", "Visual" or "Visual line" and shows an unfinished command. While it is on, the letters belong to the cursor and follow mode is off (leaving does not turn it back on). It is on the desktop layout only.
+
+| Key (in cursor mode) | Action |
+| --- | --- |
+| `v` (from the page) | Start the cursor where it last was in this view, or at the top of what shows |
+| `h` `l` `←` `→` | Left / right in the line |
+| `j` `k` `↓` `↑` | Down / up a row, across blocks and turns |
+| `w` `b` `e` `ge`, `W` `B` `E` | By word, or by space-separated word |
+| `0` `^` `$` | Start of the row, its first character, its end |
+| `f` `F` `t` `T` + a character, then `;` `,` | Find in the line, and repeat |
+| `%` | The matching bracket |
+| `{` `}` | Previous / next block |
+| `H` `M` `L` | Top, middle, bottom row of the screen |
+| `gg` `G` | Start / end of the view; `5G` is turn 5 in the conversation, line 5 elsewhere |
+| `Ctrl+D` `Ctrl+U` `Ctrl+F` `Ctrl+B` | Half a screen / a screen down, up, with the view |
+| `]` `[` | Next / previous code block (in the review, hunk) from the cursor |
+| `1`-`9` | A count before a motion (`3w`, `5j`) |
+| `v` / `V` | Select by character / by line (at most 30 turns); again to stop |
+| `o` | Jump to the other end of the selection |
+| `gv` | Select the last selection again |
+| `iw` `aw` `ip` `ap` `is`, `i"` `i(` `i[` `i{` and `a…` | Text objects, after `v` or `y` |
+| `y` | Copy the selection (the browser's copy gives the same text); with a motion or a text object (`yw`, `y$`, `yi"`) copy that; `yy` copies the line |
+| `/`, then `Enter`, `n` `N` | Search and put the cursor on a match; next / previous match (extends a selection) |
+| `Enter` | Open what the cursor is on: a link, a tool call or agent row, a long prompt, an annotated passage's note; with a selection, add a note to it |
+| `aa` | Add a note to the selection (a single `a` starts a text object, as in `ap`) |
+| `a` | Without a selection, show [labels](#quick-copy) and add a note to the thing picked |
+| `y` + a label | Without a selection, `y` also shows labels: type one to copy that thing, and the cursor stays |
+| `i` | Focus the composer; its `Esc` comes back to the cursor |
+| `Esc` | Drop the unfinished command, then the selection, then leave cursor mode |
+
+A click moves the cursor and a drag selects. An ask's form, a picker or a full-screen diagram opened over it has the keys until it closes.
+
+### Quick copy
+
+`y` with nothing selected puts a letter label on each thing on screen that can be copied, in the conversation, the review, an open file and an agent. Type the label: the thing is copied, it flashes and the page says what was copied. Nothing scrolls or moves. With text selected, `y` copies the selection and shows no labels. Desktop layout only.
+
+| Label on | Copies |
+| --- | --- |
+| Code block | Its code |
+| Diagram | Its source |
+| Inline code | Its text |
+| Link | Its address |
+| Paragraph, heading, list item, table row, prompt | Its plain text (a list item without the items under it) |
+| Tool call | The whole command or path, also when the page shows it shortened |
+| Agent row | The agent's description |
+| File path (review) | The path, relative to the workspace |
+| Hunk (review) | Its new lines, all of them also when the diff shows only part |
+
+Only things whose start shows and is not covered by the header, the stuck prompt or the composer get one. Labels are one letter (home row first) when there are at most 26 things, and two letters otherwise; after the first letter only the matching ones stay, and `Backspace` takes it back. `Esc`, any key that is no label, a click, your own scrolling or a resize removes them and does nothing else. In cursor mode the labels after `y` begin with `c d m o p q r s u v x z` only, the letters that cannot follow `y`, so `yy`, `yiw`, `y2w` and the other yanks work with the labels showing.
+
+### Notes
+
+Notes are comments on passages that go to Claude with your next prompt. Desktop layout only.
+
+- **Make one:** select text with the mouse and press `a`; in cursor mode select and press `aa` or `Enter`; or press `a` with nothing selected and type the label on a thing. In the field, `Enter` saves, `Shift+Enter` adds a line and `Esc` closes without saving; an empty note is not saved. The keys then go back to where they were.
+- **Edit or delete:** an annotated passage stays tinted and carries the note's number. Activate the number (or `Enter` on the passage in cursor mode).
+- **The list:** while there are notes, a row above the composer counts them. It opens to each note's place, quote and text, with **Go to** (also into the review, a file or an agent), **Edit** and **Delete**; `↑` `↓` move in it. **Copy all** copies what a send would add. Without a composer (an ended session) the row is at the bottom of the page.
+- **Send:** **Send** and **Steer** add the notes after what you typed, also with an empty field, and clear them once Claude has the prompt; a failed send keeps both. A `/command` is sent as typed and the notes wait. Notes are never written to the shared draft.
+- **Kept:** per session, in the tab, over a reload. A passage whose text changed keeps its note and quote, and the list says so.
+- **Limits:** 50 notes; a quote over 1,500 characters is sent with its middle left out (and how much); notes may add at most 80,000 characters.
+
+For "Please fix these." and two notes, Claude receives:
+
+```text
+Please fix these.
+
+Notes:
+
+1. Turn 1, reply
+> Intro paragraph here.
+Say what it is for.
+
+2. Turn 1, reply
+> function greet(name: string) {
+>   const path = "src/app.ts"
+Take the path as an argument.
+```
+
+The place of a note reads `Turn 4, reply` (or `prompt`, or `Bash call`), `Subagent "description" (agent id)`, a file's path, or for a diff `src/a.ts, lines 40-44, new side (working tree)`.
 
 ### Review of changes
 
@@ -76,7 +161,7 @@ A code-review view of what changed, over the conversation (which keeps its place
 | `j` / `k`, `d` / `u`, `Space` / `Shift+Space`, `g` / `G` | Scroll, as in the conversation |
 | `s` | Unified or split |
 | `x` / `e` | Collapse or expand the current file / all files |
-| `v` | Mark the current file viewed, or not |
+| `m` | Mark the current file viewed, or not |
 | `t` | Show or hide the file list |
 | `b` | Switch between the working tree and the branch |
 | `r` | Refresh (not a page reload) |

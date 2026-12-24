@@ -20,6 +20,7 @@ import {
   setFileUi, setListOpen, setViewedMark, turnOf, type ScopeKey,
 } from './state'
 import { listChanges, startCollapsed } from './model'
+import { registerReviewHost } from '../cursor/hosts'
 import { partTitle, reviewTotals, totalSets, useAgentParts, type AgentPart } from './agents'
 import { revealAgentCall, revealAgentFromReview } from '../agents/reveal'
 
@@ -275,19 +276,25 @@ export function ReviewView(p: { session: Session }) {
 
   /** `]`/`[`: the next/previous hunk across files, placed under the file's header; a collapsed or unmounted file is opened and waited for. */
   let stepping = 0
-  async function stepHunk(dir: 1 | -1): Promise<void> {
+  async function stepHunk(dir: 1 | -1, from?: Element): Promise<HTMLElement | null> {
     const my = ++stepping
     const y = line()
     const pos = (h: HTMLElement) => {
       const head = h.closest('section')?.querySelector('.rv-fhead')
       return h.getBoundingClientRect().top - y - (head?.getBoundingClientRect().height ?? 36)
     }
-    const land = (h: HTMLElement) => { jumpTok++; box.scrollTop += pos(h); const path = h.closest('section')?.getAttribute('data-path'); if (path) setCurrent(path) }
+    const land = (h: HTMLElement) => { jumpTok++; box.scrollTop += pos(h); const path = h.closest('section')?.getAttribute('data-path'); if (path) setCurrent(path); return h }
     const order = files()
-    const ci = curIndex()
+    // cursor mode: "next" is from the cursor's hunk, not from what is at the top of the view
+    const at = from?.closest<HTMLElement>('.rv-files section.rv-file')
+    const ci = at ? Math.max(0, order.findIndex(f => f.path === at.dataset.path)) : curIndex()
     const here = sectionOf(order[ci]?.path ?? '')
     const hs = here ? [...here.querySelectorAll<HTMLElement>('.diff-hunk-head')] : []
-    const inFile = dir > 0 ? hs.find(h => pos(h) > 2) : [...hs].reverse().find(h => pos(h) < -2)
+    const before = from ? hs.filter(h => h.compareDocumentPosition(from) & Node.DOCUMENT_POSITION_FOLLOWING) : []
+    const inFile = from
+      // backwards, the last head before the cursor is its own hunk's
+      ? (dir > 0 ? hs.find(h => from.compareDocumentPosition(h) & Node.DOCUMENT_POSITION_FOLLOWING) : before.at(-2))
+      : dir > 0 ? hs.find(h => pos(h) > 2) : [...hs].reverse().find(h => pos(h) < -2)
     if (inFile) return land(inFile)
     for (let i = ci + dir; i >= 0 && i < order.length; i += dir) {
       const f = order[i]!
@@ -304,12 +311,14 @@ export function ReviewView(p: { session: Session }) {
         if (all.length) return dir > 0 ? all[0]! : all.at(-1)!
         return st.state === 'ready' && !st.data.net?.hunks.length && !st.data.edits.some(e => e.hunks.length) ? 'none' as const : null
       }, 4000, () => my !== stepping)
-      if (my !== stepping || !h) return
+      if (my !== stepping || !h) return null
       if (h === 'none') continue
       await new Promise(r => requestAnimationFrame(r))
       return land(h)
     }
+    return null
   }
+  onCleanup(registerReviewHost({ step: stepHunk, userMoved }))
 
   // ---- the key API
   onMount(() => {

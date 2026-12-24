@@ -10,6 +10,7 @@ import { revealAgent } from './reveal'
 import { changesSlot, stopSlot } from './slot'
 import type { Session } from '../data/session'
 import { toggleAllTools } from '../ui'
+import { cursorOn } from '../cursor/flags'
 import { formOpen } from '../asks/state'
 import { controlsOpen } from '../controls/state'
 import { overlayOpen } from '../ui'
@@ -55,7 +56,8 @@ export function AgentView(p: { session: Session }) {
       if (!agentOpen()) return
       if (hold && performance.now() < hold.until) { if (Math.abs(box.scrollTop - hold.top) >= 1) box.scrollTop = hold.top; return }
       hold = null
-      if (following) box.scrollTop = box.scrollHeight
+      // output must not move the view under the reader's cursor (text-cursor "survives live updates")
+      if (following && !cursorOn()) box.scrollTop = box.scrollHeight
       else setAtEnd(dist() <= AT_END)
     })
     ro.observe(content)

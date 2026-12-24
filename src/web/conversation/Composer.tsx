@@ -1,7 +1,7 @@
 import { For, Show, createEffect, createSignal, onCleanup, onMount, type JSX } from 'solid-js'
 import type { Session } from './data/session'
 import { useTransport } from './data/transport'
-import { blocked, canSteer, conflict, elsewhere, focused, initComposer, installComposerSync, dismissUnsent, keepMine, problem, reachable, refresh, registerField, send, sendable, sending, setFocused, setText, setTextAt, setWaitingSend, takeTheirs, text, unsent, waitingSend, write } from './draft'
+import { blocked, canSteer, conflict, elsewhere, focused, initComposer, installComposerSync, dismissUnsent, keepMine, notesWait, problem, reachable, refresh, registerField, send, sendable, sending, setFocused, setText, setTextAt, setWaitingSend, takeTheirs, text, unsent, waitingSend, write } from './draft'
 import { scrollToEnd } from './nav'
 import { follow, registerModelPicker } from './ui'
 import { useLayout } from './layout'
@@ -23,6 +23,8 @@ import { AttachmentTray, AttachNotes } from './attachments/AttachmentTray'
 import { AttachButton } from './attachments/AttachButton'
 import { pastedFiles } from './attachments/intake'
 import { AttachIcon, XIcon } from './icons'
+import { initNotes, notes } from './notes/state'
+import { NotesRow } from './notes/NotesRow'
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
 
@@ -36,6 +38,8 @@ export function Composer(p: { session: Session }) {
   // the words the composer offers are asked for again once a turn has changed (composer-sources D2)
   p.session.onActivity(turnChanged)
   initAttachments(p.session.id, transport)
+  // notes are the desktop layout's (cursor-copy-annotate D11): the phone, which cannot show them, sends none
+  if (layout() !== 'phone') initNotes(p.session.id)
   // the status line's model label opens this picker (session-status "Coexistence"); without controls it opens the status details
   onCleanup(registerModelPicker({ open: a => openControl('model', a), available: canControl, isOpen: () => openSurface()?.kind === 'model', close: closeControl }))
   // attaching needs the daemon's protocol 1.2 (U2): the first index names it
@@ -291,10 +295,14 @@ function ComposerBox(p: { phone: boolean; session: Session }) {
           <div class="composer-note cmd-hint" data-testid="command-hint">{hint()!.entry!.description}</div>
         </Show>
         <QueueNotes session={p.session} onWaiting={setWaiting} />
+        <Show when={!p.phone}><NotesRow /></Show>
         {/* the shared zones (design "The composer's layout"): tray, then [lead] field [trail]; the attach button is in the lead on the phone, in the tools on the desktop */}
         <Show when={field()}>
           <AttachNotes />
           <Show when={why()}><div class="composer-note err" id="composer-blocked" data-testid="send-blocked">{why()}</div></Show>
+          <Show when={notesWait()}>
+            <div class="composer-note" data-testid="notes-wait">A command is sent without your {notes().length === 1 ? 'note, which waits' : `${notes().length} notes, which wait`} for the next prompt</div>
+          </Show>
           <Show when={attachmentCount()}><AttachmentTray onEmpty={() => ta?.focus()} /></Show>
           <Field phone={p.phone} grow={grow} onKey={onKey} sync={sync} nav={NAV} onPaste={onPaste} setRef={el => { ta = el }} composition={composition}>
             <Show when={listOpen() && chips()}><WordChips onChoose={pickChip} /></Show>

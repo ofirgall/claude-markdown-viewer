@@ -2,7 +2,7 @@
 import type { Session } from './data/session'
 import { scrollToEnd, scrollToTurn, toggleFollow, turnTotal, userScroll } from './nav'
 import { focusComposer } from './draft'
-import { formOpen, openForm, pending } from './asks/state'
+import { askKeyOff, formOpen, openForm, pending, takesEnter } from './asks/state'
 import { cycleWidth, toggleHeaderPinned } from './prefs'
 import { cancelStep, stepBlock } from './steps'
 import { closeSearch, openSearch } from './search/state'
@@ -189,7 +189,8 @@ export function installKeys(session: Session): () => void {
       case 'w': if (once) { eat(); cycleWidth() } break
       case 'F': if (once) { eat(); toggleFilesPinned() } break
       case 'H': if (once) { eat(); toggleHeaderPinned() } break
-      case 'a': if (once && pending().length) { eat(); openForm() } break
+      // a held key never opens it, and a focused button or link keeps its own Enter (D12)
+      case 'Enter': if (once && !e.shiftKey && !e.defaultPrevented && pending().length && !askKeyOff() && !takesEnter(e.target)) { eat(); openForm() } break
       case 'i': if (once) { eat(); focusComposer() } break
       case 'c': if (once && canReview(session.state)) { eat(); stopScrolling(); openReview() } break
       case 'm': if (once && canControl()) { eat(); openControl('mode', appRoot().querySelector<HTMLElement>('[data-testid=mode-chip]') ?? undefined) } break
