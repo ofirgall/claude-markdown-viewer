@@ -341,6 +341,47 @@ test('a second mount starts with no open surface, list or pending request; unmou
   await expect.poll(() => page.evaluate(() => (window as any).__host.fake.posts.filter((p: any) => p.path === 'controls').length)).toBe(2)
 })
 
+// ---- composer-sources 5.4: word chips through the host's transport
+for (const found of [true, false]) {
+  test(found ? 'words through the host\'s transport show as chips, and a tap writes one' : 'a host that answers 404 for words shows no chips; `/` and `@` work', async ({ page }) => {
+    const urls = await open(page)
+    const h = H(page)
+    await withControls(page)
+    // the fake daemon answers 404 to what it does not know, as a host that does not forward the route
+    if (found) await page.evaluate(() => {
+      const t = (window as any).__host.transport
+      const fetch = t.fetch
+      t.fetch = async (path: string, init?: RequestInit) => path === 'words'
+        ? ((window as any).__host.fake.fetched.push(path), new Response('{"rev":"w1","words":["queryIndex","queueDepth"]}', { headers: { 'content-type': 'application/json' } }))
+        : fetch(path, init)
+    })
+    await h.mount()
+    const box = page.getByTestId('composer-input')
+    await box.tap()
+    await page.keyboard.type('rename que')
+    await expect.poll(() => page.evaluate(() => (window as any).__host.fake.fetched as string[])).toContain('words')
+    if (found) {
+      await expect(page.getByTestId('word-chip')).toHaveText(['queryIndex', 'queueDepth'])
+      expect(await page.getByTestId('word-chips').evaluate(e => !!e.closest('.mdp-embed'))).toBe(true)
+      expect((await page.getByTestId('word-chip').first().boundingBox())!.height).toBeGreaterThanOrEqual(44)
+      await page.getByTestId('word-chip').first().tap()
+      await expect(box).toHaveValue('rename queryIndex')
+      await expect(box).toBeFocused()
+    } else {
+      await page.waitForTimeout(300)
+      await expect(page.getByTestId('word-chips')).toHaveCount(0)
+      await expect(page.getByTestId('composer-error')).toHaveCount(0)
+      await box.fill('')
+      await page.keyboard.type('/comp')
+      await expect(page.getByTestId('complete-row').first()).toHaveAttribute('data-value', 'compact')
+      await box.fill('')
+      await page.keyboard.type('@comp')
+      await expect(page.getByTestId('complete-row').first()).toHaveAttribute('data-value', 'src/composer.tsx')
+    }
+    expect(urls.filter(u => u.includes('/api/'))).toEqual([])
+  })
+}
+
 test('a host that answers 404 for commands and paths gets a working composer without lists', async ({ page }) => {
   await open(page)
   await withControls(page, { noRoutes: true })

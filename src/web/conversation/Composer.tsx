@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createSignal, onCleanup, onMount } from 'solid-js'
+import { For, Show, createEffect, createSignal, onCleanup, onMount, type JSX } from 'solid-js'
 import type { Session } from './data/session'
 import { useTransport } from './data/transport'
 import { blocked, canSteer, conflict, elsewhere, focused, initComposer, installComposerSync, dismissUnsent, keepMine, problem, reachable, refresh, registerField, send, sendable, sending, setFocused, setText, setTextAt, setWaitingSend, takeTheirs, text, unsent, waitingSend, write } from './draft'
@@ -13,7 +13,11 @@ import { Surface } from './controls/Surface'
 import { ConfirmMode, ModePicker } from './controls/ModePicker'
 import { ModelPicker } from './controls/ModelPicker'
 import { CompleteList, CompleteLive, LIST_ID, optionId } from './complete/CompleteList'
-import { choose, closeList, commandHint, highlight, initComplete, listOpen, move, update } from './complete/state'
+import { WordChips } from './complete/WordChips'
+import { createComposeTap } from './complete/compose-tap'
+import type { Edit } from './complete/insert'
+import { rowKey } from './complete/source'
+import { activeRow, arrowsMoveCaret, choose, commandHint, focusComplete, handleKey, initComplete, listKind, listOpen, listPassive, rows, turnChanged, update } from './complete/state'
 import { addFiles, busy as attachmentsBusy, canAttach, count as attachmentCount, hasFailed, initAttachments, live as attachLive, noteProtocol } from './attachments/state'
 import { AttachmentTray, AttachNotes } from './attachments/AttachmentTray'
 import { AttachButton } from './attachments/AttachButton'
@@ -28,7 +32,9 @@ export function Composer(p: { session: Session }) {
   const layout = useLayout()
   initComposer(p.session, transport)
   initControls(p.session, transport, layout() === 'phone' ? 'phone' : 'desktop')
-  initComplete(transport)
+  initComplete(transport, () => layout() === 'phone')
+  // the words the composer offers are asked for again once a turn has changed (composer-sources D2)
+  p.session.onActivity(turnChanged)
   initAttachments(p.session.id, transport)
   // the status line's model label opens this picker (session-status "Coexistence"); without controls it opens the status details
   onCleanup(registerModelPicker({ open: a => openControl('model', a), available: canControl, isOpen: () => openSurface()?.kind === 'model', close: closeControl }))
@@ -192,24 +198,55 @@ function ComposerBox(p: { phone: boolean; session: Session }) {
     const at = document.activeElement === ta && ta.selectionStart === ta.selectionEnd ? ta.selectionStart : null
     update(ta.value, at)
   }
-  const pick = (i?: number) => {
-    if (!ta) return
-    const ed = choose(ta.value, i)
-    if (!ed) return
+  const apply = (ed: Edit) => {
     setTextAt(ed.text, ed.caret)
     grow()
     sync()
   }
+  const pick = (i?: number) => {
+    if (!ta) return
+    const ed = choose(ta.value, i)
+    if (ed) apply(ed)
+  }
+  // a tapped chip (D6, D7): the word is chosen from what the field holds now, which a composing keyboard may still be changing
+  const tap = createComposeTap()
+  createEffect(() => tap.changed(text()))
+  const pickChip = (word: string) => {
+    if (!ta) return
+    sync()
+    const i = rows().findIndex(r => rowKey(r) === word)
+    const before = ta.value
+    const composing = tap.composing()
+    const ed = i < 0 ? undefined : choose(before, i)
+    if (!ed) return
+    tap.drop()
+    apply(ed)
+    // the edit replaced [from, caret) with the word, and nothing after it
+    const from = ed.caret - word.length
+    if (composing) tap.arm({ before, edit: ed, from, typed: before.slice(from, before.length - (ed.text.length - ed.caret)) })
+  }
+  const composition = {
+    start: () => tap.start(),
+    end: (e: CompositionEvent) => { const again = ta && tap.end(ta.value, e.data); if (again) apply(again) },
+    input: (e: InputEvent) => tap.input(ta!.value, e.inputType ?? ''),
+    blur: () => tap.blur(),
+  }
+  const chips = () => p.phone && listKind() === 'word'
   const NAV = new Set(['ArrowUp', 'ArrowDown', 'Enter', 'Tab', 'Escape'])
   const onKey = (e: KeyboardEvent) => {
     if (e.isComposing) return
     // Cmd/Ctrl+. stops Claude's turn; the text and the focus stay (U3). Esc keeps its own job.
     if (isStopKey(e)) { e.preventDefault(); e.stopPropagation(); void stop(); return }
-    // an open list takes ↑/↓, Enter and Tab (choose) and Esc (close the list only); Cmd/Ctrl+Enter still sends as typed (U12)
-    if (listOpen() && !e.altKey && !e.metaKey && !e.ctrlKey) {
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); move(e.key === 'ArrowDown' ? 1 : -1); return }
-      if ((e.key === 'Enter' && !e.shiftKey) || (e.key === 'Tab' && !e.shiftKey)) { e.preventDefault(); pick(); return }
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeList(); return }
+    // an open list takes ↑/↓, Enter and Tab (choose) and Esc (close the list only); a passive list takes only Tab and Esc until
+    // a row is highlighted (complete/list-keys.ts). Cmd/Ctrl+Enter still sends as typed (U12)
+    if (!e.altKey && !e.metaKey && !e.ctrlKey) {
+      const k = handleKey(e.key, e.shiftKey)
+      if (k) {
+        e.preventDefault()
+        if (k === 'close') e.stopPropagation()
+        if (k === 'choose') pick()
+        return
+      }
     }
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); void write(); ta?.blur(); return }
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send('submit') }
@@ -217,6 +254,7 @@ function ComposerBox(p: { phone: boolean; session: Session }) {
   }
   // a sent prompt ends editing on the phone: the bar collapses and the conversation follows
   const submit = async (mode: 'submit' | 'steer') => {
+    tap.drop()
     await send(mode)
     if (p.phone && !problem() && !text() && !attachmentCount() && !waitingSend()) { ta?.blur(); scrollToEnd() }
   }
@@ -240,13 +278,16 @@ function ComposerBox(p: { phone: boolean; session: Session }) {
   // a `/name …` text: the command's description as the hint and "Run" on Send, or a note when the session has no such command (U10)
   const hint = () => (field() ? commandHint(text()) : null)
   const known = () => !!hint()?.entry
+  /** the list of a command or a mention is open */
+  const covered = () => listOpen() && !listPassive()
   return (
       <div ref={root} class="composer" classList={{ focused: focused(), sending: sending(), phone: p.phone, 'no-field': !field(), 'pop-open': controlsOpen() || listOpen(), 'has-att': field() && attachmentCount() > 0 }} data-testid="composer">
         <ComposerNotes />
-        <Show when={hint() && !hint()!.entry && !listOpen()}>
+        {/* a passive list comes and goes while the reader writes: the notes stay, so the bar does not jump (composer-sources D5) */}
+        <Show when={hint() && !hint()!.entry && !covered()}>
           <div class="composer-note cmd-unknown" data-testid="command-unknown"><code>/{hint()!.name}</code> is not a command of this session</div>
         </Show>
-        <Show when={p.phone && focused() && known() && !listOpen()}>
+        <Show when={p.phone && focused() && known() && !covered()}>
           <div class="composer-note cmd-hint" data-testid="command-hint">{hint()!.entry!.description}</div>
         </Show>
         <QueueNotes session={p.session} onWaiting={setWaiting} />
@@ -255,8 +296,10 @@ function ComposerBox(p: { phone: boolean; session: Session }) {
           <AttachNotes />
           <Show when={why()}><div class="composer-note err" id="composer-blocked" data-testid="send-blocked">{why()}</div></Show>
           <Show when={attachmentCount()}><AttachmentTray onEmpty={() => ta?.focus()} /></Show>
-          <Field phone={p.phone} grow={grow} onKey={onKey} sync={sync} nav={NAV} onPaste={onPaste} setRef={el => { ta = el }} />
-          <Show when={listOpen()}><CompleteList composer={root} field={() => ta?.parentElement ?? undefined} phone={p.phone} onChoose={pick} /></Show>
+          <Field phone={p.phone} grow={grow} onKey={onKey} sync={sync} nav={NAV} onPaste={onPaste} setRef={el => { ta = el }} composition={composition}>
+            <Show when={listOpen() && chips()}><WordChips onChoose={pickChip} /></Show>
+          </Field>
+          <Show when={listOpen() && !chips()}><CompleteList composer={root} field={() => ta?.parentElement ?? undefined} phone={p.phone} onChoose={pick} /></Show>
           <CompleteLive />
           <div class="sr-only" aria-live="polite" data-testid="attach-live">{attachLive()}</div>
         </Show>
@@ -306,7 +349,8 @@ function ComposerBox(p: { phone: boolean; session: Session }) {
 }
 
 /** The field's row: `.composer-lead`, the textarea, `.composer-trail` (phone: the mode badge while collapsed, then Stop). */
-function Field(p: { phone: boolean; grow: () => void; onKey: (e: KeyboardEvent) => void; sync: () => void; nav: Set<string>; onPaste: (e: ClipboardEvent) => void; setRef: (el: HTMLTextAreaElement | undefined) => void }) {
+function Field(p: { phone: boolean; grow: () => void; onKey: (e: KeyboardEvent) => void; sync: () => void; nav: Set<string>; onPaste: (e: ClipboardEvent) => void; setRef: (el: HTMLTextAreaElement | undefined) => void
+  composition: { start: () => void; end: (e: CompositionEvent) => void; input: (e: InputEvent) => void; blur: () => void }; children?: JSX.Element }) {
   let ta!: HTMLTextAreaElement
   onMount(() => {
     p.setRef(ta)
@@ -330,16 +374,19 @@ function Field(p: { phone: boolean; grow: () => void; onKey: (e: KeyboardEvent) 
         aria-autocomplete={canControl() ? 'list' : undefined}
         aria-expanded={canControl() ? (listOpen() ? 'true' : 'false') : undefined}
         aria-controls={canControl() ? LIST_ID : undefined}
-        aria-activedescendant={listOpen() ? optionId(highlight()) : undefined}
+        aria-activedescendant={activeRow() === undefined ? undefined : optionId(activeRow()!)}
         value={text()}
-        onInput={e => { setText(e.currentTarget.value); p.grow(); p.sync() }}
-        onFocus={() => { setFocused(true); void refresh(); p.sync() }}
-        onBlur={() => { setFocused(false); p.sync(); void write() }}
+        onInput={e => { p.composition.input(e); setText(e.currentTarget.value); p.grow(); p.sync() }}
+        onFocus={() => { setFocused(true); void refresh(); focusComplete(); p.sync() }}
+        onBlur={() => { p.composition.blur(); setFocused(false); p.sync(); void write() }}
         onKeyDown={p.onKey}
         onPaste={p.onPaste}
-        onKeyUp={e => { if (!p.nav.has(e.key)) p.sync() }}
+        onKeyUp={e => { if (!p.nav.has(e.key) || (e.key.startsWith('Arrow') && arrowsMoveCaret())) p.sync() }}
         onClick={p.sync}
+        onCompositionStart={p.composition.start}
+        onCompositionEnd={p.composition.end}
       />
+      {p.children}
       <div class="composer-trail">
         <Show when={p.phone}>
           <Show when={canControl() && !focused()}><ModeBadge /></Show>

@@ -94,13 +94,29 @@
   padding:4px;background:var(--panel);color:var(--fg);border:1px solid var(--stroke);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.35);animation:ctl-fade 90ms ease-out}
 .cl-row{display:flex;align-items:center;gap:.6rem;min-height:32px;box-sizing:border-box;padding:0 .55rem;border-radius:7px;font-size:.82rem;cursor:pointer;white-space:nowrap;min-width:0}
 .cl-row.hi{background:color-mix(in srgb,var(--accent) 16%,transparent)}
+/* a passive list: pointing paints the row without highlighting it (composer-sources D5) */
+@media (hover:hover){.cl-passive .cl-row:not(.hi):hover{background:color-mix(in srgb,var(--fg-muted) 14%,transparent)}}
 .cl-name{flex:none;max-width:60%;overflow:hidden;text-overflow:ellipsis;font-family:var(--mono,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:.8rem}
 .cl-desc{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--fg-muted);font-size:.76rem}
 /* the directory ellipsizes at its start, so the nearest folders stay */
 .cl-dir{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;direction:rtl;text-align:left;color:var(--fg-muted);font-size:.74rem}
 .cl-dir bdi{direction:ltr;unicode-bidi:isolate}
 .cl-files .cl-row .cl-name{flex:0 1 auto}
+.cl-words .cl-row .cl-name{flex:0 1 auto;min-width:0;max-width:100%}
 .cl-mark{color:var(--accent);font-weight:700}
+/* the phone's word chips (composer-sources D6): on top of the field, over the conversation, one row that scrolls sideways as the
+   attachment tray does. The negative sides reach from the field to 6 px off the bar's edges, as the list does */
+.composer-field:has(>.word-chips){position:relative}
+.word-chips{position:absolute;z-index:22;bottom:calc(100% + 4px);left:calc(6px - .6rem);right:calc(6px - .6rem);display:flex;gap:6px;box-sizing:border-box;padding:4px;
+  overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:none;
+  background:var(--panel);color:var(--fg);border:1px solid var(--stroke);border-radius:12px;box-shadow:0 6px 20px rgba(0,0,0,.25);animation:ctl-fade 90ms ease-out}
+.word-chips::-webkit-scrollbar{display:none}
+.wc-chip{flex:none;display:flex;align-items:center;justify-content:center;box-sizing:border-box;min-width:44px;min-height:44px;max-width:62%;padding:0 .75rem;
+  border:1px solid var(--stroke);border-radius:8px;cursor:pointer;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;
+  font-family:var(--mono,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:.82rem;white-space:nowrap}
+.wc-chip:active,.wc-chip.hi{background:color-mix(in srgb,var(--accent) 16%,transparent)}
+.wc-chip.hi{border-color:var(--accent)}
+.wc-text{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .cl-tag{flex:none;margin-left:auto;padding:0 .4rem;border:1px solid var(--stroke);border-radius:999px;font-size:.66rem;line-height:1.5;color:var(--fg-muted)}
 .cl-edited{color:var(--mode-auto);border-color:currentColor}
 .cl-empty,.cl-foot{padding:.4rem .55rem;font-size:.76rem;color:var(--fg-muted)}
@@ -112,6 +128,6 @@
 
 @media (prefers-reduced-motion:reduce){
   .ctl-spin{animation:none;border-top-color:var(--stroke);border-color:var(--accent)}
-  .ctl-pop,.ctl-confirm,.composer>.cl-list{animation:none}
+  .ctl-pop,.ctl-confirm,.composer>.cl-list,.word-chips{animation:none}
   .ctl-sw .sw-thumb{transition:none}
 }

@@ -2273,6 +2273,7 @@ function buildTurn(n, messages, scope, memo, agents, agentRun = false) {
 	let notice;
 	const agentIds = [];
 	const agentCalls = [];
+	const localOutput = messages[0]?.role === "user" && messages[0].text.trimStart().startsWith("<local-command-stdout>");
 	const attachmentRead = (t) => {
 		const fp = t.input?.file_path;
 		if (!attachments || !scope || t.tool !== "Read" || typeof fp !== "string") return void 0;
@@ -2362,7 +2363,8 @@ function buildTurn(n, messages, scope, memo, agents, agentRun = false) {
 			items,
 			failed,
 			...recorded ? { recorded: true } : {},
-			...notice ? { notice } : {}
+			...notice ? { notice } : {},
+			...localOutput ? { localOutput: true } : {}
 		},
 		blobs,
 		editPaths,
@@ -2906,7 +2908,7 @@ var gz = promisify(gzip$1);
 var gunz = promisify(gunzip);
 var EMPTY_SHA = "da39a3ee5e6b4b0d3255bfef95601890afd80709";
 var ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-var HASH = /^[0-9a-f]{40}$/;
+var HASH$1 = /^[0-9a-f]{40}$/;
 var isSessionId = (id) => typeof id === "string" && ID.test(id);
 var tmpCounter = 0;
 async function writeAtomic(path, data) {
@@ -3110,6 +3112,11 @@ var SessionStore = class {
 		}
 		return this.sealedTurn(id, n, rev);
 	}
+	/** A sealed turn for a walk over many (composer-sources D3): from the LRU when there, never added to it. */
+	async peekTurn(id, n, rev) {
+		if (!isSessionId(id)) return void 0;
+		return this.cache.get(`${id}/${n}.${rev}`) ?? readJson(join(this.dir(id), "t", `${n}.${rev}.json`));
+	}
 	/** Per-kind plain text of a turn (live: computed now; sealed: cached next to its file). */
 	async turnText(id, n, rev) {
 		const l = await this.get(id);
@@ -3126,12 +3133,12 @@ var SessionStore = class {
 	}
 	/** A tool input/output blob of the session. */
 	async blob(id, hash) {
-		if (!isSessionId(id) || !HASH.test(hash)) return void 0;
+		if (!isSessionId(id) || !HASH$1.test(hash)) return void 0;
 		return readFile(join(this.dir(id), "blobs", hash)).catch(() => void 0);
 	}
 	/** A file snapshot a change names (D4): its text; undefined when it was never stored. The empty file needs none. */
 	async snap(id, hash) {
-		if (!isSessionId(id) || !HASH.test(hash)) return void 0;
+		if (!isSessionId(id) || !HASH$1.test(hash)) return void 0;
 		if (hash === EMPTY_SHA) return "";
 		try {
 			return (await gunz(await readFile(join(this.dir(id), "snap", `${hash}.gz`)))).toString("utf8");
@@ -8034,6 +8041,168 @@ async function search(store, id, query, kinds) {
 		hits
 	};
 }
+var WORD_MIN = 4;
+var WORD_MAX = 80;
+/** A run of word characters (D1's word); what surrounds and trails it is trimmed below. */
+var RUN = /[\p{L}\p{N}_$./-]+/gu;
+var LETTER = /\p{L}/u;
+var INNER_CAPITAL = /(?!^)\p{Lu}/u;
+var DIGIT_BY_LETTER = /\p{L}\p{N}|\p{N}\p{L}/u;
+var HASH = /^(?:0x)?(?=[a-f]*\d)[0-9a-f]{7,}$/i;
+var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+var bounded = (w) => w.length >= WORD_MIN && w.length <= WORD_MAX && !HASH.test(w) && !UUID.test(w);
+/** Whether a trimmed run has an identifier's shape. A hyphenated word that is not a path or a name with `_ $ . /` counts only in code. */
+function identifier(w, inCode) {
+	if (!bounded(w) || !LETTER.test(w)) return false;
+	if (/[_$./]/.test(w)) return true;
+	if (w.includes("-")) return inCode;
+	return INNER_CAPITAL.test(w) || DIGIT_BY_LETTER.test(w);
+}
+var punct = (c) => c === "." || c === "/" || c === "-";
+function trim(run, inCode) {
+	let a = 0, b = run.length;
+	for (;;) {
+		while (a < b && punct(run[a])) a++;
+		while (b > a && punct(run[b - 1])) b--;
+		if (inCode || b - a < 2 || run[a] !== "_" || run[b - 1] !== "_") return run.slice(a, b);
+		a++;
+		b--;
+	}
+}
+function scan(text, inCode, out) {
+	for (const m of text.matchAll(RUN)) {
+		if (out.size >= 5e3) return;
+		const w = trim(m[0], inCode);
+		if (identifier(w, inCode)) out.add(w);
+	}
+}
+/**
+* Prose with its inline code spans: a run of backticks closes at the next run of the same length in the same paragraph. Each
+* run's partner is found in one backward pass, so unmatched backticks cost nothing extra.
+*/
+function prose(md, out) {
+	for (const paragraph of md.split(/\n[ \t]*\n/)) {
+		const bits = paragraph.split(/(`+)/);
+		const close = [];
+		const next = /* @__PURE__ */ new Map();
+		for (let i = bits.length - 2; i > 0; i -= 2) {
+			close[i] = next.get(bits[i].length) ?? 0;
+			next.set(bits[i].length, i);
+		}
+		for (let i = 0; i < bits.length;) {
+			scan(bits[i], false, out);
+			const end = close[i + 1];
+			if (end) {
+				scan(bits.slice(i + 2, end).join(""), true, out);
+				i = end + 1;
+			} else i += 2;
+		}
+	}
+}
+function markdown(md, out) {
+	const { fences, outside } = scanFences(md);
+	prose(outside, out);
+	for (const f of fences) scan(f.body, true, out);
+}
+/** Blocks in a prompt that the person did not write. */
+var NOT_WRITTEN = [
+	["<task-notification>", "</task-notification>"],
+	["<teammate-message", "</teammate-message>"],
+	["<bash-stdout>", "</bash-stdout>"],
+	["<bash-stderr>", "</bash-stderr>"]
+];
+/** `s` without its `open … close` blocks. */
+function without(s, open, close) {
+	let out = "", at = 0;
+	for (;;) {
+		const a = s.indexOf(open, at);
+		const b = a < 0 ? -1 : s.indexOf(close, a + open.length);
+		if (b < 0) return out + s.slice(at);
+		out += `${s.slice(at, a)} `;
+		at = b + close.length;
+	}
+}
+/**
+* The distinct identifiers of one turn, in order of appearance, at most `WORDS_MAX`. A notice turn's prompt is left out (it names
+* the agent by its call's input), and so are the blocks that carry a subagent's text into a prompt: a task notification that was
+* not recognized as a notice, and a teammate's message. What a command printed is tool output in all but name: the output blocks of
+* a `!` command, and a turn whose prompt is a local slash command's output, are left out too.
+*/
+function wordsOf(turn) {
+	const out = /* @__PURE__ */ new Set();
+	if (!turn.notice && !turn.localOutput) {
+		let prompt = turn.prompt;
+		for (const [open, close] of NOT_WRITTEN) prompt = without(prompt, open, close);
+		markdown(prompt, out);
+		for (const a of turn.attachments ?? []) scan(a.name, false, out);
+	}
+	for (const it of turn.items) if (it.kind === "text") markdown(it.md, out);
+	return [...out];
+}
+var WordCatalog = class {
+	sealed = /* @__PURE__ */ new Map();
+	size = 0;
+	max;
+	store;
+	constructor(store, o = {}) {
+		this.store = store;
+		this.max = o.held ?? 2e5;
+	}
+	/** The session's catalogue; undefined for an unknown session. `rev` is a hash of the words, so a change that adds none keeps it. */
+	async get(id) {
+		const idx = await this.store.index(id);
+		if (!idx) return void 0;
+		const names = /* @__PURE__ */ new Map();
+		for (const f of idx.files) {
+			const name = f.path.slice(f.path.lastIndexOf("/") + 1);
+			if (!bounded(name)) continue;
+			const n = f.turns.reduce((a, b) => Math.max(a, b), 0);
+			const at = names.get(n);
+			if (at) at.push(name);
+			else names.set(n, [name]);
+		}
+		const words = /* @__PURE__ */ new Set();
+		const add = (list) => {
+			for (const w of list) {
+				if (words.size >= 5e3) return;
+				words.add(w);
+			}
+		};
+		for (let i = idx.turns.length - 1; i >= 0 && words.size < 5e3; i--) {
+			const { n, rev, sealed } = idx.turns[i];
+			add(names.get(n) ?? []);
+			if (words.size < 5e3) add(await this.turnWords(id, n, rev, sealed));
+		}
+		const list = [...words];
+		return {
+			rev: sha1(JSON.stringify(list)),
+			words: list
+		};
+	}
+	/** A sealed turn's words from the LRU or its file; the live turn's computed now. */
+	async turnWords(id, n, rev, sealed) {
+		const key = `${id}/${n}.${rev}`;
+		const hit = sealed ? this.sealed.get(key) : void 0;
+		if (hit) {
+			this.sealed.delete(key);
+			this.sealed.set(key, hit);
+			return hit;
+		}
+		const turn = sealed ? await this.store.peekTurn(id, n, rev) : await this.store.turn(id, n);
+		if (!turn) return [];
+		const words = wordsOf(turn);
+		if (sealed && !this.sealed.has(key)) {
+			this.sealed.set(key, words);
+			this.size += words.length + 1;
+			for (const [k, v] of this.sealed) {
+				if (this.size <= this.max) break;
+				this.sealed.delete(k);
+				this.size -= v.length + 1;
+			}
+		}
+		return words;
+	}
+};
 // src/daemon/routes.ts
 var BLOB_LIMIT = 1e6;
 var here$1 = path.dirname(fileURLToPath(import.meta.url));
@@ -8431,6 +8600,18 @@ function registerRoutes(d, o) {
 		paths,
 		timeoutMs: o.controlsTimeoutMs,
 		home: o.controlsHome
+	});
+	const words = new WordCatalog(store);
+	d.tcp.get(new RegExp(`^/api/s/${SID}/words$`), async (ctx) => {
+		if (!guard(ctx, false)) return;
+		const body = await words.get(ctx.match[1]);
+		if (!body) return send(ctx.res, 404, "not found");
+		await reply(ctx.req, ctx.res, {
+			type: "application/json",
+			body: JSON.stringify(body),
+			cache: "no-cache",
+			etag: `"${body.rev}"`
+		});
 	});
 	const attachments = new Attachments(store, o.attachments);
 	const sweep = () => attachments.sweep().catch((e) => plog(`attachments sweep failed: ${e instanceof Error ? e.message : String(e)}`));

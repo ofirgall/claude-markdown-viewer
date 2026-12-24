@@ -61,6 +61,8 @@ export interface Turn {
    * `prompt` is then the daemon's label; the raw block is never served. Absent on every other turn.
    */
   notice?: { agent: string; status: 'completed' | 'failed' | 'stopped'; text?: string }
+  /** The prompt is what a local slash command printed, not what the person wrote, so it gives no words to complete (composer-sources D3). */
+  localOutput?: true
 }
 
 export interface TurnCounts {

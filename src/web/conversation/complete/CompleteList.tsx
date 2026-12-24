@@ -7,7 +7,8 @@ import type { PathItem } from '../../../shared/controls-protocol'
 import { headerH } from '../viewport'
 import { sourceTag } from './commands'
 import { marks } from './marks'
-import { announcement, fileQuery, highlight, listKind, listOpen, rows, setHighlight, truncated } from './state'
+import type { Row } from './source'
+import { announcement, emptyText, fileQuery, footNote, highlight, listKind, listLabel, listOpen, listPassive, pointAt, rows } from './state'
 
 export const LIST_ID = 'cl-list'
 export const optionId = (i: number): string => `cl-opt-${i}`
@@ -16,7 +17,7 @@ const SHOW = { desktop: 8, phone: 4.5 }
 const MAX_W = 640
 
 /** The matched characters in `var(--accent)` and bold. */
-function Marked(p: { text: string; at: readonly number[] }) {
+export function Marked(p: { text: string; at: readonly number[] }) {
   const parts = () => {
     const set = new Set(p.at)
     const out: { t: string; m: boolean }[] = []
@@ -38,6 +39,27 @@ function FileRow(p: { item: PathItem }) {
       <span class="cl-name" data-testid="cl-name"><Marked text={m().name} at={m().nameMarks} /></span>
       <Show when={m().dir}><span class="cl-dir" data-testid="cl-dir"><bdi><Marked text={m().dir} at={m().dirMarks} /></bdi></span></Show>
       <Show when={p.item.edited}><span class="cl-tag cl-edited" data-testid="cl-edited">edited</span></Show>
+    </>
+  )
+}
+
+const rowValue = (r: Row): string => (r.kind === 'command' ? r.c.name : r.kind === 'file' ? r.item.path : r.word)
+function rowLabel(r: Row): string {
+  if (r.kind === 'word') return r.word
+  if (r.kind === 'command') return `/${r.c.name}, ${r.c.description}${sourceTag(r.c) ? `, ${sourceTag(r.c)}` : ''}`
+  const { path, dir, edited } = r.item
+  return `${path}${dir ? '/' : ''}${dir ? ', folder' : ''}${edited ? ', edited' : ''}`
+}
+
+function RowBody(p: { row: Row }) {
+  const r = p.row
+  if (r.kind === 'word') return <span class="cl-name" data-testid="cl-name"><Marked text={r.word} at={r.marks} /></span>
+  if (r.kind === 'file') return <FileRow item={r.item} />
+  return (
+    <>
+      <span class="cl-name" data-testid="cl-name">/{r.c.name}</span>
+      <span class="cl-desc" data-testid="cl-desc">{r.c.description}</span>
+      <Show when={sourceTag(r.c)}><span class="cl-tag" data-testid="cl-source">{sourceTag(r.c)}</span></Show>
     </>
   )
 }
@@ -71,32 +93,24 @@ export function CompleteList(p: { composer: HTMLElement; field: () => HTMLElemen
   createEffect(() => {
     const i = highlight()
     if (!listOpen()) return
+    if (i < 0) { rows(); el.scrollTop = 0; return } // a passive list with nothing highlighted starts at its top
     queueMicrotask(() => el?.querySelector<HTMLElement>(`#${optionId(i)}`)?.scrollIntoView({ block: 'nearest' }))
   })
   const keep = (e: Event) => e.preventDefault()
   return (
-      <div ref={el} id={LIST_ID} class="cl-list" classList={{ 'cl-files': listKind() === 'file' }} role="listbox" data-testid="complete-list"
-        aria-label={listKind() === 'command' ? 'Commands' : 'Files'} onPointerDown={keep} onMouseDown={keep}>
+      <div ref={el} id={LIST_ID} class="cl-list" classList={{ 'cl-files': listKind() === 'file', 'cl-words': listKind() === 'word', 'cl-passive': listPassive() }} role="listbox" data-testid="complete-list"
+        aria-label={listLabel()} onPointerDown={keep} onMouseDown={keep}>
         <For each={rows()}>
           {(r, i) => (
             <div id={optionId(i())} role="option" class="cl-row" classList={{ hi: highlight() === i(), dir: r.kind === 'file' && r.item.dir }} aria-selected={highlight() === i() ? 'true' : 'false'}
-              data-testid="complete-row" data-value={r.kind === 'command' ? r.c.name : r.item.path}
-              aria-label={r.kind === 'command' ? `/${r.c.name}, ${r.c.description}${sourceTag(r.c) ? `, ${sourceTag(r.c)}` : ''}` : `${r.item.path}${r.item.dir ? '/' : ''}${r.item.dir ? ', folder' : ''}${r.item.edited ? ', edited' : ''}`}
-              onPointerDown={keep} onMouseDown={keep} onPointerEnter={() => setHighlight(i())} onClick={() => p.onChoose(i())}>
-              <Show when={r.kind === 'command' && r.c} fallback={<FileRow item={(r as { item: PathItem }).item} />}>
-                {c => (
-                  <>
-                    <span class="cl-name" data-testid="cl-name">/{c().name}</span>
-                    <span class="cl-desc" data-testid="cl-desc">{c().description}</span>
-                    <Show when={sourceTag(c())}><span class="cl-tag" data-testid="cl-source">{sourceTag(c())}</span></Show>
-                  </>
-                )}
-              </Show>
+              data-testid="complete-row" data-value={rowValue(r)} aria-label={rowLabel(r)}
+              onPointerDown={keep} onMouseDown={keep} onPointerEnter={() => { if (!listPassive()) pointAt(i()) }} onClick={() => p.onChoose(i())}>
+              <RowBody row={r} />
             </div>
           )}
         </For>
-        <Show when={listKind() === 'file' && !rows().length}><div class="cl-empty" data-testid="complete-empty">No files match</div></Show>
-        <Show when={listKind() === 'file' && truncated()}><div class="cl-foot" data-testid="complete-truncated">Not every file is indexed in this workspace</div></Show>
+        <Show when={!rows().length && emptyText()}>{t => <div class="cl-empty" data-testid="complete-empty">{t()}</div>}</Show>
+        <Show when={footNote()}>{t => <div class="cl-foot" data-testid="complete-truncated">{t()}</div>}</Show>
       </div>
   )
 }

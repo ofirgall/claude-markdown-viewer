@@ -23,6 +23,7 @@ import { registerGit } from './git-routes.ts'
 import type { GitOptions } from './git.ts'
 import { registerDocs, type DocRegistry } from './docs.ts'
 import { search, parseKinds } from './search.ts'
+import { WordCatalog } from './words.ts'
 import { isSessionId, type SessionStore } from './store.ts'
 import { themeCss } from '../shared/themes.ts'
 import type { DraftChanged, DraftGetResult, DraftState, OpsInfo } from '../shared/prompt-protocol.ts'
@@ -364,6 +365,15 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
   const status = registerStatus(d, { hub, store, jsonBody, log: plog, ledgerPath: o.statusLedgerPath })
   const paths = registerPaths(d, { store, guard })
   const controls = registerControls(d, { hub, store, guard, jsonBody, log: plog, paths, timeoutMs: o.controlsTimeoutMs, home: o.controlsHome })
+
+  // ---- the word catalogue (composer-sources D2, D3): protected as the draft is; the words are never logged
+  const words = new WordCatalog(store)
+  d.tcp.get(new RegExp(`^/api/s/${SID}/words$`), async ctx => {
+    if (!guard(ctx, false)) return
+    const body = await words.get(ctx.match![1]!)
+    if (!body) return send(ctx.res, 404, 'not found')
+    await reply(ctx.req, ctx.res, { type: 'application/json', body: JSON.stringify(body), cache: 'no-cache', etag: `"${body.rev}"` })
+  })
 
   // ---- attachments (prompt-attachments D4, D7): one raw file per upload; the retention sweep runs at start and every 6 h
   const attachments = new Attachments(store, o.attachments)

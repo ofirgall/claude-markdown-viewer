@@ -163,6 +163,11 @@ export interface CommandEntry { name: string; description: string; source: Comma
 /** `GET /api/s/<id>/commands` */
 export interface CommandsAnswer { rev: string; commands: CommandEntry[] }
 
+// ---- word completion (composer-sources D2)
+
+/** `GET /api/s/<id>/words`: the session's identifiers, newest turn first; `rev` is a hash of them and the ETag. */
+export interface WordsAnswer { rev: string; words: string[] }
+
 // ---- path completion (D9)
 
 /** One completion: relative to the workspace, `dir` ends with no slash (pages add it in the mention). */

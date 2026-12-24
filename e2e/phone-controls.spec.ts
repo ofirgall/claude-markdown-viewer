@@ -268,3 +268,191 @@ test('`@` on the phone: file rows above the keyboard; a drag in the list scrolls
   expect(turn1).toBe(turn0)
   await expect(box(page)).toBeFocused()
 })
+
+// ---- composer-sources 5.2, 5.3: word chips
+
+const LONG = 'rateLimiterForTheWholeConversationViewThatGoesOnAndOnAndOn'
+const WORDS = [LONG, 'rateCap', 'rateLog', 'queryIndex', 'queueDepth', 'queryPlanner', 'queueWorker', 'queryCache', 'queueLimit', 'queryResult', 'queueDrain', 'queryString', 'queueFlush', 'queryBuilder']
+const chips = (page: Page) => page.getByTestId('word-chips')
+const chip = (page: Page) => page.getByTestId('word-chip')
+const chipWords = (page: Page) => chip(page).evaluateAll(c => c.map(e => (e as HTMLElement).dataset.value))
+const scrolled = (page: Page) => chips(page).evaluate(e => e.scrollLeft)
+
+/** the composer focused with the keyboard open and the catalogue `words` */
+async function openComposer(page: Page, words = WORDS) {
+  await page.route('**/api/s/*/words', r => r.fulfill({ json: { rev: 'w', words } }))
+  await start(page)
+  await box(page).tap()
+  await keyboard(page, KB)
+  await expect.poll(async () => { const b = await bar(page); return Math.round(b.y + b.height) }).toBe(VH - KB)
+  await page.waitForTimeout(150)
+}
+
+test('words are one row of chips on the field: 44 px, at most 8, the bar and the scroll as before, in both themes', async ({ page }) => {
+  await openComposer(page)
+  await page.keyboard.type('rename ')
+  const before = { bar: await bar(page), y: await page.evaluate(() => window.scrollY) }
+  await page.keyboard.type('que')
+  await expect(chip(page)).toHaveCount(8)
+  await expect(page.getByTestId('complete-list')).toHaveCount(0)
+  await expect(page.getByTestId('complete-live')).toHaveText('8 words')
+  await expect(box(page)).toHaveAttribute('aria-expanded', 'true')
+  await expect(box(page)).toHaveAttribute('aria-controls', (await chips(page).getAttribute('id'))!)
+  await expect(chips(page)).toHaveAttribute('role', 'listbox')
+  await expect(box(page)).not.toHaveAttribute('aria-activedescendant')
+  const r = (await chips(page).boundingBox())!
+  const f = await rectOf(page, 'composer-input')
+  expect(r.y + r.height).toBeLessThanOrEqual(f.y)
+  expect(f.y - (r.y + r.height)).toBeLessThanOrEqual(6)
+  expect(r.width).toBeGreaterThan(355)
+  expect(r.height).toBeLessThan(60)
+  const boxes = await chip(page).evaluateAll(c => c.map(e => { const b = e.getBoundingClientRect(); return { y: Math.round(b.y), w: b.width } }))
+  expect(new Set(boxes.map(b => b.y)).size).toBe(1) // one row
+  expect(await small(page, '[data-testid=word-chip]')).toEqual([])
+  expect(await chips(page).evaluate(e => e.scrollWidth > e.clientWidth)).toBe(true)
+  expect(await hOverflow(page)).toBeLessThanOrEqual(0)
+  const after = await bar(page)
+  expect(Math.abs(after.height - before.bar.height)).toBeLessThanOrEqual(1)
+  expect(Math.abs(after.y - before.bar.y)).toBeLessThanOrEqual(1)
+  expect(await page.evaluate(() => window.scrollY)).toBe(before.y)
+  const theme = (t: string) => page.evaluate(t => document.documentElement.setAttribute('data-theme', t), t)
+  for (const t of ['light', 'dark']) { await theme(t); await shot(page, `phone-word-chips-${t}.png`) }
+  // a long word is cut rather than filling the row
+  await box(page).fill('')
+  await page.keyboard.type('rat')
+  await expect.poll(() => chipWords(page)).toEqual(['rateCap', 'rateLog', LONG])
+  const long = chip(page).nth(2)
+  expect((await long.boundingBox())!.width).toBeLessThanOrEqual(r.width * 0.65)
+  expect(await long.locator('.wc-text').evaluate(e => e.scrollWidth > e.clientWidth && getComputedStyle(e).textOverflow)).toBe('ellipsis')
+  await chips(page).evaluate(e => { e.scrollLeft = e.scrollWidth })
+  for (const t of ['light', 'dark']) { await theme(t); await shot(page, `phone-word-chips-long-${t}.png`) }
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  expect(await chips(page).evaluate(e => getComputedStyle(e).animationName)).toBe('none')
+})
+
+test('a tapped chip writes its word once, with the field focused; then a typed space follows it', async ({ page }) => {
+  await openComposer(page)
+  await page.keyboard.type('rename que')
+  await chip(page).filter({ hasText: 'queryIndex' }).tap()
+  await expect(box(page)).toHaveValue('rename queryIndex')
+  await expect(box(page)).toBeFocused()
+  expect(await box(page).evaluate(e => (e as HTMLTextAreaElement).selectionStart)).toBe(17)
+  await page.keyboard.type(' ')
+  await expect(box(page)).toHaveValue('rename queryIndex ')
+  await expect(chips(page)).toHaveCount(0)
+})
+
+test('Enter is a newline; Tab enters the chips, scrolls to the highlighted one and stops at the 8th', async ({ page }) => {
+  await openComposer(page)
+  await page.keyboard.type('que')
+  await expect(chip(page)).toHaveCount(8)
+  await page.keyboard.press('Enter')
+  await expect(box(page)).toHaveValue('que\n')
+  await expect(chips(page)).toHaveCount(0)
+  await page.keyboard.type('que')
+  await expect(chip(page)).toHaveCount(8)
+  for (let i = 0; i < 8; i++) await page.keyboard.press('Tab')
+  await expect(box(page)).toHaveAttribute('aria-activedescendant', 'cl-opt-7')
+  await expect.poll(() => scrolled(page)).toBeGreaterThan(0)
+  const r = (await chips(page).boundingBox())!
+  const c = (await chip(page).nth(7).boundingBox())!
+  expect(c.x).toBeGreaterThanOrEqual(r.x)
+  expect(c.x + c.width).toBeLessThanOrEqual(r.x + r.width)
+  await page.keyboard.press('Tab')
+  await expect(box(page)).toHaveAttribute('aria-activedescendant', 'cl-opt-0')
+  await expect.poll(() => scrolled(page)).toBe(0)
+})
+
+test('a sideways drag scrolls the chips and chooses nothing; the turn stays; new rows start at the left; no match, no row', async ({ page }) => {
+  await openComposer(page)
+  await page.keyboard.type('que')
+  await expect(chip(page)).toHaveCount(8)
+  const at = { hash: await page.evaluate(() => location.hash), y: await page.evaluate(() => window.scrollY) }
+  const r = (await chips(page).boundingBox())!
+  const cdp = await page.context().newCDPSession(page)
+  const touch = (type: string, x?: number) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x === undefined ? [] : [{ x, y: r.y + r.height / 2, id: 0 }] })
+  await touch('touchStart', r.x + r.width - 20)
+  for (let i = 1; i <= 8; i++) await touch('touchMove', r.x + r.width - 20 - (r.width - 40) * i / 8)
+  await touch('touchEnd')
+  await cdp.detach()
+  await expect.poll(() => scrolled(page)).toBeGreaterThan(0)
+  await page.waitForTimeout(400)
+  await expect(box(page)).toHaveValue('que')
+  await expect(box(page)).toBeFocused()
+  expect(await page.evaluate(() => location.hash)).toBe(at.hash)
+  expect(await page.evaluate(() => window.scrollY)).toBe(at.y)
+  await page.keyboard.type('r')
+  await expect.poll(() => chipWords(page)).not.toContain('queueDepth')
+  expect(await scrolled(page)).toBe(0)
+  await page.keyboard.type('zzz')
+  await expect(chips(page)).toHaveCount(0)
+  await expect(box(page)).toHaveAttribute('aria-expanded', 'false')
+})
+
+test('`/` is still a list, and a skill later in the text too', async ({ page }) => {
+  await openComposer(page)
+  await page.keyboard.type('/co')
+  await expect(page.getByTestId('complete-list')).toBeVisible()
+  await expect(chips(page)).toHaveCount(0)
+  await box(page).fill('')
+  await page.keyboard.type('then use /prop')
+  await expect(page.getByTestId('complete-list')).toBeVisible()
+  await expect(chips(page)).toHaveCount(0)
+})
+
+/** what a composing keyboard does to the field: the value, then the composition's events */
+const ime = (page: Page, steps: ('start' | 'end' | { value: string; data: string })[]) => box(page).evaluate((e, steps) => {
+  const ta = e as HTMLTextAreaElement
+  let data = ''
+  for (const s of steps) {
+    if (s === 'start') ta.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    else if (s === 'end') ta.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data }))
+    else {
+      data = s.data
+      ta.value = s.value
+      ta.setSelectionRange(s.value.length, s.value.length)
+      ta.dispatchEvent(new CompositionEvent('compositionupdate', { bubbles: true, data }))
+      ta.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText', data, isComposing: true }))
+    }
+  }
+}, steps)
+
+for (const [name, late] of [['puts the old word back', 'rename que'], ['adds the old word again', 'rename queryIndexque']] as const) {
+  test(`composing: a late update that ${name} leaves the chosen word exactly once`, async ({ page }) => {
+    await openComposer(page)
+    await page.keyboard.type('rename ')
+    await ime(page, ['start', { value: 'rename que', data: 'que' }])
+    await chip(page).filter({ hasText: 'queryIndex' }).tap()
+    await expect(box(page)).toHaveValue('rename queryIndex')
+    await ime(page, [{ value: late, data: 'que' }, 'end'])
+    await expect(box(page)).toHaveValue('rename queryIndex')
+    await page.keyboard.type(' ')
+    await expect(box(page)).toHaveValue('rename queryIndex ')
+    // a later composition is its own: nothing is written over it
+    await ime(page, ['start', { value: 'rename queryIndex que', data: 'que' }, 'end'])
+    await expect(box(page)).toHaveValue('rename queryIndex que')
+  })
+}
+
+test('composing: what is typed after the tap stays', async ({ page }) => {
+  await openComposer(page)
+  await page.keyboard.type('rename ')
+  await ime(page, ['start', { value: 'rename que', data: 'que' }])
+  await chip(page).filter({ hasText: 'queryIndex' }).tap()
+  await page.keyboard.type(' now')
+  await ime(page, ['end'])
+  await expect(box(page)).toHaveValue('rename queryIndex now')
+})
+
+test('composing through Chrome\'s input method: a tap, then a space', async ({ page }) => {
+  await openComposer(page)
+  await page.keyboard.type('rename ')
+  const cdp = await page.context().newCDPSession(page)
+  for (const s of ['q', 'qu', 'que']) await cdp.send('Input.imeSetComposition', { text: s, selectionStart: s.length, selectionEnd: s.length })
+  await chip(page).filter({ hasText: 'queryIndex' }).tap()
+  await expect(box(page)).toHaveValue('rename queryIndex')
+  await expect(box(page)).toBeFocused()
+  await cdp.send('Input.insertText', { text: ' ' })
+  await expect(box(page)).toHaveValue('rename queryIndex ')
+  await cdp.detach()
+})

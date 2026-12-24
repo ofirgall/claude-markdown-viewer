@@ -277,6 +277,12 @@ export class SessionStore {
     return this.sealedTurn(id, n, rev)
   }
 
+  /** A sealed turn for a walk over many (composer-sources D3): from the LRU when there, never added to it. */
+  async peekTurn(id: string, n: number, rev: number): Promise<Turn | undefined> {
+    if (!isSessionId(id)) return undefined
+    return this.cache.get(`${id}/${n}.${rev}`) ?? readJson<Turn>(join(this.dir(id), 't', `${n}.${rev}.json`))
+  }
+
   /** Per-kind plain text of a turn (live: computed now; sealed: cached next to its file). */
   async turnText(id: string, n: number, rev?: number): Promise<TurnText | undefined> {
     const l = await this.get(id)

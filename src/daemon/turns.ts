@@ -198,6 +198,8 @@ export function buildTurn(n: number, messages: readonly SessionMessage[], scope?
   let notice: Notice | undefined
   const agentIds: string[] = []
   const agentCalls: string[] = []
+  // clean() drops the wrapper's tags, so what a local command printed is told apart here (composer-sources D3)
+  const localOutput = messages[0]?.role === 'user' && messages[0].text.trimStart().startsWith('<local-command-stdout>')
 
   // a Read of one of this turn's attachments is named by the attachment, not its storage path (U13)
   const attachmentRead = (t: ToolUseSummary): Attachment | undefined => {
@@ -257,7 +259,7 @@ export function buildTurn(n: number, messages: readonly SessionMessage[], scope?
   })
 
   return {
-    turn: { n, rev: 0, sealed: false, prompt, ...(attachments ? { attachments } : {}), items, failed, ...(recorded ? { recorded: true as const } : {}), ...(notice ? { notice } : {}) },
+    turn: { n, rev: 0, sealed: false, prompt, ...(attachments ? { attachments } : {}), items, failed, ...(recorded ? { recorded: true as const } : {}), ...(notice ? { notice } : {}), ...(localOutput ? { localOutput: true as const } : {}) },
     blobs,
     editPaths,
     snaps,
