@@ -2,5 +2,5 @@
   "name": "claude-markdown-viewer",
   "description": "Live Markdown view of the Claude Code conversation in your browser",
   "owner": { "name": "Ofir Gal", "url": "https://github.com/ofirgall" },
-  "plugins": [{ "name": "markdown-preview", "source": "./", "version": "1.5.0" }]
+  "plugins": [{ "name": "markdown-preview", "source": "./", "version": "1.6.0" }]
 }
