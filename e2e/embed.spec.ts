@@ -487,6 +487,63 @@ test('a prompt\'s thumbnail and the viewer load through transport.fetch; unmount
   expect(await h.get<number>('objectUrls')).toBe(0)
 })
 
+test('image chips and their preview live inside the mount element, placed right in a transformed host; unmounting with one open leaves nothing', async ({ page }) => {
+  const urls = await open(page, { major: 1, minor: 6 })
+  await setFake(page, { turnImage: true, turnMark: true })
+  // a host that moves its conversation with a transform: a fixed box inside it is positioned against it, not the window
+  await page.evaluate(() => { document.getElementById('host')!.style.transform = 'translate(37px, 11px)' })
+  await page.setViewportSize({ width: 1100, height: 800 })
+  const h = H(page)
+  await h.mount({ layout: 'desktop' })
+  await page.waitForFunction(() => !!(window as any).__list?.ctrl.started())
+  const last = page.locator('section.turn[data-n="6"]')
+  const chip = last.getByTestId('img-chip')
+  await chip.scrollIntoViewIfNeeded()
+  await expect(last.getByTestId('att-tile').locator('img')).toHaveJSProperty('naturalWidth', 240)
+  await page.waitForTimeout(500)
+  // clear of the header and the stuck bar; the wheel first, so follow mode does not scroll back to the end
+  await page.mouse.wheel(0, -50)
+  await chip.evaluate(e => window.scrollBy(0, e.getBoundingClientRect().top - 300))
+  await page.waitForTimeout(400)
+  await chip.hover()
+  const preview = page.getByTestId('img-preview')
+  await expect(preview.locator('img')).toHaveJSProperty('naturalWidth', 240)
+  expect(await preview.evaluate(e => !!e.closest('#host.mdp-embed'))).toBe(true)
+  expect(await preview.evaluate(e => getComputedStyle(e).position)).toBe('fixed') // the scoped CSS applies
+  expect(await chip.evaluate(e => !!e.closest('#host'))).toBe(true)
+  const c = (await chip.boundingBox())!, p = (await preview.boundingBox())!
+  // right under the chip, or right over it
+  expect(Math.min(Math.abs(p.y - (c.y + c.height + 8)), Math.abs(p.y + p.height + 8 - c.y))).toBeLessThan(1.5)
+  expect(Math.abs(p.x + p.width / 2 - (c.x + c.width / 2))).toBeLessThan(1.5)
+  expect(await fakeOf<string[]>(page, 'fetched')).toContain(`attachments/${'a'.repeat(32)}`)
+  expect(urls.filter(u => /attachments/.test(u) && !u.startsWith('blob:'))).toEqual([])
+  await h.unmount()
+  expect(await page.evaluate(() => ({ host: document.getElementById('host')!.childNodes.length, left: document.querySelectorAll('.img-preview, .img-chip').length }))).toEqual({ host: 0, left: 0 })
+  expect((await h.get<string[]>('leftover')).filter(l => l !== 'window:load')).toEqual([])
+  expect(await h.get<number>('observers')).toBe(0)
+  expect(await h.get<number>('objectUrls')).toBe(0)
+
+  // and with one still waiting to open: its timer goes too
+  await h.mount({ layout: 'desktop' })
+  await page.waitForFunction(() => !!(window as any).__list?.ctrl.started())
+  await expect(chip).toHaveCount(1)
+  await chip.dispatchEvent('pointerover', { pointerType: 'mouse' })
+  await expect(preview).toHaveCount(0)
+  await h.unmount()
+  await page.waitForTimeout(400)
+  await expect(preview).toHaveCount(0)
+
+  // the phone layout (the embed's default, its class on the mount element): the larger touch area, and never a preview
+  await h.mount()
+  await page.waitForFunction(() => !!(window as any).__list?.ctrl.started())
+  await chip.scrollIntoViewIfNeeded()
+  expect(await chip.evaluate(e => getComputedStyle(e).paddingTop)).toBe('4px')
+  await chip.dispatchEvent('pointerover', { pointerType: 'mouse' })
+  await page.waitForTimeout(400)
+  await expect(preview).toHaveCount(0)
+  await h.unmount()
+})
+
 // ---- the review in the embed (change-review 12.1)
 test('the review opens in the embed through the host\'s transport, leaves the host\'s table and button styles and history alone, and unmounting while reviewing leaves the mount element clean', async ({ page }) => {
   const urls = await open(page)

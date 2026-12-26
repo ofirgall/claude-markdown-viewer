@@ -255,7 +255,7 @@ export function createEngine(): Engine {
     reveal(h.f, v, to, o.follow)
     refresh()
     if (isWhole(h.f) && !o.follow) keepInView(token)
-    ;(document.activeElement as HTMLElement | null)?.matches?.('a, button, summary') && (document.activeElement as HTMLElement).blur()
+    ;(document.activeElement as HTMLElement | null)?.matches?.('a, button, summary, .img-chip') && (document.activeElement as HTMLElement).blur()
   }
 
   /**
@@ -471,7 +471,7 @@ export function createEngine(): Engine {
   function act(h: Here): void {
     const pt = h.v.at(h.pos)
     const el = elementAt(h.v, h.pos)
-    const link = el.closest<HTMLElement>('a[href]')
+    const link = el.closest<HTMLElement>('a[href], .img-chip') // a chip opens its image (terminal-prompt-images D9)
     if (link) return link.click()
     const call = el.closest<HTMLElement>('summary, button.ag-row')
     if (call) return call.click()
@@ -715,7 +715,7 @@ export function createEngine(): Engine {
     setFollow(false)
     // a focused button would answer `Enter` in place of the text under the cursor
     const focused = document.activeElement as HTMLElement | null
-    if (focused && root.ownerDocument.body !== focused && focused.matches('a, button, summary, input')) focused.blur()
+    if (focused && root.ownerDocument.body !== focused && focused.matches('a, button, summary, input, .img-chip')) focused.blur()
     setAskKeyOff(true)
     wantX = null
     ours = !!chosen
@@ -740,7 +740,7 @@ export function createEngine(): Engine {
   }
 
   // ---- the mouse moves the cursor and selects
-  const CONTROLS = 'a, button, input, select, textarea, label, .sticky-prompt'
+  const CONTROLS = 'a, button, input, select, textarea, label, .sticky-prompt, .img-chip'
   function mouseDown(e: MouseEvent): void {
     if (!mode() || e.button !== 0) return
     const t = e.target as Element

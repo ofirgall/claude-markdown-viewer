@@ -30,6 +30,7 @@ import type { DraftChanged, DraftGetResult, DraftState, OpsInfo } from '../share
 import type { ChangeSummary, IngestBody, SessionIndex } from '../shared/model.ts'
 import type { AgentPushBody } from '../shared/messages.ts'
 import { registerAgents } from './agents-routes.ts'
+import { createImageLookup, type LookupOptions } from './image-lookup.ts'
 
 export const BLOB_LIMIT = 1_000_000
 
@@ -108,6 +109,11 @@ export interface RouteOptions {
   controlsHome?: string
   /** attachment storage: the clock, the HEIC converter and the limits (tests); `sweepMs` how often retention runs, default 6 h */
   attachments?: AttachmentsOptions & { sweepMs?: number }
+  /** Claude Code's projects directory, searched for the transcript of a session whose mod sent no path (terminal-prompt-images D2). Only
+   * main.ts sets it: without it nothing outside a reported path is read, so tests never touch the real one */
+  projectsDir?: string
+  /** looking for terminal images: the retry delays and the reader (tests) */
+  imageLookup?: LookupOptions
 }
 export interface Routes {
   hub: SseHub
@@ -229,6 +235,7 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
     chains.set(id, run.catch(() => {}))
     const r = await run
     send(res, r.status, r)
+    if (r.status === 200) lookup.afterPush(id, r.changed) // never awaited: a push does not wait for a transcript
   })
 
   // The session's mod pushed for the first time since this daemon started: its agents stored as running, waiting or idle were served as
@@ -382,6 +389,20 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
   const sweepTimer = setInterval(sweep, o.attachments?.sweepMs ?? SWEEP_MS)
   sweepTimer.unref() // never keeps the daemon alive
 
+  // ---- terminal images (terminal-prompt-images D6, D8): found in the background; applying and telling pages share the session's chain,
+  // so their events never interleave with a push's out of seq order
+  const lookup = createImageLookup({
+    ...o.imageLookup, store, attachments, projectsDir: o.projectsDir, log: plog,
+    apply(id, updates) {
+      const run = (chains.get(id) ?? Promise.resolve()).then(async () => {
+        const r = await store.setImages(id, updates)
+        if (r) await emitChanges(id, r.seq, { index: true, turns: r.turns })
+      })
+      chains.set(id, run.catch(() => {}))
+      return run
+    },
+  })
+
   d.tcp.post(new RegExp(`^/api/s/${SID}/attachments$`), async ctx => {
     if (!guard(ctx, true)) return
     const id = ctx.match![1]!
@@ -497,6 +518,7 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
     const extra = prompt || open.length || queued.length || served.working || ctl || st || ag ? JSON.stringify([prompt, open.map(a => [a.id, a.state]), queued.map(q => q.id), served.working, ctl, st?.hash, ag]) : ''
     const tag = extra ? `${idx.seq}.${crypto.createHash('sha1').update(extra).digest('hex').slice(0, 8)}` : String(idx.seq)
     await reply(req, res, { type: 'application/json', body: JSON.stringify({ ...served, ...(prompt ? { prompt } : {}), asks: open, queued, ...(st ? { status: st.status } : {}), protocol: PROTOCOL }), cache: 'no-cache', etag: `"${tag}"` })
+    lookup.open(match![1]!) // conversations recorded without their images get them now, after the answer (terminal-prompt-images D6)
   })
 
   // Is the session known to the daemon, and live? There is no session-end signal, so "live" is: its mod pushed since this
@@ -651,6 +673,6 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
       const hash = crypto.createHash('sha1').update(content).digest('hex')
       hub.broadcast(session, 'file', { path: p, hash })
     },
-    close() { for (const h of hintAt.values()) clearTimeout(h.timer); clearInterval(timer); clearInterval(fileTimer); clearInterval(sweepTimer); docs.close(); hub.close() },
+    close() { lookup.close(); for (const h of hintAt.values()) clearTimeout(h.timer); clearInterval(timer); clearInterval(fileTimer); clearInterval(sweepTimer); docs.close(); hub.close() },
   }
 }

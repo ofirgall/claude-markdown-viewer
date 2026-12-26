@@ -16,8 +16,8 @@ test('plugin.json, marketplace.json and package.json carry one version', () => {
 })
 
 // The data protocol is additions-only within a major version. Minor 1: composer-controls (controls, Stop, commands, paths). Minor 2: prompt-attachments (uploads, Turn.attachments). Minor 3: change-review (change routes, Call.change, `worktree`). Minor 4: session-status (`status` on the index, the `status` event). Minor 5: subagent-view (`agents` on the index, the agent routes and events, `Call.agent`).
-test('the data protocol is 1.5', () => {
-  expect(PROTOCOL).toEqual({ major: 1, minor: 5 })
+test('the data protocol is 1.6', () => {
+  expect(PROTOCOL).toEqual({ major: 1, minor: 6 })
   expect(AGENTS_MINOR).toBe(5)
   expect(CHANGES_MINOR).toBe(3)
   expect(STATUS_MINOR).toBe(4)

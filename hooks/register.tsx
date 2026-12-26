@@ -106,7 +106,7 @@ type Meta = {
   repoUrl: string | null
   pr: { number: number; title: string; url: string; state: string } | null
 }
-let transcript: string | null | undefined // the session's .jsonl, once found
+let transcript: { id: string; path: string } | undefined // the session's .jsonl, once found: a miss is looked for again (terminal-prompt-images D2)
 let meta: Meta | undefined
 let metaAt = 0
 let prKey = '' // branch the PR was looked up for, and when
@@ -125,9 +125,13 @@ async function findTranscript($: EngineInterface, id: string): Promise<string | 
 // The title Claude Code shows for the session: one set with /rename, else
 // the one it generated. Both are lines in the transcript, the latest winning.
 async function readTitle($: EngineInterface, id: string): Promise<string | null> {
-  if (transcript === undefined) transcript = await findTranscript($, id)
-  if (!transcript) return null
-  const { stdout } = await $.process.run(['grep', '-E', '"type":"(custom-title|ai-title)"', transcript])
+  let path = transcript?.id === id ? transcript.path : undefined
+  if (!path) {
+    path = (await findTranscript($, id)) ?? undefined
+    if (!path) return null
+    transcript = { id, path }
+  }
+  const { stdout } = await $.process.run(['grep', '-E', '"type":"(custom-title|ai-title)"', path])
     .catch(() => ({ stdout: '' }))
   let custom: string | null = null
   let ai: string | null = null
@@ -197,6 +201,7 @@ const depsOf = ($: EngineInterface): PusherDeps => ({
   messages: async () => withDraft((await $.session.messages()).map(m => mirror(m, mirrorCtx)), draft),
   meta: async force => readMeta($, force),
   options: optionsOf,
+  transcript: session => (transcript?.id === session ? transcript.path : undefined),
   version: () => pluginVersion,
   agent: () => agentKey,
   post: async body => {
@@ -626,6 +631,8 @@ export const register: Register = (on, options) => {
       await asksOf($)?.client.closeSession(sessionId).catch(() => {})
       await queueClient?.endSession(sessionId).catch(() => {})
       sessionId = loaded.id
+      transcript = undefined
+      metaAt = 0 // the next push reads the new conversation's details, and with them its transcript
       pusher.reset()
       resetAgents()
       const ag = agentsOf($)

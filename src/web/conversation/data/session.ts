@@ -116,6 +116,11 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
     return t && t.n === n && t.sealed ? t.rev : undefined
   }
 
+  const attachmentsDiffer = (n: number, turn: Turn): boolean => {
+    const t = state.index?.turns[n - 1]
+    return !!t && t.n === n && (t.attachments ?? 0) !== (turn.attachments?.length ?? 0)
+  }
+
   function fetchTurn(n: number, rev: number | undefined): void {
     const g = (gen.get(n) ?? 0) + 1
     gen.set(n, g)
@@ -128,7 +133,11 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
         if (closed || gen.get(n) !== g) return
         const cur = state.turns[n]
         // a live event that raced ahead of this response wins
-        if (cur?.state === 'data' && cur.rev > turn.rev) return
+        if (cur?.state === 'data' && cur.rev > turn.rev) {
+          // but it carries no attachments: ask again while the index counts others (terminal-prompt-images D8)
+          if (attachmentsDiffer(n, cur.turn)) refetch(n)
+          return
+        }
         setState('turns', n, { state: 'data', rev: turn.rev, turn, stale: false })
       } catch {
         // stay `loading`/`stale` for a moment, then fall back so the next read retries
@@ -208,6 +217,7 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
           setState('turns', n, UNLOADED)
         } else if (rec.state === 'data' && t.sealed && rec.rev < t.rev) refetch(n)
         else if (rec.state === 'data' && rec.turn.sealed !== t.sealed && t.sealed) refetch(n)
+        else if (rec.state === 'data' && attachmentsDiffer(n, rec.turn)) refetch(n) // images found later (terminal-prompt-images D8)
       }
     })
     // the live turn is always kept loaded, so live events can be diffed (the pill counts what they add)

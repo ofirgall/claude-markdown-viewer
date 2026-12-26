@@ -36,6 +36,20 @@ function kindOf(el: Element): SearchKind | null {
 
 const BUDGET_MS = 10
 
+/** An image chip cuts a prompt's text into several nodes (terminal-prompt-images D9): are these two one run of text? */
+function chipJoined(a: Text, b: Text): boolean {
+  const outer = (t: Text): Node => (t.parentElement?.classList.contains('img-chip') ? t.parentElement : t)
+  const x = outer(a), y = outer(b)
+  return (x !== a || y !== b) && x.nextSibling === y
+}
+
+/** The place of offset `i` of the joined text of `run`; an end belongs to the node it closes. */
+function spot(run: Text[], i: number, end: boolean): [Text, number] {
+  let k = 0
+  while (k < run.length - 1 && (end ? i > run[k]!.length : i >= run[k]!.length)) i -= run[k++]!.length
+  return [run[k]!, i]
+}
+
 /** The matches of `q` (lower-case) in one section, in document order. Cut into short tasks; `stale()` aborts. */
 export async function findMatches(sec: Element, q: string, want: ReadonlySet<SearchKind>, stale: () => boolean = () => false): Promise<Match[]> {
   const out: Match[] = []
@@ -43,13 +57,15 @@ export async function findMatches(sec: Element, q: string, want: ReadonlySet<Sea
     acceptNode: n => (n.nodeType === 1 ? ((n as Element).matches(SKIP) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP) : NodeFilter.FILTER_ACCEPT),
   })
   let t0 = performance.now()
-  for (let n = walker.nextNode() as Text | null; n; n = walker.nextNode() as Text | null) {
+  for (let n = walker.nextNode() as Text | null, next: Text | null = null; n; n = next) {
+    const run = [n]
+    for (next = walker.nextNode() as Text | null; next && chipJoined(run[run.length - 1]!, next); next = walker.nextNode() as Text | null) run.push(next)
     if (performance.now() - t0 > BUDGET_MS) {
       await yieldTask()
       if (stale()) return out
       t0 = performance.now()
     }
-    const data = n.data
+    const data = run.map(t => t.data).join('')
     if (data.length < q.length) continue
     const low = data.toLowerCase()
     if (low.length !== data.length) continue // a case mapping that changes length: offsets would not line up
@@ -59,8 +75,8 @@ export async function findMatches(sec: Element, q: string, want: ReadonlySet<Sea
     if (!kind || !want.has(kind)) continue
     for (; i >= 0; i = low.indexOf(q, i + q.length)) {
       const r = document.createRange()
-      r.setStart(n, i)
-      r.setEnd(n, i + q.length)
+      r.setStart(...spot(run, i, false))
+      r.setEnd(...spot(run, i + q.length, true))
       out.push({ kind, range: r })
     }
   }

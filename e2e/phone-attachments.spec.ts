@@ -15,6 +15,8 @@ import { hOverflow, messages, phoneUrl, pinch, swipe, touchTap } from './phone-h
 import { compose, type ComposeItem } from '../src/shared/attachment-block'
 import type { Attachment } from '../src/shared/model'
 import * as fx from '../src/daemon/attachment-fixtures'
+import { asst } from './fixtures'
+import { listImages, png as colored, terminal, upload as pasted } from './terminal-images-helpers'
 
 let dirs: Dirs
 let d: DaemonHandle
@@ -375,3 +377,50 @@ test('the composer\'s chip opens the full-screen viewer too, and the turn swipe 
   await expect(page.getByTestId('att-viewer')).toHaveCount(0)
 })
 
+
+// ---- image chips by touch (terminal-prompt-images 4.5)
+
+test('a tap on a chip opens that image full screen with no preview; a long press shows none; the touch area is 24 px and the line keeps its height', async ({ page }) => {
+  const p = new Pusher(d, SESSION)
+  const typed = 'current style [Image #1], new section [Image #2]'
+  await p.push([user('Start'), asst('Ready.')], { meta: META })
+  const a = await pasted(d, SESSION, colored(600, 400, [200, 70, 60])), b = await pasted(d, SESSION, colored(300, 500, [60, 90, 200]))
+  // turn 3 has the same text and no images: what the lines measure without chips
+  await p.append([user(typed), asst('Looked.'), user(typed), asst('Again.'), user('end'), asst('Done.')])
+  await listImages(page, () => ({ 2: [terminal(a, 1), terminal(b, 2)] }))
+  await page.goto(phoneUrl({ d } as any, SESSION, '#turn-2'))
+  await page.waitForFunction(() => !!(window as any).__list?.ctrl.started())
+  const t2 = page.locator('section.turn[data-n="2"]'), t3 = page.locator('section.turn[data-n="3"]')
+  const chips = t2.getByTestId('img-chip')
+  await expect(chips).toHaveCount(2)
+  await expect(t2.getByTestId('att-tile').nth(1).locator('img')).toBeVisible()
+  await page.waitForTimeout(500)
+  const lines = (s: typeof t2) => s.getByTestId('user-prompt').locator('.prompt-body').evaluate(e => e.getBoundingClientRect().height)
+  expect(await lines(t2)).toBe(await lines(t3))
+  for (const chip of await chips.all()) expect((await chip.evaluate(e => e.getClientRects()[0]!.height))).toBeGreaterThanOrEqual(24)
+  await shot(page, 'phone-chips.png')
+
+  const at = async () => { const r = (await chips.nth(1).boundingBox())!; return { x: r.x + r.width / 2, y: r.y + r.height / 2 } }
+  // long press: no preview, the same turn
+  const turn = await cur(page)
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...(await at()), id: 1 }] })
+  await page.waitForTimeout(900)
+  await expect(page.getByTestId('img-preview')).toHaveCount(0)
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  await page.waitForTimeout(400)
+  await expect(page.getByTestId('img-preview')).toHaveCount(0)
+  expect(await cur(page)).toBe(turn)
+  if (await page.getByTestId('att-viewer').count()) await page.getByTestId('att-viewer-close').tap()
+  await page.evaluate(() => getSelection()!.removeAllRanges())
+
+  await touchTap(page, await at())
+  await expect(page.getByTestId('att-viewer')).toHaveClass(/layout-phone/)
+  await expect(page.getByTestId('att-viewer-name')).toHaveText('Image #2')
+  await expect(page.getByTestId('att-viewer-count')).toHaveText('2 / 2')
+  await expect(page.getByTestId('img-preview')).toHaveCount(0)
+  await page.getByTestId('att-viewer-close').tap()
+  await expect(page.getByTestId('att-viewer')).toHaveCount(0)
+  await page.waitForTimeout(400)
+  await expect(page.getByTestId('img-preview')).toHaveCount(0)
+})

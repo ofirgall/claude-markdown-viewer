@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createEditResults, createLinks, createPusher, createThrottle, emptyAcked, hashMsg, mirror, planPush, withDraft, type MirrorCtx, type Msg, type PostResult, type PushBody } from './push'
+import { createEditResults, createLinks, createPusher, createThrottle, emptyAcked, hashMsg, mirror, planPush, withDraft, type Acked, type MirrorCtx, type Msg, type PostResult, type PushBody } from './push'
 
 const u = (text: string): Msg => ({ role: 'user', text, toolUses: [] })
 const a = (text: string, toolUses: Msg['toolUses'] = []): Msg => ({ role: 'assistant', text, toolUses })
@@ -418,5 +418,19 @@ describe('edit results of subagents (subagent-view D9)', () => {
     expect(results.count).toBe(1)
     results.clear()
     expect(results.bytes).toBe(0)
+  })
+})
+
+describe('the transcript path (terminal-prompt-images D2)', () => {
+  it('is sent once, again when it changes, and alone when only it changed', () => {
+    const plan = (acked: Acked, transcript?: string) => planPush(acked, { session: 's', messages: [u('hi')], transcript })
+    const first = plan(emptyAcked())
+    expect(first.body.transcript).toBeUndefined()
+    const found = plan(first.next, '/p/s.jsonl')
+    expect([found.empty, found.body.transcript]).toEqual([false, '/p/s.jsonl'])
+    const again = plan(found.next, '/p/s.jsonl')
+    expect([again.empty, again.body.transcript]).toEqual([true, undefined])
+    expect(plan(found.next).next.transcript).toBe('/p/s.jsonl')
+    expect(plan(found.next, '/q/s.jsonl').body.transcript).toBe('/q/s.jsonl')
   })
 })

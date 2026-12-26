@@ -139,6 +139,8 @@ const fake = {
   turnImage: false,
   /** the session's agent is gone: no composer (set before mount) */
   noAgent: false,
+  /** with `turnImage`: it is a terminal image, its marker in the prompt (terminal-prompt-images) */
+  turnMark: false,
   fetched: [] as string[],
   posts: [] as { path: string; body: string }[],
   streams: [] as { on: (t: string, d: string, id?: string) => void; onState: (s: string) => void; open: boolean }[],
@@ -217,14 +219,15 @@ const transport = {
     const t = /^t\/(\d+)/.exec(path)
     if (t) {
       const n = Number(t[1])
-      const atts = fake.turnImage && n === N ? { attachments: [{ id: TURN_IMAGE, name: 'photo.png', kind: 'image', mediaType: 'image/png', size: 1000 }] } : {}
+      const marked = fake.turnImage && fake.turnMark && n === N
+      const atts = fake.turnImage && n === N ? { attachments: [{ id: TURN_IMAGE, name: marked ? 'Image #1' : 'photo.png', kind: 'image', mediaType: 'image/png', size: 1000, ...(marked ? { mark: 1 } : {}) }] } : {}
       const agentCalls = fake.agents && n === N
         ? [{ kind: 'tools', calls: fake.agentList.map(a => ({ id: a.call, name: 'Agent', label: `Agent — ${a.description}`, status: 'done', inRef: AG_IN, outRef: AG_OUT, inBytes: 40, outBytes: 20, agent: a.id })) }]
         : []
       const edit = fake.review && n === N
         ? [{ kind: 'tools', calls: [{ id: 'ed1', name: 'Edit', label: `Edit — ${REVIEW_PATH}`, status: 'done', inRef: 'd'.repeat(40), outRef: 'e'.repeat(40), inBytes: 10, outBytes: 10, change: { ref: CHANGE_REF, add: 2, del: 1 } }] }]
         : []
-      return json({ n, rev: 1, sealed: true, prompt: `Prompt of turn ${n}`, failed: false, items: [{ kind: 'text', md: turnMd(n) }, ...edit, ...agentCalls], ...atts })
+      return json({ n, rev: 1, sealed: true, prompt: marked ? `Prompt of turn ${n} [Image #1]` : `Prompt of turn ${n}`, failed: false, items: [{ kind: 'text', md: turnMd(n) }, ...edit, ...agentCalls], ...atts })
     }
     const a = /^attachments\/([0-9a-f]{32})$/.exec(path)
     if (a) {

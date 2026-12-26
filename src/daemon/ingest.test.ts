@@ -5,7 +5,7 @@ import { describe, expect, test } from 'vitest'
 import { SessionStore } from './store'
 import type { IngestBody, IngestResult } from '../shared/model'
 import type { SessionMessage } from '../shared/messages'
-import { applyIngest, buildIndex, newState, type SessionState } from './ingest'
+import { applyIngest, buildIndex, newState, promptKey, withImages, type SessionState } from './ingest'
 import { asst, results, tool, user } from './test-fixtures'
 import { editCall, writeCall } from './changes-fixtures'
 import { extractStats } from './changes'
@@ -240,5 +240,124 @@ describe('4.2 agent pushes never change the session seq', () => {
     const next = await store.ingest({ session: 's', base, from: 6, messages: [asst('b2')] })
     expect(next).toMatchObject({ status: 200, seq: base + 1 })
     expect(next.status === 200 && next.changed.live).toBeTruthy()
+  })
+})
+
+describe('images on a turn\'s record (terminal-prompt-images D5)', () => {
+  const list = [{ id: 'a'.repeat(32), name: 'Image #1', kind: 'image' as const, mediaType: 'image/png', size: 9, mark: 1 }]
+  const first = [user('look [Image #1]'), asst('a')]
+  /** the state after `setImages` put `list` on turn 1, which was live */
+  function found() {
+    const s = newState('s')
+    push(s, 0, first)
+    s.pushSeq ??= s.seq
+    s.seq++
+    const r = s.records[0]!
+    Object.assign(r, { rev: s.seq, attachments: 1, images: { key: promptKey(s.live!.prompt), list } })
+    s.live = withImages({ ...s.live!, rev: s.seq }, list)
+    return s
+  }
+  const at = (s: SessionState, from: number, messages: SessionMessage[], extra: Partial<IngestBody> = {}) =>
+    applyIngest(s, { session: 's', base: s.pushSeq ?? s.seq, from, messages, ...extra })
+  const kept = (s: SessionState) => expect([s.records[0]!.attachments, s.records[0]!.images?.list]).toEqual([1, list])
+
+  test('growth keeps them on the live turn', () => {
+    const s = found()
+    at(s, 2, [asst('more')])
+    kept(s)
+    expect(s.live!.attachments).toEqual(list)
+  })
+
+  test('sealing by a new turn, with the turn growing in the same push, writes them', () => {
+    const s = found()
+    const o = at(s, 2, [asst('more'), user('next')])
+    kept(s)
+    expect(o.writes.sealed[0]!.turn.attachments).toEqual(list)
+  })
+
+  test('sealing by ended with unchanged content writes them', () => {
+    const s = found()
+    const o = at(s, 2, [], { ended: true })
+    expect(o.writes.sealed[0]!.turn.attachments).toEqual(list)
+  })
+
+  test('a full push that seals without changing the turn writes them (the equal-hash branch)', () => {
+    const s = found()
+    s.liveStart = 99 // no common prefix is skipped: turn 1 is rebuilt from the messages
+    const o = applyIngest(s, { session: 's', base: 0, from: 0, messages: [...first, user('next')] })
+    kept(s)
+    expect(o.writes.sealed[0]!.turn.attachments).toEqual(list)
+    expect(s.records[0]!.rev).toBe(2) // unchanged content keeps the rev
+  })
+
+  test('a full push that rebuilds the turn keeps them; an identical push too', () => {
+    const s = found()
+    const o = applyIngest(s, { session: 's', base: 0, from: 0, messages: [first[0]!, asst('rewritten'), user('next')] })
+    kept(s)
+    expect(o.writes.sealed[0]!.turn.attachments).toEqual(list)
+    const snap = JSON.stringify(s.records)
+    at(s, 2, [user('next')])
+    expect(JSON.stringify(s.records)).toBe(snap)
+  })
+
+  test('a changed prompt drops them', () => {
+    const s = found()
+    at(s, 0, [user('other [Image #2]'), asst('a')])
+    expect(s.records[0]!.images).toBeUndefined()
+    expect(s.records[0]!.attachments).toBeUndefined()
+    expect(s.live!.attachments).toBeUndefined()
+  })
+})
+
+describe('pushSeq (terminal-prompt-images D5)', () => {
+  const bump = () => {
+    const s = newState('s')
+    push(s, 0, convo)
+    s.seq++ // what setImages does
+    return s
+  }
+  const at = (s: SessionState, base: number, from: number, messages: SessionMessage[]) => applyIngest(s, { session: 's', base, from, messages })
+
+  test('every 200 sets it', () => {
+    const s = newState('s')
+    push(s, 0, convo)
+    expect([s.seq, s.pushSeq]).toEqual([1, 1])
+  })
+
+  test('the next push, on the seq the mod was answered, is accepted after the seq moved', () => {
+    const s = bump()
+    expect(at(s, 1, 6, [asst('more')]).result).toMatchObject({ status: 200, seq: 3 })
+    expect(s.pushSeq).toBe(3)
+  })
+
+  test('a duplicate answers the current seq, which is then the accepted base, and is persisted', () => {
+    const s = bump()
+    const o = at(s, 1, 6, [])
+    expect(o.result).toMatchObject({ status: 200, seq: 2 })
+    expect([s.pushSeq, o.writes.dirty]).toEqual([2, true])
+    expect(at(s, 1, 6, [asst('stale')]).result).toEqual({ status: 409, resync: true })
+    expect(at(s, 2, 6, [asst('more')]).result).toMatchObject({ status: 200, seq: 3 })
+  })
+
+  test('a stale base is still refused', () => {
+    const s = bump()
+    expect(at(s, 0, 6, [asst('x')]).result).toEqual({ status: 409, resync: true })
+    expect(at(s, 2, 6, [asst('x')]).result).toEqual({ status: 409, resync: true }) // the current seq was never answered
+  })
+
+  test('a state stored without pushSeq uses seq', () => {
+    const s = newState('s')
+    push(s, 0, convo)
+    delete s.pushSeq
+    expect(at(s, 1, 6, [asst('more')]).result).toMatchObject({ status: 200, seq: 2 })
+  })
+
+  test('agents keep comparing with their seq, also after it moved without a push', () => {
+    const s = newState('a1')
+    const agent = (base: number, from: number, messages: SessionMessage[]) => applyIngest(s, { session: 'a1', base, from, messages }, undefined, undefined, true)
+    agent(0, 0, [user('task'), asst('a')])
+    s.seq += 1 // applyAgentPush, for a change of info alone
+    expect(s.pushSeq).toBeUndefined()
+    expect(agent(2, 2, [asst('b')]).result).toMatchObject({ status: 200, seq: 3 })
   })
 })

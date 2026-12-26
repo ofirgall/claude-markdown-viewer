@@ -7,6 +7,7 @@
 // --sessions-dir D (env MDP_SESSIONS_DIR; default ~/.claude/markdown-preview/sessions),
 // --web-root D (env MDP_WEB_ROOT; default dist/web beside the script),
 // --docs-file F (env MDP_DOCS_FILE; default docs.json beside the run dir).
+// env MDP_PROJECTS_DIR: where transcripts are searched for terminal images; default <CLAUDE_CONFIG_DIR or ~/.claude>/projects.
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -19,6 +20,7 @@ import { registerRoutes } from './routes.ts'
 import { BridgeClient } from './bridge-client.ts'
 import { createDaemonLog } from './daemon-log.ts'
 import { BridgeBackend } from './bridge-backend.ts'
+import { defaultProjectsDir } from './transcript-images.ts'
 
 const self = fileURLToPath(import.meta.url)
 const here = path.dirname(self)
@@ -56,7 +58,7 @@ export async function main(argv: string[]): Promise<number> {
     const client = new BridgeClient({ log: line => { console.error(line); fileLog(line) } })
     const backend = new BridgeBackend(client)
     client.start()
-    const routes = registerRoutes(d, { store, prompt: backend, log: fileLog, webRoot: opt(argv, '--web-root') ?? process.env.MDP_WEB_ROOT, docsFile: opt(argv, '--docs-file') ?? process.env.MDP_DOCS_FILE })
+    const routes = registerRoutes(d, { store, prompt: backend, log: fileLog, webRoot: opt(argv, '--web-root') ?? process.env.MDP_WEB_ROOT, docsFile: opt(argv, '--docs-file') ?? process.env.MDP_DOCS_FILE, projectsDir: process.env.MDP_PROJECTS_DIR || defaultProjectsDir() })
     void d.closed.then(() => { routes.close(); backend.dispose(); client.close() })
     console.error(`mdp daemon ${version} on 127.0.0.1:${d.port}`)
     for (const s of ['SIGINT', 'SIGTERM'] as const) process.on(s, () => void d.close())

@@ -1,12 +1,12 @@
 // Pure ingest logic (design D3, D4): applies a push to a session's in-memory
 // state and says what to persist. No HTTP, no disk.
 import type {
-  Call, ChangeSummary, IndexTurn, IngestBody, IngestResult, SessionIndex, SessionMeta, SessionOptions, Turn, TurnText,
+  Attachment, Call, ChangeSummary, IndexTurn, IngestBody, IngestResult, SessionIndex, SessionMeta, SessionOptions, Turn, TurnText,
 } from '../shared/model.ts'
 import type { SessionMessage } from '../shared/messages.ts'
 import { analyzeTurn } from './text.ts'
 import { deriveFiles, EDIT_TOOLS } from './files.ts'
-import { buildTurn, hashMessage, oneLine, splitTurns, type AgentLookup, type MemoEntry } from './turns.ts'
+import { buildTurn, hashMessage, oneLine, sha1, splitTurns, type AgentLookup, type MemoEntry } from './turns.ts'
 import { attachmentLabel } from '../shared/attachment-block.ts'
 
 /** An index entry plus what ingest needs to recompute: not served to pages. */
@@ -19,11 +19,23 @@ export interface TurnRecord extends IndexTurn {
   agents?: string[]
   /** ids of its Agent, Task, Workflow and SendMessage calls and linked calls: a workflow agent's turn is found by matching its `call` here */
   agentCalls?: string[]
+  /** images found in the transcript for this prompt (terminal-prompt-images D5); `key` is `promptKey` of the prompt they belong to */
+  images?: { key: string; list: Attachment[] }
 }
+
+/** Images found for turn `n`, for `SessionStore.setImages`. */
+export interface ImageUpdate { n: number; key: string; list: Attachment[] }
+export const promptKey = (prompt: string) => sha1(prompt)
+/** The turn with the transcript's images after its own attachments. */
+export const withImages = (t: Turn, list: readonly Attachment[]): Turn => ({ ...t, attachments: [...(t.attachments ?? []), ...list] })
 
 export interface SessionState {
   id: string
   seq: number
+  /** the seq last answered to the mod, which its next `base` names: `setImages` moves `seq` without a push (terminal-prompt-images D5); absent: `seq` */
+  pushSeq?: number
+  /** the session's transcript file as the mod reported it, checked (terminal-prompt-images D2) */
+  transcript?: string
   version?: string
   meta?: SessionMeta
   options: SessionOptions
@@ -104,7 +116,7 @@ function indexSig(s: SessionState): string {
 /**
  * Apply one push. Mutates `state`; returns the result and what to persist.
  *
- * - `from` past the end, or `base !== seq` with `from !== 0`, or a `from` before
+ * - `from` past the end, or `base !== pushSeq` (an agent's: `seq`) with `from !== 0`, or a `from` before
  *   the last turn's first message (its raw messages are no longer kept) gives
  *   409 resync, unless the push is a duplicate (its messages already match what
  *   is applied at `from`), which is accepted whatever its base.
@@ -114,6 +126,7 @@ function indexSig(s: SessionState): string {
  *   rewritten sealed turn always gets a file name never used before).
  * - Idempotent: a push that changes nothing returns the current seq and an empty
  *   change summary and does not bump seq.
+ * - Images found in the transcript stay on their turn while its prompt stays (terminal-prompt-images D5).
  */
 export function applyIngest(s: SessionState, body: IngestBody, sessionsRoot?: string, agents?: AgentLookup, agentRun = false): Outcome {
   if (!Array.isArray(body.messages) || !Number.isInteger(body.from) || body.from < 0) {
@@ -125,10 +138,11 @@ export function applyIngest(s: SessionState, body: IngestBody, sessionsRoot?: st
   let from = body.from
   let messages = msgs
   let newHashes = hashes
+  const acked = agentRun ? s.seq : s.pushSeq ?? s.seq // agents have no `setImages`: their seq is what was answered
 
   const dup = from <= len && from + hashes.length === len && hashes.every((h, i) => s.hashes[from + i] === h)
   if (!dup) {
-    if (from > len || (body.base !== s.seq && from !== 0)) return resync()
+    if (from > len || (body.base !== acked && from !== 0)) return resync()
     if (from === 0) {
       let p = 0
       while (p < len && p < hashes.length && s.hashes[p] === hashes[p]) p++
@@ -171,6 +185,9 @@ export function applyIngest(s: SessionState, body: IngestBody, sessionsRoot?: st
       const n = firstN + i
       const b = buildTurn(n, g.messages, sessionsRoot === undefined ? undefined : { sessionsRoot, sid: s.id }, memo, agents, agentRun)
       const old = oldRecords[n - 1]
+      // `hash` stays that of the content built from messages, so pushes compare as before; the images are added to the turn after
+      const images = old?.images && old.images.key === promptKey(b.turn.prompt) ? old.images : undefined
+      if (images) b.turn = withImages(b.turn, images.list)
       if (old && old.hash === b.hash) {
         records.push({ ...old, start: g.start })
         built.set(n, b.turn)
@@ -186,6 +203,7 @@ export function applyIngest(s: SessionState, body: IngestBody, sessionsRoot?: st
         counts, items: b.turn.items.length, hash: b.hash, start: g.start, editPaths: b.editPaths,
         ...(b.turn.notice ? { agent: b.turn.notice.agent } : {}),
         ...(b.agents.length ? { agents: b.agents } : {}), ...(b.agentCalls.length ? { agentCalls: b.agentCalls } : {}),
+        ...(images ? { images } : {}),
       })
       built.set(n, b.turn)
       for (const [h, text] of b.blobs) if (!(oldLive?.n === n && known.has(h))) writes.blobs.set(h, text)
@@ -229,13 +247,22 @@ export function applyIngest(s: SessionState, body: IngestBody, sessionsRoot?: st
   const any = index || turns.length > 0 || !!liveChange
   writes.dirty = !dup || any
   if (!any) {
+    answered()
     return { result: { status: 200, seq: s.seq, changed: { index: false, turns: [] } }, writes }
   }
   s.seq = nextSeq
+  answered()
   const changed: ChangeSummary = { index, turns }
   if (liveChange) changed.live = liveChange
   if ([...changedN].some(n => built.has(n) && completedWorkspaceCall(built.get(n)!, oldLive))) changed.touched = true
   return { result: { status: 200, seq: s.seq, changed }, writes }
+
+  // every 200 sets pushSeq, also one that answers an unmoved seq (a duplicate after `setImages`); persisted when `base` moves
+  function answered() {
+    if (agentRun) return
+    if (acked !== s.seq) writes.dirty = true
+    s.pushSeq = s.seq
+  }
 
   function resync(): Outcome {
     return { result: { status: 409, resync: true }, writes: noWrites() }

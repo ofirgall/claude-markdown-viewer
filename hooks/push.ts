@@ -28,6 +28,8 @@ export interface PushBody {
   meta?: unknown
   options?: Record<string, unknown>
   version?: string
+  /** the session's transcript file, when new or changed (terminal-prompt-images D2) */
+  transcript?: string
   ended?: true
   /** the session's agents-bridge agent key (prompt-bridge D4) */
   agent?: string
@@ -44,6 +46,7 @@ export interface Acked {
   liveStart: number
   meta?: string
   options?: string
+  transcript?: string
   ended: boolean
 }
 
@@ -199,6 +202,7 @@ export interface PlanInput {
   messages: readonly Msg[]
   meta?: unknown
   options?: Record<string, unknown>
+  transcript?: string
   ended?: boolean
   /** resend everything (after a 409) */
   full?: boolean
@@ -233,6 +237,7 @@ export function planPush(acked: Acked, input: PlanInput): Plan {
   const options = input.options === undefined ? undefined : JSON.stringify(input.options)
   const sendMeta = meta !== undefined && meta !== acked.meta
   const sendOptions = options !== undefined && options !== acked.options
+  const sendTranscript = input.transcript !== undefined && input.transcript !== acked.transcript
   const seal = input.ended === true && (changed || !acked.ended)
 
   const body: PushBody = {
@@ -244,10 +249,11 @@ export function planPush(acked: Acked, input: PlanInput): Plan {
   if (sendMeta) body.meta = input.meta
   if (sendOptions) body.options = input.options
   if (input.version) body.version = input.version
+  if (sendTranscript) body.transcript = input.transcript
   if (seal) body.ended = true
 
   return {
-    empty: !changed && !sendMeta && !sendOptions && !seal,
+    empty: !changed && !sendMeta && !sendOptions && !sendTranscript && !seal,
     body,
     next: {
       seq: acked.seq,
@@ -255,6 +261,7 @@ export function planPush(acked: Acked, input: PlanInput): Plan {
       liveStart: liveStartOf(msgs),
       meta: sendMeta ? meta : acked.meta,
       options: sendOptions ? options : acked.options,
+      transcript: sendTranscript ? input.transcript : acked.transcript,
       ended: changed ? seal : acked.ended || seal,
     },
   }
@@ -267,6 +274,8 @@ export interface PusherDeps {
   /** fresh meta (the caller throttles); undefined when unknown */
   meta: (force: boolean) => Promise<unknown>
   options: () => Record<string, unknown>
+  /** the pushed session's transcript file, once found (asked after `meta`, which finds it) */
+  transcript?: (session: string) => string | undefined
   version: () => string
   /** the session's agent key, when it runs in a host pane */
   agent?: () => string | undefined
@@ -297,7 +306,7 @@ export function createPusher() {
     let reensured = false
     for (let attempt = 0; attempt < 4; attempt++) {
       const plan = planPush(acked, {
-        session, version: deps.version(), messages, meta, options: deps.options(), ended: wantEnded, full,
+        session, version: deps.version(), messages, meta, options: deps.options(), transcript: deps.transcript?.(session), ended: wantEnded, full,
       })
       if (plan.empty) return
       const agent = deps.agent?.()

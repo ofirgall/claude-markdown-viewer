@@ -1,15 +1,16 @@
 #!/usr/bin/env node
-import fs, { existsSync } from "node:fs";
-import path, { isAbsolute, join } from "node:path";
+import fs, { createReadStream, existsSync } from "node:fs";
+import path, { basename, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import http from "node:http";
 import crypto, { createHash, randomBytes } from "node:crypto";
 import net$1 from "node:net";
 import os, { homedir, tmpdir } from "node:os";
-import { access, chmod, mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import zlib, { gunzip, gzip as gzip$1 } from "node:zlib";
 import { promisify } from "node:util";
+import { Readable } from "node:stream";
 // src/daemon/http.ts
 /**
 * HTTP building blocks for the daemon. API for other modules:
@@ -281,7 +282,7 @@ async function acquire(server, sockPath) {
 // src/shared/ask-protocol.ts
 var PROTOCOL$1 = {
 	major: 1,
-	minor: 5
+	minor: 6
 };
 var ASK_KINDS = [
 	"question",
@@ -681,7 +682,7 @@ var FILE = /^([0-9a-f]{32})\.([a-z]+)$/;
 * `<sessionsRoot>/<sid>/attachments/<32 hex>.<ext>`; anything else (a look-alike, a block mid-text, a path outside the
 * session's directory) returns undefined and the prompt stays as written.
 */
-function parse$1(text, sessionsRoot, sid) {
+function parse$2(text, sessionsRoot, sid) {
 	const end = text.trimEnd();
 	if (!end.endsWith("</mdp-attachments>")) return void 0;
 	const at = end.lastIndexOf(BLOCK_OPEN);
@@ -2252,7 +2253,7 @@ function buildCall(t, r, blobs) {
 }
 /** A prompt split into its typed text and the attachments of a trailing, valid attachment block. */
 function splitPrompt(cleaned, scope) {
-	const b = scope && parse$1(cleaned, scope.sessionsRoot, scope.sid);
+	const b = scope && parse$2(cleaned, scope.sessionsRoot, scope.sid);
 	return b ? {
 		prompt: b.text,
 		attachments: b.attachments
@@ -2384,6 +2385,12 @@ function buildTurn(n, messages, scope, memo, agents, agentRun = false) {
 	};
 }
 // src/daemon/ingest.ts
+var promptKey = (prompt) => sha1(prompt);
+/** The turn with the transcript's images after its own attachments. */
+var withImages = (t, list) => ({
+	...t,
+	attachments: [...t.attachments ?? [], ...list]
+});
 /** Per session, in memory only (never persisted): what extracting each edit call's change gave (see buildTurn's ExtractMemo). */
 var memos = /* @__PURE__ */ new WeakMap();
 var newState = (id) => ({
@@ -2456,7 +2463,7 @@ function indexSig(s) {
 /**
 * Apply one push. Mutates `state`; returns the result and what to persist.
 *
-* - `from` past the end, or `base !== seq` with `from !== 0`, or a `from` before
+* - `from` past the end, or `base !== pushSeq` (an agent's: `seq`) with `from !== 0`, or a `from` before
 *   the last turn's first message (its raw messages are no longer kept) gives
 *   409 resync, unless the push is a duplicate (its messages already match what
 *   is applied at `from`), which is accepted whatever its base.
@@ -2466,6 +2473,7 @@ function indexSig(s) {
 *   rewritten sealed turn always gets a file name never used before).
 * - Idempotent: a push that changes nothing returns the current seq and an empty
 *   change summary and does not bump seq.
+* - Images found in the transcript stay on their turn while its prompt stays (terminal-prompt-images D5).
 */
 function applyIngest(s, body, sessionsRoot, agents, agentRun = false) {
 	if (!Array.isArray(body.messages) || !Number.isInteger(body.from) || body.from < 0) return {
@@ -2481,9 +2489,10 @@ function applyIngest(s, body, sessionsRoot, agents, agentRun = false) {
 	let from = body.from;
 	let messages = msgs;
 	let newHashes = hashes;
+	const acked = agentRun ? s.seq : s.pushSeq ?? s.seq;
 	const dup = from <= len && from + hashes.length === len && hashes.every((h, i) => s.hashes[from + i] === h);
 	if (!dup) {
-		if (from > len || body.base !== s.seq && from !== 0) return resync();
+		if (from > len || body.base !== acked && from !== 0) return resync();
 		if (from === 0) {
 			let p = 0;
 			while (p < len && p < hashes.length && s.hashes[p] === hashes[p]) p++;
@@ -2529,6 +2538,8 @@ function applyIngest(s, body, sessionsRoot, agents, agentRun = false) {
 				sid: s.id
 			}, memo, agents, agentRun);
 			const old = oldRecords[n - 1];
+			const images = old?.images && old.images.key === promptKey(b.turn.prompt) ? old.images : void 0;
+			if (images) b.turn = withImages(b.turn, images.list);
 			if (old && old.hash === b.hash) {
 				records.push({
 					...old,
@@ -2553,7 +2564,8 @@ function applyIngest(s, body, sessionsRoot, agents, agentRun = false) {
 				editPaths: b.editPaths,
 				...b.turn.notice ? { agent: b.turn.notice.agent } : {},
 				...b.agents.length ? { agents: b.agents } : {},
-				...b.agentCalls.length ? { agentCalls: b.agentCalls } : {}
+				...b.agentCalls.length ? { agentCalls: b.agentCalls } : {},
+				...images ? { images } : {}
 			});
 			built.set(n, b.turn);
 			for (const [h, text] of b.blobs) if (!(oldLive?.n === n && known.has(h))) writes.blobs.set(h, text);
@@ -2601,18 +2613,22 @@ function applyIngest(s, body, sessionsRoot, agents, agentRun = false) {
 	const turns = sealedNow.map((r) => r.n);
 	const any = index || turns.length > 0 || !!liveChange;
 	writes.dirty = !dup || any;
-	if (!any) return {
-		result: {
-			status: 200,
-			seq: s.seq,
-			changed: {
-				index: false,
-				turns: []
-			}
-		},
-		writes
-	};
+	if (!any) {
+		answered();
+		return {
+			result: {
+				status: 200,
+				seq: s.seq,
+				changed: {
+					index: false,
+					turns: []
+				}
+			},
+			writes
+		};
+	}
 	s.seq = nextSeq;
+	answered();
 	const changed = {
 		index,
 		turns
@@ -2627,6 +2643,11 @@ function applyIngest(s, body, sessionsRoot, agents, agentRun = false) {
 		},
 		writes
 	};
+	function answered() {
+		if (agentRun) return;
+		if (acked !== s.seq) writes.dirty = true;
+		s.pushSeq = s.seq;
+	}
 	function resync() {
 		return {
 			result: {
@@ -2654,6 +2675,163 @@ function fromItem(old, next) {
 	const k = Math.min(old.items.length, next.items.length);
 	for (let i = 0; i < k; i++) if (!same(old.items[i], next.items[i])) return i;
 	return k;
+}
+// src/daemon/transcript-images.ts
+var defaultProjectsDir = () => join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "projects");
+/** Whether `file` may be read as the session's transcript (D2): absolute, named `<sid>.jsonl`, and really a regular file of that name. */
+async function isTranscript(file, sid) {
+	const name = `${sid}.jsonl`;
+	if (!isAbsolute(file) || basename(file) !== name) return false;
+	try {
+		const real = await realpath(file);
+		return basename(real) === name && (await stat(real)).isFile();
+	} catch {
+		return false;
+	}
+}
+/** The session's transcript: the reported path while it passes the check, else `<projectsDir>/<any>/<sid>.jsonl`. No root: no search. */
+async function locateTranscript(sid, reported, projectsDir) {
+	if (reported && await isTranscript(reported, sid)) return reported;
+	if (!projectsDir) return void 0;
+	for (const d of await readdir(projectsDir).catch(() => [])) {
+		const file = join(projectsDir, d, `${sid}.jsonl`);
+		if (await isTranscript(file, sid)) return file;
+	}
+}
+var USER = Buffer.from("\"type\":\"user\"");
+var ASSISTANT = Buffer.from("\"type\":\"assistant\"");
+var TOOL_RESULT = Buffer.from("\"type\":\"tool_result\"");
+var MARKER$1 = /\[Image #(\d+)\]/g;
+/** The complete lines of a file with their byte offsets; a last line with no newline is included (it may be half written). */
+async function* lines(file) {
+	let parts = [];
+	let at = 0;
+	for await (const chunk of createReadStream(file)) {
+		let from = 0;
+		for (let nl = chunk.indexOf(10); nl >= 0; nl = chunk.indexOf(10, from)) {
+			parts.push(chunk.subarray(from, nl));
+			const line = parts.length === 1 ? parts[0] : Buffer.concat(parts);
+			yield {
+				at,
+				line
+			};
+			at += line.length + 1;
+			parts = [];
+			from = nl + 1;
+		}
+		if (from < chunk.length) parts.push(chunk.subarray(from));
+	}
+	if (parts.length) yield {
+		at,
+		line: Buffer.concat(parts)
+	};
+}
+var parse$1 = (line) => {
+	try {
+		return JSON.parse(line.toString("utf8"));
+	} catch {
+		return;
+	}
+};
+/** The images of one row's content, numbered by its `imagePasteIds` when there is one per image (D3). */
+function imagesOf(content, ids, at, len) {
+	const blocks = content.flatMap((b, i) => b?.type === "image" && b.source?.type === "base64" && typeof b.source.data === "string" ? [i] : []);
+	const numbered = Array.isArray(ids) && ids.length === blocks.length && ids.every((x) => Number.isInteger(x));
+	return blocks.map((block, i) => ({
+		at,
+		len,
+		block,
+		...numbered ? { mark: ids[i] } : {}
+	}));
+}
+/** Without paste ids the distinct markers of the text number the images, only when there are as many of them; else no image gets a number. */
+function number(row) {
+	if (!row.images.length || row.images.every((i) => i.mark !== void 0)) return;
+	const marks = [...new Set([...row.text.matchAll(MARKER$1)].map((m) => Number(m[1])))];
+	row.images = row.images.map(({ mark: _, ...i }, k) => marks.length === row.images.length ? {
+		...i,
+		mark: marks[k]
+	} : i);
+}
+/** Every main-conversation prompt of the transcript, in file order. `log` gets one line, without the path, when it cannot be read. */
+async function readPrompts(file, log = () => {}) {
+	const found = [];
+	let cur;
+	const settle = () => {
+		if (cur) cur.row.settled = true;
+		cur = void 0;
+	};
+	try {
+		for await (const { at, line } of lines(file)) {
+			if (!line.includes(USER)) {
+				if (cur && line.includes(ASSISTANT)) {
+					const r = parse$1(line);
+					if (r?.type === "assistant" && !r.isSidechain) settle();
+				}
+				continue;
+			}
+			if (line.includes(TOOL_RESULT)) continue;
+			const r = parse$1(line);
+			if (r?.type !== "user" || r.isSidechain) continue;
+			const c = r.message?.content;
+			const blocks = Array.isArray(c) ? c : [];
+			if (r.isMeta) {
+				if (cur && r.promptId !== void 0 && r.promptId === cur.promptId && !r.sourceToolUseID) cur.row.images.push(...imagesOf(blocks, r.imagePasteIds, at, line.length));
+				continue;
+			}
+			const texts = typeof c === "string" ? [c] : blocks.flatMap((b) => b?.type === "text" && typeof b.text === "string" ? [b.text] : []);
+			const text = clean(texts.join("\n"));
+			settle();
+			if (!text) continue;
+			const alt = texts.length > 1 ? clean(texts.join("")) : text;
+			cur = {
+				row: {
+					text,
+					...alt !== text ? { alt } : {},
+					images: imagesOf(blocks, r.imagePasteIds, at, line.length),
+					settled: false
+				},
+				promptId: r.promptId
+			};
+			found.push(cur);
+		}
+	} catch (e) {
+		log(`transcript read failed: ${e.code ?? "error"}`);
+		return [];
+	}
+	for (const f of found) number(f.row);
+	return found.map((f) => f.row);
+}
+/** The bytes of a found image; undefined when the file no longer holds it there. */
+async function readImage(file, ref) {
+	const fh = await open(file, "r").catch(() => void 0);
+	if (!fh) return void 0;
+	try {
+		const buf = Buffer.alloc(ref.len);
+		const { bytesRead } = await fh.read(buf, 0, ref.len, ref.at);
+		const data = bytesRead === ref.len ? parse$1(buf)?.message?.content?.[ref.block]?.source?.data : void 0;
+		return typeof data === "string" ? Buffer.from(data, "base64") : void 0;
+	} finally {
+		await fh.close();
+	}
+}
+/** The stored index line of a text: the cheap first filter of the match (D4). */
+var indexLine = (text) => oneLine$1(text, 400);
+/**
+* Which row is which turn's (D4): equal cleaned text, paired from the end (compaction drops old turns, and a rewound attempt comes
+* before the one that replaced it). `turns` are in order and hold every turn of the texts in question. A text with fewer rows than
+* turns is left unpaired: the newest row is probably not written yet, and pairing from the end would give its turn an older image.
+*/
+function matchRows(turns, rows) {
+	const byText = /* @__PURE__ */ new Map();
+	for (const t of turns) if (t.prompt) byText.set(t.prompt, [...byText.get(t.prompt) ?? [], t.n]);
+	const out = /* @__PURE__ */ new Map();
+	for (const [text, ns] of byText) {
+		const same = rows.filter((r) => r.text === text || r.alt === text);
+		if (same.length < ns.length) continue;
+		ns.forEach((n, i) => out.set(n, same[same.length - ns.length + i]));
+	}
+	return out;
 }
 // src/daemon/agents.ts
 /** Agent ids the daemon accepts (D5): a teammate's address (`name@session-…`) has an `@`. */
@@ -2981,7 +3159,12 @@ var SessionStore = class {
 		const run = l.queue.then(async () => {
 			const table = await this.table(l);
 			const files = JSON.stringify(this.filesOf(l, table));
+			const reported = typeof body.transcript === "string" && body.transcript !== l.state.transcript && await isTranscript(body.transcript, body.session);
 			const { result, writes } = applyIngest(l.state, body, this.root, lookupOf(table));
+			if (reported && result.status === 200) {
+				l.state.transcript = body.transcript;
+				writes.dirty = true;
+			}
 			if (result.status === 200 && !result.changed.index && JSON.stringify(this.filesOf(l, table)) !== files) result.changed.index = true;
 			if (writes.dirty) await this.persist(l, writes, table);
 			return result;
@@ -3034,6 +3217,76 @@ var SessionStore = class {
 		});
 		l.queue = run.catch(() => {});
 		return run;
+	}
+	/**
+	* Put images found in the transcript on their turns (terminal-prompt-images D5), queued with the session's writes: one seq bump, a new
+	* rev for each changed turn (a sealed turn is immutable per rev), persisted. A turn whose prompt changed or that has images is skipped.
+	*/
+	async setImages(id, updates) {
+		const l = await this.get(id);
+		if (!l) return void 0;
+		const run = l.queue.then(async () => {
+			const table = await this.table(l);
+			const s = l.state;
+			const todo = [];
+			for (const u of updates) {
+				const rec = s.records[u.n - 1];
+				if (!rec || rec.images || !u.list.length) continue;
+				const turn = rec.sealed ? await this.sealedTurn(id, u.n, rec.rev) : s.live;
+				if (turn && turn.n === u.n && promptKey(turn.prompt) === u.key) todo.push({
+					rec,
+					turn,
+					u
+				});
+			}
+			if (!todo.length) return void 0;
+			s.pushSeq ??= s.seq;
+			s.seq++;
+			const writes = {
+				dirty: true,
+				blobs: /* @__PURE__ */ new Map(),
+				snaps: /* @__PURE__ */ new Map(),
+				sealed: []
+			};
+			for (const { rec, turn, u } of todo) {
+				const next = withImages({
+					...turn,
+					rev: s.seq
+				}, u.list);
+				rec.rev = s.seq;
+				rec.images = {
+					key: u.key,
+					list: u.list
+				};
+				rec.attachments = next.attachments.length;
+				rec.prompt = oneLine$1(next.prompt || attachmentLabel(next.attachments), 400);
+				if (rec.sealed) writes.sealed.push({
+					turn: next,
+					text: analyzeTurn(next).text
+				});
+				else s.live = next;
+			}
+			await this.persist(l, writes, table);
+			return {
+				seq: s.seq,
+				turns: todo.map((t) => t.u.n)
+			};
+		});
+		l.queue = run.catch(() => {});
+		return run;
+	}
+	async records(id) {
+		const l = await this.get(id);
+		return l ? l.state.records.map((r) => ({
+			n: r.n,
+			rev: r.rev,
+			sealed: r.sealed,
+			line: r.prompt,
+			images: !!r.images
+		})) : [];
+	}
+	async transcriptOf(id) {
+		return (await this.get(id))?.state.transcript;
 	}
 	async index(id) {
 		const l = await this.get(id);
@@ -8203,6 +8456,197 @@ var WordCatalog = class {
 		return words;
 	}
 };
+// src/daemon/image-lookup.ts
+/** waits before each try after a push: at once, then 250 ms, 1 s, 3 s and 10 s */
+var LOOKUP_DELAYS = [
+	0,
+	250,
+	1e3,
+	3e3,
+	1e4
+];
+/** reads at a time across sessions (one per session) */
+var READS = 2;
+var MARKER = /\[Image #\d+\]/;
+/** Store the images of one prompt row as attachments, sent now (D7); one that the attachment rules refuse is left out. */
+async function storeImages(attachments, sid, file, images, log) {
+	const out = [];
+	for (const ref of images) {
+		const bytes = await readImage(file, ref);
+		if (!bytes) continue;
+		const s = sniff(bytes);
+		if (!s.ok || s.kind !== "image") {
+			log(`terminal-images session=${sid}: image left out: not an image`);
+			continue;
+		}
+		const name = ref.mark === void 0 ? "Image" : `Image #${ref.mark}`;
+		try {
+			const r = await attachments.put(sid, `${name}.${s.ext}`, Readable.from([bytes]));
+			out.push({
+				id: r.id,
+				name,
+				kind: r.kind,
+				mediaType: r.mediaType,
+				size: r.size,
+				...ref.mark === void 0 ? {} : { mark: ref.mark }
+			});
+		} catch (e) {
+			log(`terminal-images session=${sid}: image left out: ${e instanceof AttachmentError ? e.reason ?? e.code : e.code ?? "error"}`);
+		}
+	}
+	if (out.length) await attachments.markSent(sid, out.map((a) => a.id));
+	return out;
+}
+function createImageLookup(d) {
+	const delays = d.delays ?? LOOKUP_DELAYS;
+	const read = d.read ?? readPrompts;
+	const jobs = /* @__PURE__ */ new Map();
+	let closed = false;
+	let reading = 0;
+	const waiting = [];
+	const jobOf = (sid) => {
+		let j = jobs.get(sid);
+		if (!j) jobs.set(sid, j = {
+			want: /* @__PURE__ */ new Map(),
+			settled: /* @__PURE__ */ new Set(),
+			gaveUp: /* @__PURE__ */ new Set(),
+			swept: false,
+			sweep: false,
+			running: false
+		});
+		return j;
+	};
+	const fail = (sid) => (e) => d.log(`terminal-images session=${sid}: lookup failed: ${e.code ?? e.name}`);
+	const promptOf = async (sid, r) => (r.sealed ? await d.store.peekTurn(sid, r.n, r.rev) : await d.store.turn(sid, r.n))?.prompt ?? "";
+	function pump(sid) {
+		const j = jobOf(sid);
+		if (closed || j.running) return;
+		clearTimeout(j.timer);
+		j.timer = void 0;
+		const next = j.sweep ? 0 : Math.min(...[...j.want.values()].map((w) => w.due));
+		if (next === 1e400) return;
+		const wait = next - Date.now();
+		if (wait > 0) {
+			j.timer = setTimeout(() => pump(sid), wait);
+			j.timer.unref();
+			return;
+		}
+		j.running = true;
+		(async () => {
+			while (reading >= READS) await new Promise((r) => waiting.push(r));
+			reading++;
+			try {
+				if (!closed) await pass(sid, j);
+			} finally {
+				reading--;
+				waiting.shift()?.();
+			}
+		})().catch((e) => {
+			fail(sid)(e);
+			j.want.clear();
+			j.sweep = false;
+		}).finally(() => {
+			j.running = false;
+			pump(sid);
+		});
+	}
+	/** One read of the transcript, for everything wanted now. */
+	async function pass(sid, j) {
+		const sweep = j.sweep;
+		j.sweep = false;
+		const now = Date.now();
+		const due = new Map([...j.want].filter(([, w]) => w.due <= now));
+		const file = await locateTranscript(sid, await d.store.transcriptOf(sid), d.projectsDir);
+		const rows = file ? await read(file, d.log) : [];
+		const records = await d.store.records(sid);
+		const targets = new Set(due.keys());
+		if (sweep) {
+			for (const r of records) if (!r.images) targets.add(r.n);
+		}
+		const inFile = new Set(rows.flatMap((r) => [indexLine(r.text), ...r.alt ? [indexLine(r.alt)] : []]));
+		const lines = new Set([...targets].map((n) => records[n - 1]?.line).filter((l) => l !== void 0 && inFile.has(l)));
+		const turns = [];
+		for (const r of records) if (lines.has(r.line)) turns.push({
+			n: r.n,
+			prompt: await promptOf(sid, r)
+		});
+		const matched = matchRows(turns, rows);
+		const updates = [];
+		const done = /* @__PURE__ */ new Set();
+		for (const n of targets) {
+			const row = matched.get(n);
+			if (!row || records[n - 1]?.images !== false || !(row.images.length || row.settled)) continue;
+			const key = promptKey(turns.find((t) => t.n === n).prompt);
+			if (due.has(n) && due.get(n).key !== key) continue;
+			const list = row.images.length ? await storeImages(d.attachments, sid, file, row.images, d.log) : [];
+			if (list.length) updates.push({
+				n,
+				key,
+				list
+			});
+			else j.settled.add(`${n}:${key}`);
+			done.add(n);
+		}
+		for (const [n, w] of due) {
+			if (j.want.get(n) !== w) continue;
+			if (done.has(n) || records[n - 1]?.images !== false) j.want.delete(n);
+			else if (++w.attempt >= delays.length) {
+				j.want.delete(n);
+				j.gaveUp.add(`${n}:${w.key}`);
+			} else w.due = Date.now() + delays[w.attempt];
+		}
+		if (updates.length && !closed) await d.apply(sid, updates);
+	}
+	async function changedTurns(sid, changed) {
+		const ns = /* @__PURE__ */ new Set([...changed.turns, ...changed.live ? [changed.live.n] : []]);
+		if (!ns.size) return;
+		const records = await d.store.records(sid);
+		const j = jobOf(sid);
+		for (const n of ns) {
+			const r = records[n - 1];
+			if (!r || r.images) continue;
+			const prompt = await promptOf(sid, r);
+			if (!MARKER.test(prompt)) continue;
+			const key = promptKey(prompt), id = `${n}:${key}`;
+			if (j.settled.has(id)) continue;
+			const sealing = changed.turns.includes(n);
+			const w = j.want.get(n);
+			if (w?.key === key) {
+				if (sealing) j.want.set(n, {
+					key,
+					attempt: Math.max(0, w.attempt - 1),
+					due: Date.now()
+				});
+				continue;
+			}
+			const gaveUp = j.gaveUp.has(id);
+			if (gaveUp && !sealing) continue;
+			j.want.set(n, {
+				key,
+				attempt: gaveUp ? delays.length - 1 : 0,
+				due: Date.now()
+			});
+		}
+		pump(sid);
+	}
+	return {
+		/** after a push: look for the images of the turns it changed */
+		afterPush(sid, changed) {
+			changedTurns(sid, changed).catch(fail(sid));
+		},
+		/** a page asked for the session: once per daemon run, look for every turn without images */
+		open(sid) {
+			const j = jobOf(sid);
+			if (j.swept) return;
+			j.swept = j.sweep = true;
+			pump(sid);
+		},
+		close() {
+			closed = true;
+			for (const j of jobs.values()) clearTimeout(j.timer);
+		}
+	};
+}
 // src/daemon/routes.ts
 var BLOB_LIMIT = 1e6;
 var here$1 = path.dirname(fileURLToPath(import.meta.url));
@@ -8363,6 +8807,7 @@ function registerRoutes(d, o) {
 		chains.set(id, run.catch(() => {}));
 		const r = await run;
 		send(res, r.status, r);
+		if (r.status === 200) lookup.afterPush(id, r.changed);
 	});
 	async function livened(id) {
 		if (!hub.clients(id)) return;
@@ -8618,6 +9063,24 @@ function registerRoutes(d, o) {
 	sweep();
 	const sweepTimer = setInterval(sweep, o.attachments?.sweepMs ?? 216e5);
 	sweepTimer.unref();
+	const lookup = createImageLookup({
+		...o.imageLookup,
+		store,
+		attachments,
+		projectsDir: o.projectsDir,
+		log: plog,
+		apply(id, updates) {
+			const run = (chains.get(id) ?? Promise.resolve()).then(async () => {
+				const r = await store.setImages(id, updates);
+				if (r) await emitChanges(id, r.seq, {
+					index: true,
+					turns: r.turns
+				});
+			});
+			chains.set(id, run.catch(() => {}));
+			return run;
+		}
+	});
 	d.tcp.post(new RegExp(`^/api/s/${SID}/attachments$`), async (ctx) => {
 		if (!guard(ctx, true)) return;
 		const id = ctx.match[1];
@@ -8773,6 +9236,7 @@ function registerRoutes(d, o) {
 			cache: "no-cache",
 			etag: `"${tag}"`
 		});
+		lookup.open(match[1]);
 	});
 	d.tcp.get(new RegExp(`^/api/s/${SID}/status$`), async ({ res, match }) => {
 		const id = match[1];
@@ -8968,6 +9432,7 @@ function registerRoutes(d, o) {
 			});
 		},
 		close() {
+			lookup.close();
 			for (const h of hintAt.values()) clearTimeout(h.timer);
 			clearInterval(timer);
 			clearInterval(fileTimer);
@@ -9445,7 +9910,8 @@ async function main(argv) {
 			prompt: backend,
 			log: fileLog,
 			webRoot: opt(argv, "--web-root") ?? process.env.MDP_WEB_ROOT,
-			docsFile: opt(argv, "--docs-file") ?? process.env.MDP_DOCS_FILE
+			docsFile: opt(argv, "--docs-file") ?? process.env.MDP_DOCS_FILE,
+			projectsDir: process.env.MDP_PROJECTS_DIR || defaultProjectsDir()
 		});
 		d.closed.then(() => {
 			routes.close();

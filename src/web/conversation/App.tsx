@@ -17,6 +17,7 @@ import { ReviewPhone } from './review/phone/ReviewPhone'
 import { AskLayer } from './asks/AskLayer'
 import { StatusStrip } from './status/StatusStrip'
 import { AttachmentViewer } from './attachments/Viewer'
+import { ImagePreview } from './attachments/ImagePreview'
 import { DropTarget } from './attachments/DropTarget'
 import { resetMedia } from './attachments/media'
 import { closeSearch } from './search/state'
@@ -58,6 +59,8 @@ export function App(p: { session: Session }) {
   createEffect(() => { if (phone() && (openFile() || reviewOpen())) setAgentsListOpen(false) })
   return (
     <>
+      {/* first: its Esc listener goes in ahead of the others (terminal-prompt-images D10) */}
+      <ImagePreview />
       <Show when={phone()} fallback={<Header session={p.session} />}><PhoneHeader session={p.session} /></Show>
       <TurnsPanel session={p.session} />
       <Show when={phone() && (turnsOpen() || filesPinned() || (agentsListOpen() && p.session.agents.on()))}>

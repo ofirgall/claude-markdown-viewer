@@ -31,7 +31,10 @@ import type { AgentCounts, AgentIndex, AgentSummary, EditedFile, IngestBody, Ing
 import type { AgentPushBody, AgentPushResult, SessionMessage } from '../shared/messages.ts'
 import { analyzeTurn } from './text.ts'
 import { readEditedMarkdown } from './files.ts'
-import { applyIngest, buildIndex, newState, type AgentEdits, type SessionState, type Writes } from './ingest.ts'
+import { applyIngest, buildIndex, newState, promptKey, withImages, type AgentEdits, type ImageUpdate, type SessionState, type TurnRecord, type Writes } from './ingest.ts'
+import { attachmentLabel } from '../shared/attachment-block.ts'
+import { oneLine } from './turns.ts'
+import { isTranscript } from './transcript-images.ts'
 import {
   AGENTS_LIST_MAX, agentIndex, applyAgentPush, countAgents, isAgentId, lookupOf, summaries, summarize, turnResolver,
   type AgentInfo, type AgentRec, type AgentTable,
@@ -64,6 +67,9 @@ interface Loaded {
   /** the session's agents, read from disk on first use (D5) */
   agents?: Promise<AgentTable>
 }
+
+/** What an image lookup needs of a turn's record (terminal-prompt-images D6). */
+export interface TurnLine { n: number; rev: number; sealed: boolean; /** the index line of the prompt */ line: string; images: boolean }
 
 /** What an agent push did, for the routes: the answer, the summary after it and what pages must be told. */
 export interface AgentIngest {
@@ -152,7 +158,9 @@ export class SessionStore {
       // the session's agents are loaded before the push is applied: notice turns are recognized against them (D12)
       const table = await this.table(l)
       const files = JSON.stringify(this.filesOf(l, table))
+      const reported = typeof body.transcript === 'string' && body.transcript !== l.state.transcript && await isTranscript(body.transcript, body.session)
       const { result, writes } = applyIngest(l.state, body, this.root, lookupOf(table))
+      if (reported && result.status === 200) { l.state.transcript = body.transcript; writes.dirty = true }
       // a link to an agent can move that agent's edits to another turn: `index.files` changes with no change of the main index's own
       if (result.status === 200 && !result.changed.index && JSON.stringify(this.filesOf(l, table)) !== files) result.changed.index = true
       if (writes.dirty) await this.persist(l, writes, table)
@@ -195,6 +203,52 @@ export class SessionStore {
     })
     l.queue = run.catch(() => {})
     return run
+  }
+
+  /**
+   * Put images found in the transcript on their turns (terminal-prompt-images D5), queued with the session's writes: one seq bump, a new
+   * rev for each changed turn (a sealed turn is immutable per rev), persisted. A turn whose prompt changed or that has images is skipped.
+   */
+  async setImages(id: string, updates: readonly ImageUpdate[]): Promise<{ seq: number; turns: number[] } | undefined> {
+    const l = await this.get(id)
+    if (!l) return undefined
+    const run = l.queue.then(async () => {
+      const table = await this.table(l)
+      const s = l.state
+      const todo: { rec: TurnRecord; turn: Turn; u: ImageUpdate }[] = []
+      for (const u of updates) {
+        const rec = s.records[u.n - 1]
+        if (!rec || rec.images || !u.list.length) continue
+        const turn = rec.sealed ? await this.sealedTurn(id, u.n, rec.rev) : s.live
+        if (turn && turn.n === u.n && promptKey(turn.prompt) === u.key) todo.push({ rec, turn, u })
+      }
+      if (!todo.length) return undefined
+      s.pushSeq ??= s.seq // the mod still holds this one: its next push must not be refused
+      s.seq++
+      const writes: Writes = { dirty: true, blobs: new Map(), snaps: new Map(), sealed: [] }
+      for (const { rec, turn, u } of todo) {
+        const next = withImages({ ...turn, rev: s.seq }, u.list)
+        rec.rev = s.seq
+        rec.images = { key: u.key, list: u.list }
+        rec.attachments = next.attachments!.length
+        rec.prompt = oneLine(next.prompt || attachmentLabel(next.attachments!), 400)
+        if (rec.sealed) writes.sealed.push({ turn: next, text: analyzeTurn(next).text })
+        else s.live = next
+      }
+      await this.persist(l, writes, table)
+      return { seq: s.seq, turns: todo.map(t => t.u.n) }
+    })
+    l.queue = run.catch(() => {})
+    return run
+  }
+
+  async records(id: string): Promise<TurnLine[]> {
+    const l = await this.get(id)
+    return l ? l.state.records.map(r => ({ n: r.n, rev: r.rev, sealed: r.sealed, line: r.prompt, images: !!r.images })) : []
+  }
+
+  async transcriptOf(id: string): Promise<string | undefined> {
+    return (await this.get(id))?.state.transcript
   }
 
   async index(id: string): Promise<SessionIndex | undefined> {

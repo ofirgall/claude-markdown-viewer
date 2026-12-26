@@ -5,6 +5,7 @@ import { Md } from './Md'
 import { ToolGroup } from './ToolCalls'
 import { PromptAttachments } from './attachments/PromptAttachments'
 import { PaperclipGlyph } from './attachments/glyphs'
+import { useImageChips } from './attachments/useImageChips'
 import { TurnChanges } from './review/TurnChanges'
 import { canReview } from './review/state'
 import type { InlineCtx } from './review/InlineDiff'
@@ -37,7 +38,7 @@ export function fourthLineBottom(box: HTMLElement): number | null {
  */
 export function PromptBox(p: {
   key: string; md: string | undefined; fallback?: string; class: string; classList?: Record<string, boolean>; testid?: string
-  onSettled?: () => void; children?: JSX.Element
+  onSettled?: () => void; children?: JSX.Element; bodyRef?: (el: HTMLElement) => void
 }) {
   const [cut, setCut] = createSignal<number | null>(null)
   const [open, setOpen] = createSignal(openPrompts.has(p.key))
@@ -66,7 +67,7 @@ export function PromptBox(p: {
   }
   return (
     <div class={p.class} classList={{ collapsed: cut() !== null && !open(), expandable: cut() !== null, ...p.classList }} data-testid={p.testid}>
-      <div ref={box} class="prompt-body" style={{ '--prompt-cut': cut() === null ? undefined : `${cut()}px` }}>
+      <div ref={el => { box = el; p.bodyRef?.(el) }} class="prompt-body" style={{ '--prompt-cut': cut() === null ? undefined : `${cut()}px` }}>
         <Show when={p.md !== undefined} fallback={<div class="prompt-text">{p.fallback}</div>}>
           <Md class="prompt-text" text={p.md!} onSettled={settled} />
         </Show>
@@ -80,10 +81,12 @@ export function PromptBox(p: {
 }
 
 function UserPrompt(p: { n: number; entry: IndexTurn; turn: Turn | undefined; onSettled: () => void }) {
+  // the main conversation's prompts only: `[Image #N]` with a listed image is a chip (terminal-prompt-images D9)
+  const chips = useImageChips(() => p.turn?.attachments)
   return (
     <PromptBox key={`t:${p.n}`} md={p.turn?.prompt} fallback={p.entry.prompt} class="user-prompt" classList={{ 'no-text': !!p.turn?.attachments && !p.turn.prompt }}
-      testid="user-prompt" onSettled={p.onSettled}>
-      <Show when={p.turn?.attachments}>{a => <PromptAttachments attachments={a()} />}</Show>
+      testid="user-prompt" bodyRef={chips.ref} onSettled={() => { chips.pass(); p.onSettled() }}>
+      <Show when={p.turn?.attachments}>{a => <PromptAttachments attachments={a()} marked={chips.marked()} />}</Show>
     </PromptBox>
   )
 }

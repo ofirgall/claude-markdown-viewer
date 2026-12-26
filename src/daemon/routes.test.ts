@@ -107,7 +107,7 @@ describe('4.1 pages, assets and headers', () => {
     await push({ session: 's1', messages: convo })
     const r = await get('/api/s/s1/index')
     expect(r.status).toBe(200)
-    expect(JSON.parse(r.body).protocol).toEqual({ major: 1, minor: 5 })
+    expect(JSON.parse(r.body).protocol).toEqual({ major: 1, minor: 6 })
   })
 
   it('index carries agents: { total: 0, running: 0 } for a session without agents (subagent-view D11)', async () => {

@@ -35,6 +35,8 @@ export interface Attachment {
   kind: 'image' | 'pdf' | 'text'
   mediaType: string
   size: number
+  /** the N of the `[Image #N]` marker in the prompt this image was pasted as in the terminal (terminal-prompt-images D3, D7); absent when unknown and on files attached from the page */
+  mark?: number
 }
 
 export type Item = { kind: 'text'; md: string } | { kind: 'tools'; calls: Call[] }
@@ -214,6 +216,8 @@ export interface IngestBody {
   options?: SessionOptions
   /** plugin version */
   version?: string
+  /** absolute path of the session's Claude Code transcript file, sent when new or changed; the daemon checks it before reading (terminal-prompt-images D2) */
+  transcript?: string
   /** the live turn is complete: seal it */
   ended?: boolean
   /** the session's agents-bridge agent key (`app:<id>[@scope]`, `herdr:<id>[@scope]`), when it runs in a host pane (prompt-bridge D4) */

@@ -21,6 +21,7 @@ import type { Transport } from '../data/transport'
 import { isPhone } from '../layout'
 import { appRoot, setOverlayOpen } from '../ui'
 import { CloseGlyph, DownloadGlyph, NextGlyph, PdfGlyph, PrevGlyph } from './glyphs'
+import { closePreview, focusQuietly } from './ImagePreview'
 import { getMedia, peekMedia, type Media } from './media'
 import { FIT, installGestures, type View as Zoom } from './gestures'
 import { fileSize } from './names'
@@ -40,6 +41,8 @@ const [view, setView] = createSignal<View | null>(null)
 let transportRef: Transport | undefined
 let opener: HTMLElement | null = null
 let openerKey = ''
+/** finds the opener again when the page rendered it anew (a chip, by its place) */
+let openerAgain: (() => HTMLElement | null) | undefined
 let scrollAt = 0
 
 export const viewerOpen = (): boolean => view() !== null
@@ -56,22 +59,26 @@ const PDF_URL_LIFE = 60_000
 /**
  * Open an attachment the way its kind wants (see the top of this file). `items` are the images to step through (the
  * prompt's or the composer's); `opener` gets the focus back on close. Answers `missing` when the daemon no longer has it
- * (the caller marks it unavailable); rejects on other failures.
+ * (the caller marks it unavailable); rejects on other failures. `back` finds the opener again if it was replaced.
  */
-export async function openAttachment(o: { item: ViewerItem; items?: ViewerItem[]; opener?: HTMLElement | null; transport: Transport }): Promise<'ok' | 'missing'> {
+export async function openAttachment(o: { item: ViewerItem; items?: ViewerItem[]; opener?: HTMLElement | null; back?: () => HTMLElement | null; transport: Transport }): Promise<'ok' | 'missing'> {
   transportRef = o.transport
   const { item } = o
+  closePreview()
   if (item.kind === 'pdf') return isPhone() ? openPdfPhone(item, o.opener) : openPdf(item)
   if (!view()) {
     opener = o.opener ?? (document.activeElement as HTMLElement | null)
     openerKey = item.id ?? ''
+    openerAgain = o.back
     scrollAt = window.scrollY
   }
   if (item.kind === 'text') {
     setView({ mode: 'text', item })
   } else {
     const items = o.items?.length ? o.items : [item]
-    const index = Math.max(0, items.findIndex(i => i === item || (!!item.id && i.id === item.id)))
+    // by position first: two images of a prompt may be the same bytes, and so the same id (terminal-prompt-images D7)
+    const same = items.indexOf(item)
+    const index = same >= 0 ? same : Math.max(0, items.findIndex(i => !!item.id && i.id === item.id))
     setView({ mode: 'image', items, index })
   }
   setOverlayOpen(true)
@@ -127,7 +134,7 @@ async function openPdfPhone(item: ViewerItem, from?: HTMLElement | null): Promis
   }
   const r = await sharePdf(item, blob)
   if (r === 'shared') return 'ok'
-  if (!view()) { opener = from ?? (document.activeElement as HTMLElement | null); openerKey = item.id ?? ''; scrollAt = window.scrollY }
+  if (!view()) { opener = from ?? (document.activeElement as HTMLElement | null); openerKey = item.id ?? ''; openerAgain = undefined; scrollAt = window.scrollY }
   setView({ mode: 'pdf', item, blob })
   setOverlayOpen(true)
   return 'ok'
@@ -139,9 +146,11 @@ export function closeViewer(): void {
   setOverlayOpen(false)
   if (Math.abs(window.scrollY - scrollAt) > 1) window.scrollTo({ top: scrollAt, behavior: 'instant' })
   let back = opener
+  if (!back?.isConnected) back = openerAgain?.() ?? back
+  openerAgain = undefined
   if (!back?.isConnected && openerKey) back = appRoot().querySelector<HTMLElement>(`[data-att-id="${openerKey}"]`)
   opener = null
-  back?.focus({ preventScroll: true })
+  if (back) focusQuietly(back)
 }
 
 function step(d: -1 | 1): void {
