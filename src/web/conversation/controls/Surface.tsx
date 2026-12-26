@@ -40,7 +40,8 @@ export function Surface(p: { kind: 'mode' | 'model'; label: string; composer: HT
   const place = () => {
     if (isPhone() || !anchor?.isConnected) return
     const c = p.composer.getBoundingClientRect()
-    const a = anchor.getBoundingClientRect()
+    const r = anchor.getBoundingClientRect()
+    const a = r.width ? r : c // a chip the folded island hides (the `M` key): from the island itself
     const w = el.offsetWidth
     el.style.bottom = `${Math.round(c.bottom - a.top + 6)}px`
     el.style.left = `${Math.round(Math.max(8 - c.left, Math.min(a.left - c.left, window.innerWidth - 8 - w - c.left)))}px`

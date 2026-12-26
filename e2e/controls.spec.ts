@@ -199,6 +199,7 @@ const NAMES: Record<Mode, string> = { plan: 'Plan', default: 'Default', acceptEd
 
 test('the mode chip names each mode and follows the stub without a reload; the model chip reads "opus · high"', async ({ page }) => {
   await start(page, { ended: true })
+  await box(page).focus() // at rest the island shortens the names (island.spec.ts)
   await expect(modeChip(page)).toHaveText('Default')
   await expect(modelChip(page)).toContainText('opus · high')
   await expect(page.getByTestId('thinking-mark')).toBeVisible()
@@ -346,7 +347,7 @@ test('bypass needs a confirmation: Cancel, Esc and the backdrop send nothing; co
   await page.getByTestId('mode-confirm-ok').click()
   await expect(dlg).toHaveCount(0)
   await expect(modeChip(page)).toBeFocused()
-  await expect(modeChip(page)).toHaveText('Bypass permissions', { timeout: 5000 })
+  await expect(modeChip(page)).toHaveText('Bypass', { timeout: 5000 })
   expect(ofOp('mode').map(r => r.args)).toEqual([{ value: 'bypassPermissions', confirm: true, from: 'desktop' }])
 })
 

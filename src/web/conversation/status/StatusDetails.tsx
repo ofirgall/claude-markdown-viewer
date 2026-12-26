@@ -25,7 +25,7 @@ export function StatusDetails(p: { view: Accessor<StatusView> }) {
         <Meter kind="context" wide value={v().context.value} label="Context" testid="status-d-context-meter"
           valueText={v().context.known ? `${v().context.text} of ${v().context.acOff ? 'the model window' : 'the auto-compact point'}` : 'not known yet'} />
         <dl>
-          <Row label="Used" testid="status-d-context"><span class={`st-pct tone-${v().context.tone}`}>{v().context.text}</span>{v().context.used ? ` · ${v().context.used}` : ' · no reading yet'}</Row>
+          <Row label="Used" testid="status-d-context"><span class={`st-pct${v().context.known ? ` tone-${v().context.tone}` : ''}`}>{v().context.text}</span>{v().context.used ? ` · ${v().context.used}` : ' · no reading yet'}</Row>
           <Row label="Auto-compact" testid="status-d-compact">{v().context.acOff ? 'off' : v().context.compactsAt} · {v().context.window}</Row>
           <Row label="Model" testid="status-d-model-window">{v().context.modelWindow}</Row>
         </dl>

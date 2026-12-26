@@ -111,7 +111,7 @@ test('a note on a reply: field, mark and row; it survives a reload and a turn th
   await expect(rowToggle(page)).toHaveText('▸ 1 note')
   expect((await stored(page, 'n-talk'))[0]).toMatchObject({ quote: 'unique-30-11', text: 'j\nk', place: { kind: 'conversation', turn: 30, part: 'reply' } })
   // the page's inset follows the row
-  await expect.poll(() => page.evaluate(() => parseFloat(document.documentElement.style.getPropertyValue('--composer-h')) - (document.querySelector('.composer') as HTMLElement).offsetHeight)).toBe(0)
+  await expect.poll(() => page.evaluate(() => parseFloat(document.documentElement.style.getPropertyValue('--composer-h')) - (window.innerHeight - document.querySelector('.composer')!.getBoundingClientRect().top))).toBeCloseTo(0, 0)
 
   await page.reload()
   await page.waitForFunction(() => !!(window as any).__list?.ctrl.started())

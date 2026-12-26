@@ -517,7 +517,7 @@ test('chip: a background agent alone shows it with no "Working…", and it goes 
   await expect(page.getByTestId('agents-chip')).toHaveCount(0, { timeout: 2000 })
 })
 
-test('chip: with an ask open, a long composer draft and the pill showing, the chip, pill, banner, turn counter and composer do not intersect', async ({ page }) => {
+test('chip: with an ask open, a long composer draft and the pill showing, the pill, banner, turn counter and composer do not intersect, and the chip is in the composer', async ({ page }) => {
   // a daemon with a stand-in bridge behind it, so the composer shows
   await d.kill()
   const stub = await createBridgeStub({ dir: dirs.bridgeDir })
@@ -541,11 +541,12 @@ test('chip: with an ask open, a long composer draft and the pill showing, the ch
     await p.append([asst('More output while reading above.')])
     await expect(page.getByTestId('new-pill')).toHaveClass(/shown/)
     await sleep(300)
-    const boxes = await page.evaluate(() => Object.fromEntries(['agents-chip', 'new-pill', 'ask-banner', 'turn-counter', 'composer'].map(t => {
+    const boxes = await page.evaluate(() => Object.fromEntries(['new-pill', 'ask-banner', 'turn-counter', 'composer'].map(t => {
       const el = document.querySelector(t === 'composer' ? '.composer' : `[data-testid="${t}"]`)!
       const r = el.getBoundingClientRect()
       return [t, { x: r.left, y: r.top, r: r.right, b: r.bottom }]
     })))
+    await expect(page.getByTestId('composer').getByTestId('agents-chip')).toBeVisible()
     const names = Object.keys(boxes)
     for (const a of names) for (const b of names) {
       if (a >= b) continue

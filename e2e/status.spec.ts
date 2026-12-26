@@ -58,8 +58,8 @@ const lastLineBottom = (page: Page) => page.evaluate(() => {
   return p.getBoundingClientRect().bottom
 })
 
-test('a full status shows above the composer with the header collapsed; the newest line, the asking banner and the strip don\'t overlap', async ({ page }) => {
-  await start(page)
+test('without a composer a full status shows at the page\'s bottom with the header collapsed; the newest line, the asking banner and the strip don\'t overlap', async ({ page }) => {
+  await start(page, { agent: false })
   await expect(strip(page)).toBeVisible()
   expect(await page.evaluate(() => document.querySelector('header')!.getBoundingClientRect().height)).toBe(10) // collapsed
   await expect(page.getByTestId('status-model-name')).toHaveText('Opus 5.5')
@@ -71,30 +71,27 @@ test('a full status shows above the composer with the header collapsed; the newe
   await expect(page.getByTestId('status-five_hour')).toHaveText(/^5h\s*62%/)
   await expect(page.getByTestId('status-seven_day')).toHaveText(/^wk\s*41%/)
   await expect(page.getByTestId('status-email')).toHaveText(EMAIL)
-  // docked on the composer, one fixed row
+  // docked on the page's bottom, one fixed row
   const s = (await rect(page, '[data-testid=status-strip]'))!
-  const c = (await rect(page, '[data-testid=composer]'))!
-  expect(Math.abs(s.bottom - c.top)).toBeLessThanOrEqual(1)
+  expect(Math.abs(s.bottom - 800)).toBeLessThanOrEqual(1)
   expect(s.height).toBe(26)
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--status-h').trim())).toBe('26px')
   // following: the newest line ends above the strip
   expect(await lastLineBottom(page)).toBeLessThanOrEqual(s.top + 0.5)
-  // an ask: banner above the strip, strip above the composer, newest line above the banner
+  // an ask: banner above the strip, newest line above the banner
   const r = await socketPost(path.join(d.runDir, 'ingest.sock'), '/ask', { session: SESSION, id: 'q1', kind: 'question', payload: { questions: [{ question: 'Which one?', options: ['a', 'b'] }] }, answerable: true })
   expect(r.status).toBe(200)
   await expect(page.getByTestId('ask-banner')).toBeVisible()
   await page.waitForTimeout(400)
   const b = (await rect(page, '[data-testid=ask-banner]'))!
   const s2 = (await rect(page, '[data-testid=status-strip]'))!
-  const c2 = (await rect(page, '[data-testid=composer]'))!
   expect(b.bottom).toBeLessThanOrEqual(s2.top + 0.5)
-  expect(s2.bottom).toBeLessThanOrEqual(c2.top + 0.5)
   expect(await lastLineBottom(page)).toBeLessThanOrEqual(b.top + 0.5)
   await page.screenshot({ path: process.env.MDP_SS_DIR ? path.join(process.env.MDP_SS_DIR, 'desktop-strip-ask.png') : test.info().outputPath('strip-ask.png') })
 })
 
 test('a status event changes 42% to 47% within a second, without moving the reader scrolled up in an older turn', async ({ page }) => {
-  await start(page)
+  await start(page, { agent: false })
   await page.evaluate(() => window.scrollTo(0, 1500))
   await page.waitForTimeout(400)
   const y = await page.evaluate(() => window.scrollY)
@@ -133,20 +130,20 @@ test('accessibility: a named group, the row button named by its figures, and one
 })
 
 test('an API-key status shows the cost in place of the limit meters', async ({ page }) => {
-  await start(page, { status: statusReport(dirs.base, { rateLimits: [], email: undefined }) })
+  await start(page, { agent: false, status: statusReport(dirs.base, { rateLimits: [], email: undefined }) })
   await expect(page.getByTestId('status-cost')).toHaveText('≈ $1.23')
   await expect(page.locator('.status-strip .st-lim')).toHaveCount(0)
   await expect(page.locator('.status-strip .meter')).toHaveCount(1) // the context meter only
 })
 
-test('no status: no strip, no --status-h, and the composer where it was', async ({ page }) => {
+test('no status: no strip, no --status-h, and the composer has no gauge', async ({ page }) => {
   await start(page, { status: null })
   await expect(page.getByTestId('composer')).toBeVisible()
   await expect(page.locator('.status-strip')).toHaveCount(0)
   expect(await page.evaluate(() => document.documentElement.style.getPropertyValue('--status-h'))).toBe('')
   const c = (await rect(page, '[data-testid=composer]'))!
-  expect(Math.round(c.bottom)).toBe(800)
-  expect(await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid=composer]')!).borderTopColor)).not.toBe('rgba(0, 0, 0, 0)')
+  expect(Math.round(c.bottom)).toBe(788)
+  await expect(page.locator('.status-gauge')).toHaveCount(0)
 })
 
 test('a session with no composer shows the strip at the bottom edge with its last figures', async ({ page }) => {
@@ -160,7 +157,7 @@ test('a session with no composer shows the strip at the bottom edge with its las
 
 test('an old status of a session not working is muted and says "as of"; an old limit reading is muted on its own', async ({ page }) => {
   const at = Date.now() - 2 * 60 * MIN
-  await start(page, { status: statusReport(dirs.base, { at }) })
+  await start(page, { agent: false, status: statusReport(dirs.base, { at }) })
   const hhmm = await page.evaluate(t => { const d = new Date(t); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` }, at)
   const day = await page.evaluate(t => new Date(t).toDateString() === new Date().toDateString(), at)
   await expect(page.getByTestId('status-asof')).toHaveText(day ? `as of ${hhmm}` : `as of yesterday ${hhmm}`)
@@ -220,39 +217,39 @@ test('s opens the details with the context in full and the email; Escape closes 
 })
 
 test('the model label opens the details when the session has no controls', async ({ page }) => {
-  await start(page) // the stand-in agent has no controls
+  await start(page, { agent: false })
   await expect(page.getByTestId('status-model')).toHaveAttribute('aria-label', 'Model: Opus 5.5, High. Opens the status details.')
   await page.getByTestId('status-model').click()
   await expect(page.getByTestId('status-details')).toBeVisible()
 })
 
-test('with controls the model label opens the composer\'s model picker above the strip (registerModelPicker), and a second click closes it', async ({ page }) => {
+test('with a composer the status is its gauge: no row, no --status-h, and the model shows once, on the chip that changes it', async ({ page }) => {
   const ctl = createControlStub(d, SESSION)
   await ctl.connect()
   try {
     await start(page)
+    await expect(page.getByTestId('composer').getByTestId('status-strip')).toBeVisible()
+    await expect(page.locator('.status-strip')).toHaveCount(0)
+    expect(await page.evaluate(() => document.documentElement.style.getPropertyValue('--status-h'))).toBe('')
     await expect(page.getByTestId('model-chip')).toBeVisible()
-    const label = page.getByTestId('status-model')
-    await expect(label).toHaveAttribute('aria-label', 'Model: Opus 5.5, High. Change…')
-    await label.click()
-    await expect(page.getByTestId('model-picker')).toBeVisible()
-    await expect(page.getByTestId('status-details')).toHaveCount(0)
-    await expect(label).toHaveAttribute('aria-expanded', 'true')
+    await expect(page.getByTestId('status-model-name')).toHaveCount(0)
+    await page.getByTestId('model-chip').click()
     const pk = (await rect(page, '[data-testid=model-picker]'))!
-    const s = (await rect(page, '[data-testid=status-strip]'))!
-    expect(pk.bottom).toBeLessThanOrEqual(s.top + 0.5)
-    await label.click()
-    await expect(page.getByTestId('model-picker')).toHaveCount(0)
-    // the composer's chips and the strip coexist: the chip row is inside the composer, under the strip
-    const chip = (await rect(page, '[data-testid=model-chip]'))!
-    expect(chip.top).toBeGreaterThanOrEqual(s.bottom)
+    const c = (await rect(page, '[data-testid=composer]'))!
+    expect(pk.bottom).toBeLessThanOrEqual(c.bottom)
+    expect(pk.top).toBeGreaterThanOrEqual(0)
   } finally { await ctl.disconnect() }
+})
+
+test('with a composer and no controls the gauge names the model', async ({ page }) => {
+  await start(page)
+  await expect(page.getByTestId('status-model-name')).toHaveText('Opus 5.5')
 })
 
 for (const scheme of ['dark', 'light'] as const) {
   test(`${scheme} theme: the percentages have at least 4.5:1 contrast on the strip, and the bar's outline is visible`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme })
-    await start(page, { status: statusReport(dirs.base, { context: { tokens: 93_450, window: 1_000_000 } }) }) // 35%
+    await start(page, { agent: false, status: statusReport(dirs.base, { context: { tokens: 93_450, window: 1_000_000 } }) }) // 35%
     expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe(scheme)
     await expect(page.getByTestId('status-context-pct')).toHaveText('35%')
     const r = await page.evaluate(() => {
@@ -273,7 +270,7 @@ for (const scheme of ['dark', 'light'] as const) {
 
 test('with reduced motion the bars and the panel change without animation', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  await start(page)
+  await start(page, { agent: false })
   expect(await page.getByTestId('status-context-meter-fill').evaluate(e => getComputedStyle(e).transitionDuration)).toBe('0s')
   await page.keyboard.press('s')
   expect(await page.getByTestId('status-details').evaluate(e => getComputedStyle(e).animationName)).toBe('none')
@@ -281,7 +278,7 @@ test('with reduced motion the bars and the panel change without animation', asyn
 
 test('a 600 px wide window keeps one row with the model, the context and the limit percentages', async ({ page }) => {
   await page.setViewportSize({ width: 600, height: 800 })
-  await start(page, { status: statusReport(dirs.base, { worktree: { name: 'fix-x', path: '/w/repo/.claude/worktrees/fix-x', branch: 'fix-x' } }) })
+  await start(page, { agent: false, status: statusReport(dirs.base, { worktree: { name: 'fix-x', path: '/w/repo/.claude/worktrees/fix-x', branch: 'fix-x' } }) })
   const s = (await rect(page, '[data-testid=status-strip]'))!
   expect(s.height).toBe(26)
   for (const id of ['status-model-name', 'status-context-pct', 'status-five_hour-pct', 'status-seven_day-pct']) {

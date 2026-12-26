@@ -137,6 +137,8 @@ const fake = {
   stored: new Map<string, Blob>(),
   /** the last turn's prompt carries this image attachment (set before mount) */
   turnImage: false,
+  /** the session's agent is gone: no composer (set before mount) */
+  noAgent: false,
   fetched: [] as string[],
   posts: [] as { path: string; body: string }[],
   streams: [] as { on: (t: string, d: string, id?: string) => void; onState: (s: string) => void; open: boolean }[],
@@ -147,7 +149,7 @@ const fake = {
       id: 'embed-1', seq: 10, title: 'Embedded conversation', meta: { title: 'Embedded conversation', id: 'embed-1', workspace: '/w/repo', branch: 'main', repoUrl: null, pr: null },
       options: {}, turnCount: N, files: fake.review ? [{ path: REVIEW_PATH, turns: [N], edits: 1, isMarkdown: false }] : [],
       turns: Array.from({ length: N }, (_, i) => ({ n: i + 1, rev: 1, sealed: true, prompt: `Prompt of turn ${i + 1}`, failed: false, counts: { code: 1, diagrams: i + 1 === 4 ? 1 : 0 }, items: 1, ...(fake.turnImage && i + 1 === N ? { attachments: 1 } : {}) })),
-      prompt: { reachable: true, ops: { read: 'plugin', fill: 'plugin', submit: 'plugin', steer: null } },
+      prompt: { reachable: !fake.noAgent, ops: { read: 'plugin', fill: 'plugin', submit: 'plugin', steer: null } },
       asks: [] as unknown[],
       ...(fake.review ? { protocol: { major: 1, minor: 3 } } : fake.protocol ? { protocol: fake.protocol } : {}),
       ...(fake.controls ? { controls: fake.controls } : {}),

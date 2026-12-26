@@ -8,6 +8,7 @@ import { SearchBar } from './search/SearchBar'
 import { initSearch } from './search/state'
 import { installKeys } from './keys'
 import { Composer } from './Composer'
+import { composerShown } from './composer-shown'
 import { FilesPanel } from './FilesPanel'
 import { FileView } from './FileView'
 import { ReviewView } from './review/ReviewView'
@@ -69,8 +70,11 @@ export function App(p: { session: Session }) {
       <Show when={p.session.agents.on()}><AgentView session={p.session} /></Show>
       <Show when={phone()} fallback={<ReviewView session={p.session} />}><ReviewPhone session={p.session} /></Show>
       <ConversationList session={p.session} />
-      <AgentsChip session={p.session} />
-      <StatusStrip session={p.session} />
+      {/* on the desktop both are parts of the composer (composer-island); without one they stand at the page's bottom */}
+      <Show when={phone() || !composerShown()}>
+        <AgentsChip session={p.session} />
+        <StatusStrip session={p.session} />
+      </Show>
       <Composer session={p.session} />
       <AskLayer session={p.session} />
       <Show when={p.session.agents.on()}>

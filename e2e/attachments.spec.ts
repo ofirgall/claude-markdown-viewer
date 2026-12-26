@@ -77,6 +77,7 @@ const shot = async (page: Page, name: string, target?: ReturnType<Page['locator'
 test('choosing a PNG and a PDF shows two chips above the field and sends nothing', async ({ page }) => {
   await start(page)
   const btn = page.getByTestId('attach-button')
+  await box(page).focus() // the island opens its toolbar
   await expect(btn).toBeVisible()
   await expect(btn).toHaveAccessibleName('Attach files')
   // the button is the first tool of the toolbar row on the desktop, and opens the system chooser

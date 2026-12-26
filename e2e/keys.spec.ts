@@ -349,7 +349,7 @@ test.describe('control keys', () => {
     await expect(page.getByTestId('mode-opt-acceptEdits')).toBeFocused()
     await page.keyboard.press('Enter')
     await expect(page.getByTestId('mode-picker')).toHaveCount(0)
-    await expect(page.getByTestId('mode-chip')).toHaveText('Accept edits', { timeout: 5000 })
+    await expect(page.getByTestId('mode-chip')).toHaveText('Edits', { timeout: 5000 })
     expect(ctl.requests.map(r => [r.op, r.args.value])).toEqual([['mode', 'acceptEdits']])
     await page.keyboard.press('m')
     await expect(page.getByTestId('mode-picker')).toHaveAttribute('role', 'menu')

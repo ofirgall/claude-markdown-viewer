@@ -1,0 +1,111 @@
+/* The desktop composer as an island (composer-island): one floating line while it rests, a card with a toolbar while it is used
+   (Composer.tsx createOpen decides). The same elements are laid out by two grids. Its border is the same in every state: the mode is
+   the mode chip's to show, the focus the caret's and the open card's. `isl-s`, `isl-m` and `isl-xl` say how much room the page has. */
+.composer.island{left:14px;right:14px;bottom:12px;box-sizing:border-box;max-width:620px;max-height:none;margin:0 auto;padding:6px 7px;gap:0;
+  background:var(--panel);border:1px solid var(--stroke);border-radius:23px;box-shadow:0 8px 26px rgba(0,0,0,.22);font-variant-numeric:tabular-nums;
+  display:grid;align-items:center;transition:max-width .16s ease,border-radius .16s ease;
+  grid-template-columns:auto minmax(0,1fr) auto auto minmax(0,auto) auto auto;
+  grid-template-areas:"shelf shelf shelf shelf shelf shelf shelf" "mode field key ag model gauge stop"}
+body.turns-open .composer.island{left:calc(280px + 14px)}
+.composer.island.isl-s{left:9px;right:9px;bottom:9px}
+.composer.island.open{max-width:780px;border-radius:16px;padding:0 7px 7px;
+  grid-template-columns:auto auto minmax(0,auto) auto minmax(0,1fr) auto auto auto auto auto;
+  grid-template-areas:"shelf shelf shelf shelf shelf shelf shelf shelf shelf shelf" "field field field field field field field field field field" "plus mode model ag hint gauge stop steer send wait"}
+/* the page fades out behind the island */
+.composer-fade{position:fixed;left:0;right:0;bottom:0;z-index:13;height:calc(var(--composer-h,0px) + 18px);pointer-events:none;
+  background:linear-gradient(to bottom,transparent,var(--bg) 46px)}
+
+/* what goes with the next prompt, and what went wrong with the last: on top, in both states */
+.composer-shelf{display:contents}
+.island .composer-shelf{grid-area:shelf;display:flex;flex-direction:column;gap:.35rem;min-width:0;padding:4px 8px 6px}
+.island .composer-shelf:not(:has(>*)){display:none}
+.island.open .composer-shelf{padding:9px 6px 0}
+
+.island .composer-field{grid-area:field;min-width:0}
+.composer.island textarea{padding:4.5px 8px;min-height:0;line-height:1.45;border:0;border-radius:0;background:none;scrollbar-width:thin}
+.composer.island.open textarea{padding:11px 8px 5px}
+.composer.island:not(.open) textarea{white-space:nowrap;overflow:hidden}
+.island textarea::placeholder{color:var(--fg-muted);opacity:1}
+
+/* the toolbar's parts are the grid's own items */
+.island .composer-row,.island .composer-tools{display:contents}
+.island .atc-wrap{grid-area:plus}
+.island .mode-chip{grid-area:mode}
+.island .model-chip{grid-area:model}
+.island .agents-inline{grid-area:ag}
+.island .isl-key{grid-area:key;padding:0 6px}
+.island .status-gauge{grid-area:gauge}
+.island .composer-stop{grid-area:stop;margin-left:4px}
+.island .composer-hint{grid-area:hint;min-width:0;min-height:0;margin:0 8px;container-type:inline-size;white-space:nowrap}
+.island .composer-hint>span{display:block;overflow:hidden;text-overflow:ellipsis}
+/* the keys are read whole or not at all (the buttons' titles name them too); a command's description is cut */
+@container (max-width:250px){.island .key-hint{display:none!important}}
+.island [data-testid=composer-steer]{grid-area:steer;margin-left:5px}
+.island .composer-btn.primary{grid-area:send;margin-left:5px}
+.island .composer-wait-x{grid-area:wait}
+.island:not(.open) :is(.atc-wrap,.composer-hint,[data-testid=composer-steer],.composer-btn.primary,.composer-wait-x),.island.open .isl-key{display:none}
+.isl-key kbd{font:.68rem/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--fg-muted);border:1px solid var(--stroke);border-radius:4px;padding:0 .3rem}
+
+/* chips: flat until pointed at. Bypass keeps a red fill in both states: the one loud thing here */
+.island .ctl-chip{height:30px;min-width:0;padding:0 8px;border:0;border-radius:15px;background:none;color:var(--fg-muted)}
+.island.open .ctl-chip{height:28px;border-radius:8px}
+.island .ctl-chip:hover:not(.fixed),.island .ctl-chip[aria-expanded=true],.island .isl-gauge:hover,.island .isl-gauge[aria-expanded=true]{background:var(--badge-bg);color:var(--fg)}
+.island .mode-chip{min-width:max-content;color:var(--mode-c)}
+.island .mode-chip:hover:not(.fixed),.island .mode-chip[aria-expanded=true]{color:var(--mode-c)}
+.island .mode-chip.mode-bypass,.island .mode-chip.mode-bypass:hover:not(.fixed),.island .mode-chip.mode-bypass[aria-expanded=true]{background:var(--err-bg);color:var(--mode-bypass);font-weight:600}
+.island .mode-chip.mode-bypass .ctl-chip-text{color:var(--mode-bypass)}
+.island .model-chip .ctl-chip-text{color:var(--fg)}
+.island:not(.open) .ctl-chip>svg:last-child:not(:first-child){display:none}
+.island:not(.open) .mode-chip:not(.mode-bypass):not(.busy) .ctl-chip-text{display:none}
+.island .atc-btn:hover{border-color:transparent;background:var(--badge-bg)}
+.agents-inline>span:last-child{white-space:nowrap}
+
+/* the gauge: a ring for the context, the limits as text */
+.isl-gauge{display:inline-flex;align-items:center;gap:10px;height:30px;margin:0;padding:0 8px;border:0;border-radius:15px;background:none;color:var(--fg-muted);
+  font:inherit;font-size:.75rem;line-height:1;white-space:nowrap;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.island.open .isl-gauge{height:28px;border-radius:8px}
+.isl-gauge:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.isl-ctx{position:relative;display:inline-flex;align-items:center;gap:6px}
+.isl-pct,.isl-model,.isl-cost,.isl-cd{color:var(--fg)}
+.isl-pct.tone-crit{color:var(--st-crit);font-weight:600}
+.isl-lim.hot .isl-pct{color:var(--st-hot);font-weight:600}
+.isl-lim.crit .isl-pct{color:var(--st-crit)}
+.status-gauge.muted :is(.isl-pct,.isl-model,.isl-cost,.isl-cd),.isl-lim.muted .isl-pct{color:var(--fg-muted)}
+.status-gauge.muted .isl-ring{filter:saturate(.25)}
+.isl-asof{font-style:italic}
+.isl-ring{display:block;flex:none;transform:rotate(-90deg)}
+.isl-ring circle{fill:none;stroke-width:2.5}
+.isl-ring-track{stroke:var(--stroke)}
+.isl-ring-arc{stroke:currentColor;stroke-linecap:round;transition:stroke-dashoffset .3s ease}
+.isl-ring.tone-ok{color:var(--st-ok)}.isl-ring.tone-warn{color:var(--st-warn)}.isl-ring.tone-hot{color:var(--st-hot)}.isl-ring.tone-crit{color:var(--st-crit)}
+/* a limit under 80% shows only with room to spare */
+.island:not(.open) .isl-lim:not(.hot),.island:not(.isl-xl) .isl-lim:not(.hot),.island:not(.open) .isl-asof,.island:not(.isl-xl) .isl-asof{display:none}
+
+/* Stop, Steer, Send */
+.island .composer-btn{box-sizing:border-box;width:auto;height:30px;padding:0 11px;border-radius:15px;display:inline-flex;align-items:center;justify-content:center;gap:.35rem;white-space:nowrap}
+.island [data-testid=composer-steer]:not(:disabled){color:var(--fg)}
+.island .composer-stop{min-width:30px;padding:0;border:1.5px solid var(--fg-muted);color:var(--fg)}
+.island .composer-stop[aria-busy=true]{padding:0 10px}
+.island .composer-btn.primary{min-width:30px;border-color:transparent;background:var(--accent);color:var(--bg)}
+.island .composer-btn.primary:has(.plain){padding:0}
+.island .composer-btn.primary:disabled{opacity:1;background:var(--badge-bg);color:var(--fg-muted);border-color:var(--stroke)}
+.island .send-word.plain,.island .composer-stop:not([aria-busy=true]) .stop-word{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.island .composer-btn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+
+/* less room: words go before figures, and the mode's word goes last */
+.isl-m .ag-word,.isl-m .isl-cd{display:none}
+.isl-m .composer-hint{margin:0}
+.isl-s .isl-key,.isl-s .isl-lim,.isl-s .isl-lim.hot,.isl-s .ctl-chip>svg:last-child:not(:first-child),.isl-s:not(.open) .model-chip,.isl-s.open .isl-pct,.isl-s.open .ctl-think{display:none}
+.isl-s.open .mode-chip:not(.mode-bypass):not(.busy) .ctl-chip-text{display:none}
+.isl-s .isl-gauge{padding:0 5px}
+.isl-s.open .ctl-chip{padding:0 6px}
+.isl-s .composer-btn:not(.composer-stop){padding:0 9px}
+/* a limit past 80% with no room for its figure: a dot on the ring (the details and the button's name say which) */
+.isl-s .lim-hot .isl-ctx::after{content:'';position:absolute;left:10px;top:-3px;width:7px;height:7px;border-radius:50%;background:var(--st-hot);box-shadow:0 0 0 2px var(--panel)}
+
+/* the asking banner over the island: a card of the open island's width */
+.composer.island~.ask-banner{left:14px;right:14px;max-width:780px;margin:0 auto;bottom:calc(var(--composer-h,0px) + 8px);padding:.4rem .5rem .4rem .9rem;border:1px solid var(--stroke);border-radius:14px;
+  box-shadow:0 8px 26px rgba(0,0,0,.22)}
+body.turns-open .composer.island~.ask-banner{left:calc(280px + 14px)}
+
+@media (prefers-reduced-motion:reduce){.composer.island,.isl-ring-arc{transition:none}}

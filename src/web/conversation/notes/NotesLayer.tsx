@@ -1,9 +1,8 @@
 // The notes' page part (cursor-copy-annotate D11), mounted once by the desktop page: the marks, the note field, and the row of
 // notes while the session has no composer. The phone has none of it.
 import { Show, onCleanup, onMount } from 'solid-js'
-import { canControl, showStop } from '../controls/state'
+import { composerShown } from '../composer-shown'
 import type { Session } from '../data/session'
-import { reachable } from '../draft'
 import { scrollToEnd } from '../nav'
 import { follow } from '../ui'
 import { dropBuffers } from './anchor'
@@ -24,13 +23,12 @@ export function NotesLayer(p: { session: Session }) {
     setChanged(new Set<string>())
     dropBuffers()
   })
-  // the composer's own condition (Composer.tsx): with none, the row stands in its place
-  const composer = () => reachable() || canControl() || showStop()
+  // with no composer, the row stands in its place
   return (
     <>
       <Marks />
       <NoteField />
-      <Show when={!composer() && notes().length}><Alone /></Show>
+      <Show when={!composerShown() && notes().length}><Alone /></Show>
     </>
   )
 }

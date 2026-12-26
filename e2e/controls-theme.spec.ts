@@ -60,9 +60,9 @@ for (const scheme of ['dark', 'light'] as const) {
       for (const [mode, token] of [['plan', '--mode-plan'], ['acceptEdits', '--mode-edits'], ['auto', '--mode-auto'], ['bypassPermissions', '--mode-bypass']] as const) {
         await ctl.push(s => ({ mode: { ...s.mode, value: mode } }))
         await expect(page.getByTestId('mode-chip')).toHaveAttribute('data-mode', mode)
-        await expect(page.getByTestId('mode-chip')).toHaveCSS('border-top-color', tokens[token]!)
+        await expect(page.getByTestId('mode-chip')).toHaveCSS('color', tokens[token]!)
       }
-      expect(await page.getByTestId('model-chip').evaluate(e => getComputedStyle(e).backgroundColor)).toBe(tokens['--panel'])
+      expect(await page.getByTestId('composer').evaluate(e => getComputedStyle(e).backgroundColor)).toBe(tokens['--panel'])
       await page.getByTestId('mode-chip').click()
       await expect(page.getByTestId('mode-opt-bypassPermissions').locator('.ctl-opt-name')).toHaveCSS('color', tokens['--mode-bypass']!)
       await expect(page.getByTestId('mode-opt-plan').locator('.ctl-opt-icon')).toHaveCSS('color', tokens['--mode-plan']!)

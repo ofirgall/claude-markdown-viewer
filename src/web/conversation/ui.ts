@@ -38,24 +38,6 @@ export const [openFile, setOpenFile] = createSignal<string | null>(null)
 /** The status details are open (session-status 7.3): the desktop popover or the phone's sheet. */
 export const [statusOpen, setStatusOpen] = createSignal(false)
 
-/** A model picker the status line's model label opens (session-status "Coexistence"): composer-controls registers its own.
- * `open` returns false when it can't act now (no controls), and the label opens the status details instead. */
-export interface ModelPickerHook {
-  open(anchor?: HTMLElement): boolean
-  /** whether `open` would act now (the label's accessible name says "Change…" then) */
-  available?(): boolean
-  /** whether the picker is open now (the label's aria-expanded; a second activation closes it) */
-  isOpen?(): boolean
-  close?(): void
-}
-const [modelPicker, setModelPicker] = createSignal<ModelPickerHook | undefined>(undefined)
-export { modelPicker }
-/** Register the picker the model label calls; returns its unregistration. */
-export function registerModelPicker(p: ModelPickerHook): () => void {
-  setModelPicker(() => p)
-  return () => { if (modelPicker() === p) setModelPicker(undefined) }
-}
-
 /** The agent view shows (subagent-view U5): set by agents/state.ts. The file view, the review and the list read it here, so they need no
  * import of the agents folder: one overlay at a time shares one history entry over the conversation. */
 export const [agentViewOpen, setAgentViewOpen] = createSignal(false)

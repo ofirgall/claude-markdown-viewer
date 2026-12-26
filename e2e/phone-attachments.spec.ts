@@ -196,6 +196,7 @@ test.describe('desktop', () => {
     await new Pusher(d, SESSION).push(messages({ turns: 2 }), { meta: META })
     plugin = stubPlugin(stub, SESSION)
     await page.goto(d.url(SESSION))
+    await page.getByTestId('composer-input').focus() // the island opens its toolbar
     await expect(page.getByTestId('attach-button')).toBeVisible()
     expect(await page.getByTestId('attach-input').getAttribute('accept')).toBeNull()
     expect(await page.getByTestId('attach-input').evaluate(e => (e as HTMLInputElement).multiple)).toBe(true)

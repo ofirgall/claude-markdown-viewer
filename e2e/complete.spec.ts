@@ -57,6 +57,7 @@ const shot = async (page: Page, name: string) => { if (SHOTS) { await page.waitF
 test('`/` opens the catalogue in the terminal\'s order with name, description and source; the bar\'s height stays', async ({ page }) => {
   await start(page)
   await box(page).click()
+  await page.waitForTimeout(250) // the island has opened
   const h0 = await composerH(page)
   await page.keyboard.type('/')
   await expect(list(page)).toBeVisible()

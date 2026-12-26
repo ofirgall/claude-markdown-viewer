@@ -34,6 +34,7 @@ const ctl = (size: number, children: JSX.Element, fill = false) => (
   <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" fill={fill ? 'currentColor' : 'none'} stroke={fill ? 'none' : 'currentColor'} stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{children}</svg>
 )
 export const StopIcon = (p: P) => ctl(p.size ?? 12, <rect x="5" y="5" width="14" height="14" rx="2" />, true)
+export const SendIcon = (p: P) => ctl(p.size ?? 16, <path d="M12 19V5M6 11l6-6 6 6" />)
 export const PlanIcon = (p: P) => ctl(p.size ?? 12, <path d="M9 5v14M15 5v14" />)
 export const ShieldIcon = (p: P) => ctl(p.size ?? 12, <path d="M12 3 5 6v6c0 4.2 3 7.6 7 9 4-1.4 7-4.8 7-9V6z" />)
 export const EditsIcon = (p: P) => ctl(p.size ?? 12, <path d="m5 6 6 6-6 6M13 6l6 6-6 6" />)

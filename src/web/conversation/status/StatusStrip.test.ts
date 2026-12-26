@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
-// The strip's components (session-status 7.1, 7.3): the meters' lengths and own segment, and the model label calling a registered
-// picker or, without one, opening the details. Layout-dependent checks (the 2 px minimum, positions) are in e2e/status.spec.ts.
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+// The strip's components (session-status 7.1, 7.3): the meters' lengths and own segment, and the model label opening the
+// details. Layout-dependent checks (the 2 px minimum, positions) are in e2e/status.spec.ts.
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { createComponent } from 'solid-js'
 import { createStore } from 'solid-js/store'
 import { render } from 'solid-js/web'
 import type { Session } from '../data/session'
 import type { SessionStatus } from '../../../shared/status-protocol'
-import { registerModelPicker, resetUi, statusOpen } from '../ui'
+import { resetUi, statusOpen } from '../ui'
 import { Meter } from './Meter'
 import { StatusStrip } from './StatusStrip'
 
@@ -68,7 +68,7 @@ describe('StatusStrip', () => {
     expect(document.documentElement.style.getPropertyValue('--status-h')).toBe('')
   })
 
-  it('the model label opens the details when no picker is registered', () => {
+  it('the model label opens the details', () => {
     const m = mount(status())
     cleanup = m.dispose
     const label = document.querySelector<HTMLButtonElement>('[data-testid=status-model]')!
@@ -77,28 +77,6 @@ describe('StatusStrip', () => {
     expect(statusOpen()).toBe(true)
     expect(document.querySelector('[data-testid=status-details]')).not.toBeNull()
     expect(document.querySelector('[data-testid=status-open]')!.getAttribute('aria-expanded')).toBe('true')
-  })
-
-  it('the model label calls a registered picker, and its name says it changes the model', () => {
-    const open = vi.fn(() => true)
-    const off = registerModelPicker({ open, available: () => true })
-    const m = mount(status())
-    cleanup = () => { m.dispose(); off() }
-    const label = document.querySelector<HTMLButtonElement>('[data-testid=status-model]')!
-    expect(label.getAttribute('aria-label')).toBe('Model: Opus 5.5, High. Change…')
-    label.click()
-    expect(open).toHaveBeenCalledWith(label)
-    expect(statusOpen()).toBe(false)
-  })
-
-  it('a registered picker that cannot act falls back to the details', () => {
-    const open = vi.fn(() => false)
-    const off = registerModelPicker({ open, available: () => false })
-    const m = mount(status())
-    cleanup = () => { m.dispose(); off() }
-    document.querySelector<HTMLButtonElement>('[data-testid=status-model]')!.click()
-    expect(open).not.toHaveBeenCalled()
-    expect(statusOpen()).toBe(true)
   })
 
   it('the row button is named by the summary and controls the details', () => {

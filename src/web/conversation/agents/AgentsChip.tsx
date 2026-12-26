@@ -7,16 +7,19 @@ import { isPhone } from '../layout'
 import { focused } from '../draft'
 import { agentsListOpen, setAgentsListOpen } from './state'
 
-export function AgentsChip(p: { session: Session }) {
+/** `inline`: a chip of the composer (composer-island), in place of the floating pill. */
+export function AgentsChip(p: { session: Session; inline?: boolean }) {
   const n = () => (p.session.agents.on() ? p.session.agents.running() : 0)
   const label = () => (isPhone() ? `${n()} agent${n() === 1 ? '' : 's'}` : `${n()} agent${n() === 1 ? '' : 's'} running`)
   // on the phone it gives way to the keyboard: hidden while the composer has the focus (spec "The indicator stacks with the bottom bars")
   return (
     <Show when={n() > 0 && !(isPhone() && focused())}>
-      <button type="button" class="agents-chip" data-testid="agents-chip" aria-expanded={agentsListOpen()} title="Agents (A)"
-        aria-label={`${n()} agent${n() === 1 ? '' : 's'} running: show the agents`} onClick={e => setAgentsListOpen(!agentsListOpen(), e.currentTarget)}>
+      <button type="button" class={p.inline ? 'ctl-chip agents-inline' : 'agents-chip'} data-testid="agents-chip" aria-expanded={agentsListOpen()} title="Agents (A)"
+        aria-label={`${n()} agent${n() === 1 ? '' : 's'} running: show the agents`} onMouseDown={e => { if (p.inline) e.preventDefault() }} onClick={e => setAgentsListOpen(!agentsListOpen(), e.currentTarget)}>
         <span class="ag-spin" aria-hidden="true" />
-        <span>{label()}</span>
+        <Show when={p.inline} fallback={<span>{label()}</span>}>
+          <span>{n()}<span class="ag-word">{` agent${n() === 1 ? '' : 's'}`}</span></span>
+        </Show>
       </button>
     </Show>
   )

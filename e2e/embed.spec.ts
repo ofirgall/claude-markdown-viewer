@@ -571,6 +571,7 @@ test('the status meters (desktop layout): a 50% context bar, a 62% limit bar who
   await page.setViewportSize({ width: 1280, height: 800 })
   await open(page)
   await withStatus(page)
+  await page.evaluate(() => { (window as any).__host.fake.noAgent = true }) // the row with its bars is the page's without a composer
   await H(page).mount({ layout: 'desktop' })
   await expect(page.getByTestId('status-strip')).toBeVisible()
   await page.waitForTimeout(400) // the bars' 300 ms ease

@@ -1,4 +1,4 @@
-// Stop (composer-controls U1–U3): next to Steer and Send on the desktop, a round button at the end of the field's row on the phone.
+// Stop (composer-controls U1–U3): a round button next to Steer and Send on the desktop (its key is in the title), a round button at the end of the field's row on the phone.
 // It reads "Stopping…" from the press until the turn ends or the request fails.
 import { Show } from 'solid-js'
 import { StopIcon } from '../icons'
@@ -14,7 +14,7 @@ export function StopButton(p: { phone?: boolean; isMac: boolean }) {
     <Show when={p.phone} fallback={
       <button type="button" class="btn btn-text composer-btn composer-stop" data-testid="composer-stop" disabled={stopping()} aria-busy={stopping() ? 'true' : undefined}
         title={`Stop Claude's turn (${STOP_KEY(p.isMac)}). A subagent Claude is waiting for stops with it; background agents keep running.`} onMouseDown={keep} onClick={() => void stop()}>
-        <StopIcon /><span>{stopping() ? 'Stopping…' : 'Stop'}</span><Show when={!stopping()}><kbd>{STOP_KEY(p.isMac)}</kbd></Show>
+        <StopIcon size={14} /><span class="stop-word">{stopping() ? 'Stopping…' : 'Stop'}</span>
       </button>
     }>
       <button type="button" class="ctl-stop-round" data-testid="composer-stop" disabled={stopping()} aria-busy={stopping() ? 'true' : undefined}

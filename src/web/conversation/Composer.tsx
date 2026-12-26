@@ -1,12 +1,12 @@
-import { For, Show, createEffect, createSignal, onCleanup, onMount, type JSX } from 'solid-js'
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX } from 'solid-js'
 import type { Session } from './data/session'
 import { useTransport } from './data/transport'
 import { blocked, canSteer, conflict, elsewhere, focused, initComposer, installComposerSync, dismissUnsent, keepMine, notesWait, problem, reachable, refresh, registerField, send, sendable, sending, setFocused, setText, setTextAt, setWaitingSend, takeTheirs, text, unsent, waitingSend, write } from './draft'
 import { scrollToEnd } from './nav'
-import { follow, registerModelPicker } from './ui'
+import { follow, statusOpen, turnsOpen } from './ui'
 import { useLayout } from './layout'
 import { isStopKey } from './keys'
-import { canControl, closeControl, controlError, controlsOpen, confirming, dismissControlError, initControls, openControl, openSurface, setConfirming, setOpenSurface, setStopping, showStop, stop } from './controls/state'
+import { canControl, controlError, controlsOpen, confirming, dismissControlError, initControls, openSurface, setConfirming, setOpenSurface, setStopping, showStop, stop } from './controls/state'
 import { ModeBadge, ModeChip, ModelChip } from './controls/ControlChips'
 import { StopButton } from './controls/StopButton'
 import { Surface } from './controls/Surface'
@@ -22,13 +22,20 @@ import { addFiles, busy as attachmentsBusy, canAttach, count as attachmentCount,
 import { AttachmentTray, AttachNotes } from './attachments/AttachmentTray'
 import { AttachButton } from './attachments/AttachButton'
 import { pastedFiles } from './attachments/intake'
-import { AttachIcon, XIcon } from './icons'
+import { AttachIcon, SendIcon, XIcon } from './icons'
+import { composerShown } from './composer-shown'
+import { StatusGauge } from './status/StatusStrip'
+import { AgentsChip } from './agents/AgentsChip'
 import { initNotes, notes } from './notes/state'
 import { NotesRow } from './notes/NotesRow'
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
 
-/** Pinned under the list, outside the virtual scroller. Its height is published as --composer-h, which the list's bottom padding adds. */
+/**
+ * Pinned under the list, outside the virtual scroller. The phone has a bar that grows in place; the desktop has the island
+ * (composer-island): one line while it rests, a card with a toolbar while it is used. Its height is published as --composer-h,
+ * which the list's bottom padding adds.
+ */
 export function Composer(p: { session: Session }) {
   const transport = useTransport()
   const layout = useLayout()
@@ -40,12 +47,10 @@ export function Composer(p: { session: Session }) {
   initAttachments(p.session.id, transport)
   // notes are the desktop layout's (cursor-copy-annotate D11): the phone, which cannot show them, sends none
   if (layout() !== 'phone') initNotes(p.session.id)
-  // the status line's model label opens this picker (session-status "Coexistence"); without controls it opens the status details
-  onCleanup(registerModelPicker({ open: a => openControl('model', a), available: canControl, isOpen: () => openSurface()?.kind === 'model', close: closeControl }))
   // attaching needs the daemon's protocol 1.2 (U2): the first index names it
   createEffect(() => noteProtocol(p.session.state.index?.protocol))
   // the bar shows for a reachable agent (the field), and also for a session whose controls work without one (U14: Stop and the chips)
-  return <Show when={reachable() || canControl() || showStop()}><ComposerBox phone={layout() === 'phone'} session={p.session} /></Show>
+  return <Show when={composerShown()}><ComposerBox phone={layout() === 'phone'} session={p.session} /></Show>
 }
 
 /** a send that is only a moment in the queue (Claude was idle) never shows: no flicker, no jump of the bar */
@@ -156,6 +161,35 @@ function trackKeyboard(onChange: () => void): () => void {
   return () => { vv.removeEventListener('resize', apply); vv.removeEventListener('scroll', apply); root.style.removeProperty('--kb') }
 }
 
+/** the island's room by the page's width: its parts drop by these classes (conversation.css), never wrap */
+const TURNS_W = 280
+const roomClass = (w: number): 's' | 'm' | 'l' | 'xl' => (w < 470 ? 's' : w < 620 ? 'm' : w < 820 ? 'l' : 'xl')
+
+/**
+ * Whether the island is open: while the field has the focus or holds something to send. Once open it also stays open while the focus
+ * is anywhere in it or one of its popovers is up, so a chip never moves away from the picker it opened, nor Attach from Tab.
+ * `within` falls only after a pressed pointer is released: folding moves the page, which must not happen between press and click.
+ */
+function createOpen(root: () => HTMLElement | undefined) {
+  const [within, setWithin] = createSignal(false)
+  let pressed = false
+  const settle = () => { if (!pressed) setWithin(!!root()?.contains(document.activeElement)) }
+  const later = () => setTimeout(settle, 0)
+  const down = () => { pressed = true }
+  const up = () => { pressed = false; later() }
+  document.addEventListener('pointerdown', down, true)
+  document.addEventListener('pointerup', up, true)
+  document.addEventListener('pointercancel', up, true)
+  onCleanup(() => {
+    document.removeEventListener('pointerdown', down, true)
+    document.removeEventListener('pointerup', up, true)
+    document.removeEventListener('pointercancel', up, true)
+  })
+  const holds = () => !!text() || attachmentCount() > 0 || sendable() // notes go out without a text
+  const open = createMemo<boolean>(was => focused() || (reachable() && holds()) || (was && (within() || controlsOpen() || !!confirming() || statusOpen())), false)
+  return { open, onFocusIn: () => setWithin(true), onFocusOut: later }
+}
+
 /**
  * Phone: the bar grows in place, the field up to 40% of the visible viewport, less the attachment tray's height when there
  * is one, and the whole bar never past two thirds of it, so the conversation keeps a third (prompt-attachments U16).
@@ -166,6 +200,13 @@ function ComposerBox(p: { phone: boolean; session: Session }) {
   let root!: HTMLDivElement
   let ta: HTMLTextAreaElement | undefined
   const field = () => reachable()
+  const isl = createOpen(() => root)
+  const open = () => !p.phone && isl.open()
+  const [winW, setWinW] = createSignal(window.innerWidth)
+  const onResize = () => { setWinW(window.innerWidth); queueMicrotask(grow) }
+  if (!p.phone) { window.addEventListener('resize', onResize); onCleanup(() => window.removeEventListener('resize', onResize)) }
+  const room = () => roomClass(winW() - (turnsOpen() ? TURNS_W : 0))
+  const working = () => showStop() || !!p.session.state.index?.working || waiting() > 0
   const MIN_FIELD = 36
   const grow = () => {
     if (!ta) return
@@ -181,15 +222,19 @@ function ComposerBox(p: { phone: boolean; session: Session }) {
     ta.style.height = `${Math.min(ta.scrollHeight, room)}px`
   }
   createEffect(() => { if (p.phone) onCleanup(trackKeyboard(() => queueMicrotask(grow))) })
-  createEffect(() => { text(); focused(); attachmentCount(); queueMicrotask(grow) })
+  createEffect(() => { text(); focused(); attachmentCount(); open(); room(); queueMicrotask(grow) })
   // "Stopping…" lasts until the turn ends (Stop hides) or the request fails
   createEffect(() => { if (!showStop()) setStopping(false) })
   // the controls going away (the mod ended) closes a picker or the confirmation
   createEffect(() => { if (!canControl()) { setOpenSurface(null); setConfirming(null) } })
 
   // the list's bottom inset follows this element's height; in follow mode the newest line stays in view
+  let lastW = 0
   const ro = new ResizeObserver(() => {
-    const h = root?.offsetHeight ?? 0
+    // the island widens as it opens: a draft's lines are counted again at the new width
+    if (root && !p.phone && root.offsetWidth !== lastW) { lastW = root.offsetWidth; grow() }
+    // the island floats: the space under it counts too
+    const h = root ? root.offsetHeight + (p.phone ? 0 : parseFloat(getComputedStyle(root).bottom) || 0) : 0
     document.documentElement.style.setProperty('--composer-h', `${h}px`)
     if (follow()) scrollToEnd()
   })
@@ -282,10 +327,16 @@ function ComposerBox(p: { phone: boolean; session: Session }) {
   // a `/name …` text: the command's description as the hint and "Run" on Send, or a note when the session has no such command (U10)
   const hint = () => (field() ? commandHint(text()) : null)
   const known = () => !!hint()?.entry
+  const sendWord = () => (waitingSend() ? (p.phone ? 'Waiting…' : 'Sending when uploaded…') : known() ? 'Run' : waiting() ? 'Queue' : 'Send')
   /** the list of a command or a mention is open */
   const covered = () => listOpen() && !listPassive()
   return (
-      <div ref={root} class="composer" classList={{ focused: focused(), sending: sending(), phone: p.phone, 'no-field': !field(), 'pop-open': controlsOpen() || listOpen(), 'has-att': field() && attachmentCount() > 0 }} data-testid="composer">
+    <>
+      <Show when={!p.phone}><div class="composer-fade" aria-hidden="true" /></Show>
+      <div ref={root} class="composer" classList={{ island: !p.phone, open: open(), 'isl-s': !p.phone && room() === 's', 'isl-m': !p.phone && (room() === 's' || room() === 'm'), 'isl-xl': !p.phone && room() === 'xl', focused: focused(), sending: sending(), phone: p.phone, 'no-field': !field(), 'pop-open': controlsOpen() || listOpen(), 'has-att': field() && attachmentCount() > 0 }} data-testid="composer"
+        onFocusIn={isl.onFocusIn} onFocusOut={isl.onFocusOut}
+        onMouseDown={e => { if (!p.phone && field() && e.target === e.currentTarget) { e.preventDefault(); ta?.focus() } }}>
+        <div class="composer-shelf">
         <ComposerNotes />
         {/* a passive list comes and goes while the reader writes: the notes stay, so the bar does not jump (composer-sources D5) */}
         <Show when={hint() && !hint()!.entry && !covered()}>
@@ -304,6 +355,9 @@ function ComposerBox(p: { phone: boolean; session: Session }) {
             <div class="composer-note" data-testid="notes-wait">A command is sent without your {notes().length === 1 ? 'note, which waits' : `${notes().length} notes, which wait`} for the next prompt</div>
           </Show>
           <Show when={attachmentCount()}><AttachmentTray onEmpty={() => ta?.focus()} /></Show>
+        </Show>
+        </div>
+        <Show when={field()}>
           <Field phone={p.phone} grow={grow} onKey={onKey} sync={sync} nav={NAV} onPaste={onPaste} setRef={el => { ta = el }} composition={composition}>
             <Show when={listOpen() && chips()}><WordChips onChoose={pickChip} /></Show>
           </Field>
@@ -315,19 +369,22 @@ function ComposerBox(p: { phone: boolean; session: Session }) {
           {/* attach (prompt-attachments), then the mode and model chips; hidden on the phone's collapsed bar (the badge stands in) */}
           <div class="composer-tools">
             <Show when={!p.phone && field() && canAttach()}><AttachButton phone={false} /></Show>
-            <Show when={canControl()}><ModeChip short={p.phone} /><ModelChip /></Show>
+            <Show when={canControl()}><ModeChip short={p.phone || !open() || room() === 's' || room() === 'm'} /><ModelChip /></Show>
+            <Show when={!p.phone}><AgentsChip session={p.session} inline /></Show>
           </div>
           <div class="composer-hint" data-testid="composer-hint">
             <Show when={field() && focused()}>
-              <Show when={known()} fallback={<>{mod}+Enter send{canSteer() ? ` · Alt+Enter steer` : ''} · Esc leave</>}>
+              <Show when={known()} fallback={<span class="key-hint">{mod}+Enter send{canSteer() && (p.phone || working()) ? ` · Alt+Enter steer` : ''} · Esc leave</span>}>
                 <span class="cmd-hint-text" data-testid="command-hint"><b>/{hint()!.name}</b> {hint()!.entry!.description}</span>
               </Show>
             </Show>
           </div>
+          <Show when={!p.phone && field()}><span class="isl-key" aria-hidden="true"><kbd>i</kbd></span></Show>
+          <Show when={!p.phone}><StatusGauge session={p.session} model={!canControl()} /></Show>
           <Show when={!p.phone || !field()}><StopButton isMac={isMac} phone={p.phone} /></Show>
           <Show when={field()}>
             {/* mousedown is kept from taking the focus, so the box keeps its caret and the draft isn't written mid-click */}
-            <Show when={canSteer()}>
+            <Show when={canSteer() && (p.phone || working())}>
               <button type="button" class="btn btn-text composer-btn" data-testid="composer-steer" title={`Steer the running turn (Alt+Enter)`} disabled={sending() || !sendable() || !!why()}
                 aria-describedby={why() ? 'composer-blocked' : undefined}
                 onMouseDown={e => e.preventDefault()} onClick={() => void submit('steer')}>Steer</button>
@@ -337,7 +394,9 @@ function ComposerBox(p: { phone: boolean; session: Session }) {
               aria-label={waitingSend() ? 'Sending when uploaded' : known() ? `Run /${hint()!.name}` : waiting() ? 'Send: waits for Claude' : undefined} data-waiting={waiting() ? '' : undefined}
               data-armed={waitingSend() ? '' : undefined} aria-describedby={why() ? 'composer-blocked' : undefined}
               disabled={sending() || !sendable() || !!why()}
-              onMouseDown={e => e.preventDefault()} onClick={() => void submit('submit')}>{waitingSend() ? (p.phone ? 'Waiting…' : 'Sending when uploaded…') : known() ? 'Run' : waiting() ? 'Queue' : 'Send'}</button>
+              onMouseDown={e => e.preventDefault()} onClick={() => void submit('submit')}>
+              <Show when={!p.phone} fallback={sendWord()}><span class="send-word" classList={{ plain: sendWord() === 'Send' }}>{sendWord()}</span><SendIcon /></Show>
+            </button>
             <Show when={waitingSend()}>
               <button type="button" class="queue-x composer-wait-x" data-testid="composer-wait-cancel" aria-label="Cancel the waiting send" title="Cancel the waiting send"
                 onMouseDown={e => e.preventDefault()} onClick={() => setWaitingSend(null)}><XIcon size={12} /></button>
@@ -353,6 +412,7 @@ function ComposerBox(p: { phone: boolean; session: Session }) {
         </Show>
         <Show when={canControl() && confirming()} keyed>{_ => <ConfirmMode title={title()} />}</Show>
       </div>
+    </>
   )
 }
 
@@ -374,7 +434,7 @@ function Field(p: { phone: boolean; grow: () => void; onKey: (e: KeyboardEvent) 
         data-testid="composer-input"
         rows="1"
         spellcheck={false}
-        placeholder={p.phone ? 'Write the next prompt' : 'Write the next prompt (i)'}
+        placeholder="Write the next prompt"
         aria-label="Next prompt"
         // the combobox of the autocomplete (U12): the list is its listbox, the highlighted row its active descendant
         role={canControl() ? 'combobox' : undefined}

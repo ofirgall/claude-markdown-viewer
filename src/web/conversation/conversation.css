@@ -276,7 +276,7 @@ mark.search-hit.current{background:rgba(250,204,21,.85);color:#000}
 /* composer: pinned under the list (Composer.tsx); its height is --composer-h, which the list's bottom padding adds */
 .composer{position:fixed;left:0;right:0;bottom:0;z-index:14;padding:.5rem 1.2rem .6rem;background:var(--panel);border-top:1px solid var(--stroke);
   display:flex;flex-direction:column;gap:.35rem;max-height:60vh}
-.composer>*{width:100%;max-width:calc(100vw * var(--w));margin:0 auto}
+.composer:where(:not(.island))>*{width:100%;max-width:calc(100vw * var(--w));margin:0 auto}
 body.turns-open .composer{left:280px}
 .composer textarea{box-sizing:border-box;resize:none;font:inherit;font-size:.9rem;line-height:1.4;padding:.35rem .6rem;border:1px solid var(--stroke);border-radius:8px;
   background:var(--bg);color:var(--fg);min-height:calc(1.4em + .7rem);max-height:33vh;overflow-y:auto;outline:none}

@@ -135,6 +135,7 @@ test('Esc writes the draft and hands the keys back to the page; the page hiding 
 test('typing jkhl goes into the text without moving the page', async ({ page }) => {
   await start(page)
   await page.keyboard.press('i')
+  await page.waitForTimeout(250) // the island has opened, and the followed end is above it
   const y0 = await page.evaluate(() => window.scrollY)
   const turn0 = await page.evaluate(() => document.documentElement.dataset.currentTurn)
   await page.keyboard.type('jkhl')
@@ -290,6 +291,7 @@ test('the Steer button steers like Alt+Enter when the agent supports it, and is 
 
 test('Steer button hidden when steering is not supported', async ({ page }) => {
   await start(page)
+  await box(page).focus()
   await expect(page.getByTestId('composer-send')).toBeVisible()
   await expect(page.getByTestId('composer-steer')).toHaveCount(0)
 })
@@ -307,6 +309,7 @@ test('a send waiting for Claude shows as a queued row until it enters, and the S
   await expect(row).toHaveText('Queued — Claude is busy · run the full suite and then fix what fails')
   await expect(page.getByTestId('composer-send')).toHaveText('Queue')
   await expect(page.getByTestId('composer-send')).toHaveAttribute('title', /wait for its turn/)
+  await box(page).focus()
   await expect(page.getByTestId('composer-steer')).toBeVisible() // steering stays available
   expect(await row.evaluate(e => getComputedStyle(e.querySelector('.queue-text')!).textOverflow)).toBe('ellipsis')
   await expect.poll(() => bottomGap(page)).toBeGreaterThanOrEqual(0) // the newest turn is not under the taller bar
