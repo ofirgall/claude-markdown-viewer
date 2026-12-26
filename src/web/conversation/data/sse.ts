@@ -9,6 +9,8 @@ export type SseStatus = TransportState
 export interface SseOptions {
   /** the seq the page already has (from the index it fetched) */
   since: number
+  /** the page's id, for what the daemon keeps per page */
+  page?: string
   handlers: SseHandlers
   onStatus?: (s: SseStatus) => void
   /** test hooks */
@@ -37,7 +39,7 @@ export function connectEvents(transport: Transport, o: SseOptions): SseClient {
     o.onStatus?.('connecting')
     let mine = true // this connection's callbacks go quiet once it has ended
     const end = () => { mine = false; stop?.(); stop = undefined }
-    stop = transport.events(`events?since=${seq}`, (name, raw, lastId) => {
+    stop = transport.events(`events?since=${seq}${o.page ? `&page=${o.page}` : ''}`, (name, raw, lastId) => {
       if (!mine || !(SSE_NAMES as readonly string[]).includes(name)) return
       const key = name as keyof SseEvents
       const id = Number(lastId)
@@ -51,7 +53,7 @@ export function connectEvents(transport: Transport, o: SseOptions): SseClient {
       // handlers first, then the seq: a throwing handler must not skip the event on reconnect
       try { (o.handlers[key] as ((d: unknown) => void) | undefined)?.(data) } finally {
         // agent events carry no id of their own (subagent-view D7): the stream's seq is the session's, never theirs
-        if (key !== 'agent' && key !== 'agents' && Number.isFinite(id) && lastId !== undefined && lastId !== '') seq = id
+        if (key !== 'agent' && key !== 'agents' && key !== 'nvim' && Number.isFinite(id) && lastId !== undefined && lastId !== '') seq = id
       }
     }, s => {
       if (!mine) return

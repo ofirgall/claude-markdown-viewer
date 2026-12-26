@@ -179,11 +179,11 @@ async function readMeta($: EngineInterface, force = false): Promise<Meta> {
   return meta
 }
 
-// The user's theme options, sent when they change (the daemon serves the CSS).
+// The user's theme and composer options, sent when they change (the daemon serves the CSS).
 let settings: Readonly<Record<string, unknown>> = {}
 const optionsOf = () => {
   const o: Record<string, unknown> = {}
-  for (const k of ['theme', 'inlineCodeColor', 'strongColor', 'customCss']) if (settings[k] !== undefined) o[k] = settings[k]
+  for (const k of ['theme', 'inlineCodeColor', 'strongColor', 'textFont', 'monoFont', 'customCss', 'vimMode', 'nvimCommand']) if (settings[k] !== undefined) o[k] = settings[k]
   return o
 }
 

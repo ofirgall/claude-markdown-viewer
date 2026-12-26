@@ -43,7 +43,7 @@
 
 /* code */
 .md code{background:var(--code-bg);color:var(--inline-code,inherit);padding:.15em .35em;border-radius:4px;
-  font-size:.88em;font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace}
+  font-size:.88em;font-family:var(--mono)}
 .md pre{position:relative;background:var(--code-bg);border:1px solid var(--stroke);
   border-radius:8px;padding:1em;overflow-x:auto;margin:0 0 1em;scrollbar-width:thin;scrollbar-color:var(--scroll-thumb) transparent}
 .md pre code{background:none;color:inherit;padding:0;border-radius:0;font-size:.85em;line-height:1.55}

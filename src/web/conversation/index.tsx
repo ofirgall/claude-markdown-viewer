@@ -27,7 +27,9 @@ async function boot() {
   initWidth()
   // the session fetch starts now and runs while theme.css loads, so the first paint has both
   const transport = sameOrigin(id)
-  const session = createSessionRoot(id, { transport })
+  // names this page load to the daemon: its composer's nvim is its own (composer-nvim D5)
+  const page = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('')
+  const session = createSessionRoot(id, { transport, page })
   session.onStyle(() => void swapThemeCss(id))
   await loadThemeCss(id)
   ;(window as any).__session = session

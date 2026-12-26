@@ -256,6 +256,12 @@ export class SessionStore {
     return l && buildIndex(l.state, this.agentEdits(l, await this.table(l)))
   }
 
+  /** The pushed options and workspace alone: cheap enough for every key of the composer's nvim. */
+  async config(id: string): Promise<{ options: Record<string, unknown>; workspace?: string } | undefined> {
+    const l = await this.get(id)
+    return l && { options: l.state.options, workspace: l.state.meta?.workspace }
+  }
+
   // ---- agents (subagent-view D5, D6)
 
   /** The agents of a session by start, all of them; each status as served (`unknown` until the session's mod pushed). */

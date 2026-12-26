@@ -5,7 +5,7 @@
 .agent-call{margin:.35em 0 .8em;border:1px solid var(--stroke);border-radius:8px;background:color-mix(in srgb,var(--panel) 60%,transparent)}
 .agent-call .agent-call{margin:.3em 0 .5em}
 .ag-row{display:flex;align-items:center;gap:.5em;width:100%;box-sizing:border-box;padding:.3em .8em;border:0;border-radius:8px;background:none;color:var(--fg-muted);
-  font:inherit;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.72em;text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden}
+  font:inherit;font-family:var(--mono);font-size:.72em;text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden}
 .ag-row:hover{background:var(--badge-bg)}
 .ag-row:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .ag-caret{flex:none;width:.8em;color:var(--fg-muted)}

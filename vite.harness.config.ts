@@ -11,6 +11,7 @@ export default mergeConfig(
       rollupOptions: {
         input: {
           harness: resolve(import.meta.dirname, 'src/web/dev/render-harness.html'),
+          nvim: resolve(import.meta.dirname, 'src/web/dev/nvim-harness.html'),
           embed: resolve(import.meta.dirname, 'src/web/dev/embed-harness.html'),
         },
       },

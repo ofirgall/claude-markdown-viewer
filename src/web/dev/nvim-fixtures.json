@@ -1,0 +1,560 @@
+{
+ "normal": {
+  "rev": 5,
+  "text": "Refactor the parser so that errors carry a position.\n\n- keep the public API\n- add a test per error\n- no new dependencies",
+  "cursor": 23,
+  "selection": null,
+  "mode": "normal",
+  "recording": "",
+  "pending": "",
+  "rows": [ { "text": "Refactor the parser so that errors carry a position.", "spans": [] }, { "text": "", "spans": [] }, { "text": "- keep the public API", "spans": [] }, { "text": "- add a test per error", "spans": [] }, { "text": "- no new dependencies", "spans": [] }
+  ],
+  "scroll": { "top": 0, "total": 5
+  },
+  "at": { "row": 0, "from": 23, "to": 24
+  },
+  "cmdline": null,
+  "floats": [],
+  "messages": [],
+  "blocking": false,
+  "alt": { "normal": [], "visual": [], "insert": []
+  }
+ },
+ "insert": {
+  "rev": 6,
+  "text": "Refactor the parser so that errors carry a position. Thanks\n\n- keep the public API\n- add a test per error\n- no new dependencies",
+  "cursor": 59,
+  "selection": null,
+  "mode": "insert",
+  "recording": "",
+  "pending": "",
+  "rows": [ { "text": "Refactor the parser so that errors carry a position. Thanks ", "spans": [] }, { "text": "", "spans": [] }, { "text": "- keep the public API", "spans": [] }, { "text": "- add a test per error", "spans": [] }, { "text": "- no new dependencies", "spans": [] }
+  ],
+  "scroll": { "top": 0, "total": 5
+  },
+  "at": { "row": 0, "from": 59, "to": 60
+  },
+  "cmdline": null,
+  "floats": [],
+  "messages": [],
+  "blocking": false,
+  "alt": { "normal": [], "visual": [], "insert": []
+  }
+ },
+ "empty": {
+  "rev": 3,
+  "text": "",
+  "cursor": 0,
+  "selection": null,
+  "mode": "normal",
+  "recording": "",
+  "pending": "",
+  "rows": [ { "text": " ", "spans": [] }
+  ],
+  "scroll": { "top": 0, "total": 1
+  },
+  "at": { "row": 0, "from": 0, "to": 1
+  },
+  "cmdline": null,
+  "floats": [],
+  "messages": [],
+  "blocking": false,
+  "alt": { "insert": [], "normal": [], "visual": []
+  }
+ },
+ "replace": {
+  "rev": 5,
+  "text": "Refactor the parser so that errors carry a position.\n\n- keep the public API\n- add a test per error\n- no new dependencies",
+  "cursor": 20,
+  "selection": null,
+  "mode": "replace",
+  "recording": "",
+  "pending": "",
+  "rows": [ { "text": "Refactor the parser so that errors carry a position.", "spans": [] }, { "text": "", "spans": [] }, { "text": "- keep the public API", "spans": [] }, { "text": "- add a test per error", "spans": [] }, { "text": "- no new dependencies", "spans": [] }
+  ],
+  "scroll": { "top": 0, "total": 5
+  },
+  "at": { "row": 0, "from": 20, "to": 21
+  },
+  "cmdline": null,
+  "floats": [],
+  "messages": [],
+  "blocking": false,
+  "alt": { "normal": [], "visual": [], "insert": []
+  }
+ },
+ "operator": {
+  "rev": 5,
+  "text": "Refactor the parser so that errors carry a position.\n\n- keep the public API\n- add a test per error\n- no new dependencies",
+  "cursor": 20,
+  "selection": null,
+  "mode": "operator",
+  "recording": "",
+  "pending": "d",
+  "rows": [ { "text": "Refactor the parser so that errors carry a position.", "spans": [] }, { "text": "", "spans": [] }, { "text": "- keep the public API", "spans": [] }, { "text": "- add a test per error", "spans": [] }, { "text": "- no new dependencies", "spans": [] }
+  ],
+  "scroll": { "top": 0, "total": 5
+  },
+  "at": { "row": 0, "from": 20, "to": 21
+  },
+  "cmdline": null,
+  "floats": [],
+  "messages": [],
+  "blocking": false,
+  "alt": { "normal": [], "visual": [], "insert": []
+  }
+ },
+ "visual": {
+  "rev": 8,
+  "text": "Refactor the parser so that errors carry a position.\n\n- keep the public API\n- add a test per error\n- no new dependencies",
+  "cursor": 76,
+  "selection": { "from": 23, "to": 77
+  },
+  "mode": "visual",
+  "recording": "",
+  "pending": "4",
+  "rows": [ { "text": "Refactor the parser so that errors carry a position.", "spans": [ { "from": 23, "to": 52, "role": "visual" } ] }, { "text": " ", "spans": [ { "from": 0, "to": 1, "role": "visual" } ] }, { "text": "- keep the public API", "spans": [ { "from": 0, "to": 21, "role": "visual" } ] }, { "text": "- add a test per error", "spans": [] }, { "text": "- no new dependencies", "spans": [] }
+  ],
+  "scroll": { "top": 0, "total": 5
+  },
+  "at": { "row": 3, "from": 0, "to": 1
+  },
+  "cmdline": null,
+  "floats": [],
+  "messages": [],
+  "blocking": false,
+  "alt": { "normal": [], "visual": [], "insert": []
+  }
+ },
+ "linewise": {
+  "rev": 7,
+  "text": "Refactor the parser so that errors carry a position.\n\n- keep the public API\n- add a test per error\n- no new dependencies",
+  "cursor": 96,
+  "selection": { "from": 54, "to": 98
+  },
+  "mode": "visual-line",
+  "recording": "",
+  "pending": "2",
+  "rows": [ { "text": "Refactor the parser so that errors carry a position.", "spans": [] }, { "text": "", "spans": [] }, { "text": "- keep the public API", "spans": [ { "from": 0, "to": 21, "role": "visual" } ] }, { "text": "- add a test per error", "spans": [ { "from": 0, "to": 20, "role": "visual" }, { "from": 21, "to": 22, "role": "visual" } ] }, { "text": "- no new dependencies", "spans": [] }
+  ],
+  "scroll": { "top": 0, "total": 5
+  },
+  "at": { "row": 3, "from": 20, "to": 21
+  },
+  "cmdline": null,
+  "floats": [],
+  "messages": [],
+  "blocking": false,
+  "alt": { "visual": [], "insert": [], "normal": []
+  }
+ },
+ "block": {
+  "rev": 9,
+  "text": "Refactor the parser so that errors carry a position.\n\n- keep the public API\n- add a test per error\n- no new dependencies",
+  "cursor": 120,
+  "selection": { "from": 54, "to": 120
+  },
+  "mode": "visual-block",
+  "recording": "",
+  "pending": "3x22",
+  "rows": [ { "text": "Refactor the parser so that errors carry a position.", "spans": [] }, { "text": "", "spans": [] }, { "text": "- keep the public API", "spans": [ { "from": 0, "to": 21, "role": "visual" } ] }, { "text": "- add a test per error", "spans": [ { "from": 0, "to": 22, "role": "visual" } ] }, { "text": "- no new dependencies ", "spans": [ { "from": 0, "to": 21, "role": "visual" } ] }
+  ],
+  "scroll": { "top": 0, "total": 5
+  },
+  "at": { "row": 4, "from": 21, "to": 22
+  },
+  "cmdline": null,
+  "floats": [],
+  "messages": [],
+  "blocking": false,
+  "alt": { "normal": [], "insert": [], "visual": []
+  }
+ },
+ "search": {
+  "rev": 6,
+  "text": "Refactor the parser so that errors carry a position.\n\n- keep the public API\n- add a test per error\n- no new dependencies",
+  "cursor": 28,
+  "selection": null,
+  "mode": "normal",
+  "recording": "",
+  "pending": "",
+  "rows": [ { "text": "Refactor the parser so that errors carry a position.", "spans": [ { "from": 28, "to": 33, "role": "current-search" } ] }, { "text": "", "spans": [] }, { "text": "- keep the public API", "spans": [] }, { "text": "- add a test per error", "spans": [ { "from": 17, "to": 22, "role": "search" } ] }, { "text": "- no new dependencies", "spans": [] }
+  ],
+  "scroll": { "top": 0, "total": 5
+  },
+  "at": { "row": 0, "from": 28, "to": 29
+  },
+  "cmdline": null,
+  "floats": [],
+  "messages": [ { "id": 1, "kind": "info", "text": "/error            [1/2]" }
+  ],
+  "blocking": false,
+  "alt": { "visual": [], "insert": [], "normal": []
+  }
+ },
+ "substitute": {
+  "rev": 5,
+  "text": "Refactor the parser so that errors carry a position.\n\n- keep the public API\n- add a test per error\n- no new dependencies",
+  "cursor": 20,
+  "selection": null,
+  "mode": "cmdline",
+  "recording": "",
+  "pending": "",
+  "rows": [ { "text": "Refactor the parser so that errors carry a position.", "spans": [] }, { "text": "", "spans": [] }, { "text": "- drop the public API", "spans": [ { "from": 2, "to": 6, "role": "search" } ] }, { "text": "- add a test per error", "spans": [] }, { "text": "- no new dependencies", "spans": [] }
+  ],
+  "scroll": { "top": 0, "total": 5
+  },
+  "at": null,
+  "cmdline": { "first": ":", "prompt": "", "text": "%s/keep/drop", "cursor": 12
+  },
+  "floats": [],
+  "messages": [],
+  "blocking": false,
+  "alt": { "visual": [], "normal": [], "insert": []
+  }
+ },
+ "wrapped": {
+  "rev": 6,
+  "text": "This paragraph is one line that goes on for long enough to be wrapped by nvim at word boundaries, so that motions by screen row have something to act on and the page draws the very same rows that nvim counts, including the last one.\n\nA second paragraph.",
+  "cursor": 96,
+  "selection": null,
+  "mode": "normal",
+  "recording": "",
+  "pending": "",
+  "rows": [ { "text": "This paragraph is one line that goes on for long enough to be wrapped", "spans": [] }, { "text": "by nvim at word boundaries, so that motions by screen row have", "spans": [] }, { "text": "something to act on and the page draws the very same rows that nvim", "spans": [] }, { "text": "counts, including the last one.", "spans": [] }, { "text": "", "spans": [] }, { "text": "A second paragraph.", "spans": [] }
+  ],
+  "scroll": { "top": 0, "total": 6
+  },
+  "at": { "row": 1, "from": 26, "to": 27
+  },
+  "cmdline": null,
+  "floats": [],
+  "messages": [],
+  "blocking": false,
+  "alt": { "normal": [], "insert": [], "visual": []
+  }
+ },
+ "wide": {
+  "rev": 6,
+  "text": "emoji 🚀 and 👩‍👩‍👧 joined, then text\nCJK 漢字かな mixed with latin\nHebrew: שלום עולם and back\ntab\there",
+  "cursor": 6,
+  "selection": null,
+  "mode": "normal",
+  "recording": "",
+  "pending": "",
+  "rows": [ { "text": "emoji 🚀 and 👩‍👩‍👧 joined, then text", "spans": [], "cells": [ 0, 1, 2, 3, 4, 5, 6, 6, 8, 9, 10, 11, 12, 13, 13, 13, 13, 13, 13, 13, 13, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33 ] }, { "text": "CJK 漢字かな mixed with latin", "spans": [], "cells": [ 0, 1, 2, 3, 4, 6, 8, 10, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29 ] }, { "text": "Hebrew: שלום עולם and back", "spans": [] }, { "text": "tab here", "spans": [] }
+  ],
+  "scroll": { "top": 0, "total": 4
+  },
+  "at": { "row": 0, "from": 6, "to": 8
+  },
+  "cmdline": null,
+  "floats": [],
+  "messages": [],
+  "blocking": false,
+  "alt": { "normal": [], "insert": [], "visual": []
+  }
+ },
+ "wide-cjk": {
+  "rev": 6,
+  "text": "emoji 🚀 and 👩‍👩‍👧 joined, then text\nCJK 漢字かな mixed with latin\nHebrew: שלום עולם and back\ntab\there",
+  "cursor": 45,
+  "selection": null,
+  "mode": "normal",
+  "recording": "",
+  "pending": "",
+  "rows": [ { "text": "emoji 🚀 and 👩‍👩‍👧 joined, then text", "spans": [], "cells": [ 0, 1, 2, 3, 4, 5, 6, 6, 8, 9, 10, 11, 12, 13, 13, 13, 13, 13, 13, 13, 13, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33 ] }, { "text": "CJK 漢字かな mixed with latin", "spans": [], "cells": [ 0, 1, 2, 3, 4, 6, 8, 10, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29 ] }, { "text": "Hebrew: שלום עולם and back", "spans": [] }, { "text": "tab here", "spans": [] }
+  ],
+  "scroll": { "top": 0, "total": 4
+  },
+  "at": { "row": 1, "from": 5, "to": 6
+  },
+  "cmdline": null,
+  "floats": [],
+  "messages": [],
+  "blocking": false,
+  "alt": { "normal": [], "visual": [], "insert": []
+  }
+ },
+ "wide-block": {
+  "rev": 8,
+  "text": "emoji 🚀 and 👩‍👩‍👧 joined, then text\nCJK 漢字かな mixed with latin\nHebrew: שלום עולם and back\ntab\there",
+  "cursor": 73,
+  "selection": { "from": 0, "to": 74
+  },
+  "mode": "visual-block",
+  "recording": "",
+  "pending": "3x8",
+  "rows": [ { "text": "emoji 🚀 and 👩‍👩‍👧 joined, then text", "spans": [ { "from": 0, "to": 8, "role": "visual" } ], "cells": [ 0, 1, 2, 3, 4, 5, 6, 6, 8, 9, 10, 11, 12, 13, 13, 13, 13, 13, 13, 13, 13, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33 ] }, { "text": "CJK 漢字かな mixed with latin", "spans": [ { "from": 0, "to": 6, "role": "visual" } ], "cells": [ 0, 1, 2, 3, 4, 6, 8, 10, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29 ] }, { "text": "Hebrew: שלום עולם and back", "spans": [ { "from": 0, "to": 7, "role": "visual" } ] }, { "text": "tab here", "spans": [] }
+  ],
+  "scroll": { "top": 0, "total": 4
+  },
+  "at": { "row": 2, "from": 7, "to": 8
+  },
+  "cmdline": null,
+  "floats": [],
+  "messages": [],
+  "blocking": false,
+  "alt": { "insert": [], "normal": [], "visual": []
+  }
+ },
+ "scrolled": {
+  "rev": 6,
+  "text": "line 01: some words to scroll past\nline 02: some words to scroll past\nline 03: some words to scroll past\nline 04: some words to scroll past\nline 05: some words to scroll past\nline 06: some words to scroll past\nline 07: some words to scroll past\nline 08: some words to scroll past\nline 09: some words to scroll past\nline 10: some words to scroll past\nline 11: some words to scroll past\nline 12: some words to scroll past\nline 13: some words to scroll past\nline 14: some words to scroll past\nline 15: some words to scroll past\nline 16: some words to scroll past\nline 17: some words to scroll past\nline 18: some words to scroll past\nline 19: some words to scroll past\nline 20: some words to scroll past\nline 21: some words to scroll past\nline 22: some words to scroll past\nline 23: some words to scroll past\nline 24: some words to scroll past\nline 25: some words to scroll past\nline 26: some words to scroll past\nline 27: some words to scroll past\nline 28: some words to scroll past\nline 29: some words to scroll past\nline 30: some words to scroll past\nline 31: some words to scroll past\nline 32: some words to scroll past\nline 33: some words to scroll past\nline 34: some words to scroll past\nline 35: some words to scroll past\nline 36: some words to scroll past\nline 37: some words to scroll past\nline 38: some words to scroll past\nline 39: some words to scroll past\nline 40: some words to scroll past",
+  "cursor": 733,
+  "selection": null,
+  "mode": "normal",
+  "recording": "",
+  "pending": "",
+  "rows": [ { "text": "line 21: some words to scroll past", "spans": [] }, { "text": "line 22: some words to scroll past", "spans": [] }, { "text": "line 23: some words to scroll past", "spans": [] }, { "text": "line 24: some words to scroll past", "spans": [] }, { "text": "line 25: some words to scroll past", "spans": [] }, { "text": "line 26: some words to scroll past", "spans": [] }, { "text": "line 27: some words to scroll past", "spans": [] }, { "text": "line 28: some words to scroll past", "spans": [] }, { "text": "line 29: some words to scroll past", "spans": [] }, { "text": "line 30: some words to scroll past", "spans": [] }, { "text": "line 31: some words to scroll past", "spans": [] }, { "text": "line 32: some words to scroll past", "spans": [] }
+  ],
+  "scroll": { "top": 20, "total": 40
+  },
+  "at": { "row": 0, "from": 33, "to": 34
+  },
+  "cmdline": null,
+  "floats": [],
+  "messages": [],
+  "blocking": false,
+  "alt": { "normal": [], "insert": [], "visual": []
+  }
+ },
+ "wildmenu": {
+  "rev": 4,
+  "text": "Refactor the parser so that errors carry a position.\n\n- keep the public API\n- add a test per error\n- no new dependencies",
+  "cursor": 119,
+  "selection": null,
+  "mode": "cmdline",
+  "recording": "",
+  "pending": "",
+  "rows": [ { "text": "Refactor the parser so that errors carry a position.", "spans": [] }, { "text": "", "spans": [] }, { "text": "- keep the public API", "spans": [] }, { "text": "- add a test per error", "spans": [] }, { "text": "- no new dependencies", "spans": [] }
+  ],
+  "scroll": { "top": 0, "total": 5
+  },
+  "at": null,
+  "cmdline": { "first": ":", "prompt": "", "text": "set number", "cursor": 10, "menu": { "items": [ "number", "numberwidth" ], "selected": 0 }
+  },
+  "floats": [],
+  "messages": [],
+  "blocking": false,
+  "alt": { "visual": [], "insert": [], "normal": []
+  }
+ },
+ "wildmenu-late": {
+  "rev": 5,
+  "text": "Refactor the parser so that errors carry a position.\n\n- keep the public API\n- add a test per error\n- no new dependencies",
+  "cursor": 119,
+  "selection": null,
+  "mode": "cmdline",
+  "recording": "",
+  "pending": "",
+  "rows": [ { "text": "Refactor the parser so that errors carry a position.", "spans": [] }, { "text": "", "spans": [] }, { "text": "- keep the public API", "spans": [] }, { "text": "- add a test per error", "spans": [] }, { "text": "- no new dependencies", "spans": [] }
+  ],
+  "scroll": { "top": 0, "total": 5
+  },
+  "at": null,
+  "cmdline": { "first": ":", "prompt": "", "text": "set backspace", "cursor": 13, "menu": { "items": [ "all", "allowrevins", "ambiwidth", "arabic", "arabicshape", "autochdir", "autocomplete", "autocompletedelay", "autocompletetimeout", "autoindent", "autoread", "autowrite", "autowriteall", "background", "backspace", "backup", "backupcopy", "backupdir", "backupext", "backupskip", "belloff", "binary", "bomb", "breakat", "breakindent", "breakindentopt", "bufhidden", "buflisted", "buftype", "busy", "casemap", "cdhome", "cdpath", "cedit", "channel", "charconvert", "chistory", "cindent", "cinkeys", "cinoptions", "cinscopedecls", "cinwords", "clipboard", "cmdheight", "cmdwinheight", "colorcolumn", "columns", "comments", "commentstring", "complete", "completefunc", "completeitemalign", "completeopt", "completetimeout", "concealcursor", "conceallevel", "confirm", "copyindent", "cpoptions", "cursorbind", "cursorcolumn", "cursorline", "cursorlineopt", "debug", "define", "delcombine", "dictionary", "diff", "diffanchors", "diffexpr", "diffopt", "digraph", "directory", "display", "eadirection", "emoji", "encoding", "endoffile", "endofline", "equalalways", "equalprg", "errorbells", "errorfile", "errorformat", "eventignore", "eventignorewin", "expandtab", "exrc", "fileencoding", "fileencodings", "fileformat", "fileformats", "fileignorecase", "filetype", "fillchars", "findfunc", "fixendofline", "foldclose", "foldcolumn", "foldenable", "foldexpr", "foldignore", "foldlevel", "foldlevelstart", "foldmarker", "foldmethod", "foldminlines", "foldnestmax", "foldopen", "foldtext", "formatexpr", "formatlistpat", "formatoptions", "formatprg", "fsync", "gdefault", "grepformat", "grepprg", "guicursor", "guifont", "guifontwide", "helpfile", "helpheight", "helplang", "hidden", "highlight", "history", "hlsearch", "icon", "iconstring", "ignorecase", "iminsert", "imsearch", "inccommand", "include", "includeexpr", "incsearch", "indentexpr", "indentkeys", "infercase", "isfname", "isident", "iskeyword", "isprint", "joinspaces", "jumpoptions", "keymap", "keymodel", "keywordprg", "langmap", "langmenu", "langnoremap", "langremap", "laststatus", "lazyredraw", "lhistory", "linebreak", "lines", "linespace", "lisp", "lispoptions", "lispwords", "list", "listchars", "loadplugins", "magic", "makeef", "makeencoding", "makeprg", "matchpairs", "matchtime", "maxcombine", "maxfuncdepth", "maxmapdepth", "maxmempattern", "maxsearchcount", "menuitems", "messagesopt", "mkspellmem", "modeline", "modelineexpr", "modelines", "modifiable", "modified", "more", "mouse", "mousefocus", "mousehide", "mousemodel", "mousemoveevent", "mousescroll", "mousetime", "nrformats", "number", "numberwidth", "omnifunc", "operatorfunc", "packpath", "paragraphs", "paste", "patchexpr", "patchmode", "path", "preserveindent", "previewheight", "previewwindow", "pumblend", "pumborder", "pumheight", "pummaxwidth", "pumwidth", "pyxversion", "quickfixtextfunc", "quoteescape", "readonly", "redrawdebug", "redrawtime", "regexpengine", "relativenumber", "report", "revins", "rightleft", "rightleftcmd", "ruler", "rulerformat", "runtimepath", "scroll", "scrollback", "scrollbind", "scrolljump", "scrolloff", "scrollopt", "sections", "secure", "selection", "selectmode", "sessionoptions", "shada", "shadafile", "shell", "shellcmdflag", "shellpipe", "shellquote", "shellredir", "shelltemp", "shellxescape", "shellxquote", "shiftround", "shiftwidth", "shortmess", "showbreak", "showcmd", "showcmdloc", "showfulltag", "showmatch", "showmode", "showtabline", "sidescroll", "sidescrolloff", "signcolumn", "smartcase", "smartindent", "smarttab", "smoothscroll", "softtabstop", "spell", "spellcapcheck", "spellfile", "spelllang", "spelloptions", "spellsuggest", "splitbelow", "splitkeep", "splitright", "startofline", "statuscolumn", "statusline", "suffixes", "suffixesadd", "swapfile", "switchbuf", "synmaxcol", "syntax", "tabclose", "tabline", "tabpagemax", "tabstop", "tagbsearch", "tagcase", "tagfunc", "taglength", "tagrelative", "tags", "tagstack", "termbidi", "termguicolors", "termpastefilter", "termsync", "textwidth", "thesaurus", "thesaurusfunc", "tildeop", "timeout", "timeoutlen", "title", "titlelen", "titleold", "titlestring", "ttimeout", "ttimeoutlen", "ttyfast", "undodir", "undofile", "undolevels", "undoreload", "updatecount", "updatetime", "varsofttabstop", "vartabstop", "verbose", "verbosefile", "viewdir", "viewoptions", "virtualedit", "visualbell", "warn", "whichwrap", "wildchar", "wildcharm", "wildignore", "wildignorecase", "wildmenu", "wildmode", "wildoptions", "winaltkeys", "winbar", "winblend", "winborder", "window", "winfixbuf", "winfixheight", "winfixwidth", "winheight", "winhighlight", "winminheight", "winminwidth", "winwidth", "wrap", "wrapmargin", "wrapscan", "write", "writeany", "writebackup", "writedelay" ], "selected": 14 }
+  },
+  "floats": [],
+  "messages": [],
+  "blocking": false,
+  "alt": { "normal": [], "visual": [], "insert": []
+  }
+ },
+ "error": {
+  "rev": 4,
+  "text": "Refactor the parser so that errors carry a position.\n\n- keep the public API\n- add a test per error\n- no new dependencies",
+  "cursor": 119,
+  "selection": null,
+  "mode": "normal",
+  "recording": "",
+  "pending": "",
+  "rows": [ { "text": "Refactor the parser so that errors carry a position.", "spans": [] }, { "text": "", "spans": [] }, { "text": "- keep the public API", "spans": [] }, { "text": "- add a test per error", "spans": [] }, { "text": "- no new dependencies", "spans": [] }
+  ],
+  "scroll": { "top": 0, "total": 5
+  },
+  "at": { "row": 4, "from": 20, "to": 21
+  },
+  "cmdline": null,
+  "floats": [],
+  "messages": [ { "id": 1, "kind": "error", "text": "E492: Not an editor command: nosuchcommand" }
+  ],
+  "blocking": false,
+  "alt": { "normal": [], "visual": [], "insert": []
+  }
+ },
+ "messages": {
+  "rev": 7,
+  "text": "Refactor the parser so that errors carry a position.\n\n- keep the public API\n- add a test per error\n- no new dependencies",
+  "cursor": 119,
+  "selection": null,
+  "mode": "normal",
+  "recording": "",
+  "pending": "",
+  "rows": [ { "text": "Refactor the parser so that errors carry a position.", "spans": [] }, { "text": "", "spans": [] }, { "text": "- keep the public API", "spans": [] }, { "text": "- add a test per error", "spans": [] }, { "text": "- no new dependencies", "spans": [] }
+  ],
+  "scroll": { "top": 0, "total": 5
+  },
+  "at": { "row": 4, "from": 20, "to": 21
+  },
+  "cmdline": null,
+  "floats": [],
+  "messages": [ { "id": 4, "kind": "error", "text": "second, an error" }, { "id": 5, "kind": "info", "text": "third" }
+  ],
+  "blocking": false,
+  "alt": { "normal": [], "visual": [], "insert": []
+  }
+ },
+ "long-output": {
+  "rev": 4,
+  "text": "Refactor the parser so that errors carry a position.\n\n- keep the public API\n- add a test per error\n- no new dependencies",
+  "cursor": 119,
+  "selection": null,
+  "mode": "normal",
+  "recording": "",
+  "pending": "",
+  "rows": [ { "text": "Refactor the parser so that errors carry a position.", "spans": [] }, { "text": "", "spans": [] }, { "text": "- keep the public API", "spans": [] }, { "text": "- add a test per error", "spans": [] }, { "text": "- no new dependencies", "spans": [] }
+  ],
+  "scroll": { "top": 0, "total": 5
+  },
+  "at": { "row": 4, "from": 20, "to": 21
+  },
+  "cmdline": null,
+  "floats": [],
+  "messages": [ { "id": 1, "kind": "info", "text": "--- Options ---\n  aleph=224           hlsearch            shellxquote=\nnoallowrevins       noicon              noshiftround\n  ambiwidth=single    iconstring=         shiftwidth=4\nnoarabic            noignorecase          shortmess=ltToOCF\n  arabicshape       noimcmdline           showbreak=\nnoautochdir         noimdisable           showcmd\nnoautocomplete        iminsert=0          showcmdloc=last\n  autoindent          imsearch=-1       noshowfulltag\n  autoread            include=          noshowmatch\nnoautowrite           includeexpr=        showmode\nnoautowriteall        incsearch           showtabline=0\n  background=dark     indentexpr=         sidescroll=1\nnobackup            noinfercase           sidescrolloff=0\n  backupcopy=auto   noinsertmode          signcolumn=no\n  backupext=~         isprint=@,161-255 nosmartcase\n  belloff=all       nojoinspaces        nosmartindent\nnobinary              jumpoptions=clean   smarttab\nnobomb                keymap=           nosmoothscroll\nnobreakindent         keymodel=           softtabstop=4\n  breakindentopt=     keywordprg=:Man   nospell\n  browsedir=          langmap=            spellfile=\n  bufhidden=hide      langmenu=           spelllang=en\n  buflisted           langnoremap         spellsuggest=best\n  buftype=acwrite   nolangremap         nosplitbelow\n  busy=0              laststatus=0        splitkeep=cursor\n  cdhome            nolazyredraw        nosplitright\n  cdpath=,,           lhistory=10       nostartofline\n  cedit=^F            linebreak           statuscolumn=\n  channel=0           lines=40            suffixesadd=\n  charconvert=        linespace=0       noswapfile\n  chistory=10       nolisp                switchbuf=uselast\nnocindent             lispoptions=        synmaxcol=3000\n  cinoptions=       nolist                syntax=\n  clipboard=          loadplugins         tabclose=\n  cmdheight=0         magic               tabline=\n  cmdwinheight=7      makeef=             tabpagemax=50\n  colorcolumn=        makeencoding=       tabstop=4\n  columns=72          makeprg=make        tagbsearch\nnocompatible          matchtime=5         tagcase=followic\n  complete=           maxcombine=6        tagfunc=\n  completefunc=       maxfuncdepth=100    taglength=0\n  completeslash=      maxmapdepth=1000    tagrelative\n  completetimeout=0   menuitems=25        tags=./tags;,tags\n  concealcursor=      modeline            tagstack\n  conceallevel=0    nomodelineexpr      notermbidi\nnoconfirm             modelines=5         termencoding=\nnocopyindent          modifiable        notermguicolors\nnocursorbind        nomodified            termsync\nnocursorcolumn        more              noterse\nnocursorline          mouse=a             textwidth=0\n  debug=            nomousefocus          thesaurus=\n  define=             mousehide           thesaurusfunc=\nnodelcombine        nomousemoveevent    notildeop\n  dictionary=         mouseshape=         timeout\nnodiff                mousetime=500       timeoutlen=1000\n  diffanchors=        nrformats=bin,hex notitle\n  diffexpr=         nonumber              titlelen=85\nnodigraph             numberwidth=4       titleold=\n  display=lastline    omnifunc=           titlestring=\n  eadirection=both  noopendevice          ttimeout\nnoedcompatible        operatorfunc=       ttimeoutlen=50\n  emoji             nopaste               ttyfast\n  encoding=utf-8      pastetoggle=      noundofile\nnoendoffile           patchexpr=          undolevels=1000\n  endofline           patchmode=          undoreload=10000\n  equalalways         path=.,,            updatecount=200\n  equalprg=         nopreserveindent      updatetime=4000\nnoerrorbells          previewheight=12    varsofttabstop=\n  eventignore=      nopreviewwindow       vartabstop=\n  eventignorewin=     prompt              verbose=0\n  expandtab           pumblend=0          verbosefile=\nnoexrc                pumborder=          virtualedit=\n  fileencoding=       pumheight=0       novisualbell\n  fileformat=unix     pummaxwidth=0       warn\n  fileignorecase      pumwidth=15         whichwrap=b,s\n  filetype=markdown   pyxversion=3        wildchar=<Tab>\n  fillchars=          quickfixtextfunc=   wildcharm=0\n  findfunc=           quoteescape=\\       wildignore=\n  fixendofline      noreadonly          nowildignorecase\n  foldclose=          redrawdebug=        wildmenu\n  foldcolumn=0        redrawtime=2000     wildmode=full\nnofoldenable          regexpengine=0      winaltkeys=menu\n  foldexpr=0        norelativenumber      winbar=\n  foldignore=#        remap               winblend=0\n  foldlevel=0         report=2            winborder=\n  foldlevelstart=-1 norevins              window=39\n  foldmethod=manual norightleft         nowinfixbuf\n  foldminlines=1      ruler             nowinfixheight\n  foldnestmax=20      rulerformat=      nowinfixwidth\n  formatexpr=         scroll=2            winheight=1\n  formatprg=          scrollback=-1       winhighlight=\n  fsync             noscrollbind          winminheight=1\nnogdefault            scrolljump=1        winminwidth=1\n  guifontwide=        scrolloff=0         winwidth=20\n  guioptions=       nosecure              wrap\n  guitablabel=        selectmode=         wrapmargin=0\n  guitabtooltip=      shadafile=NONE      wrapscan\n  helpheight=20       shell=/bin/zsh      write\n  helplang=en         shellcmdflag=-c   nowriteany\n  hidden              shellquote=         writebackup\n  history=10000       shellslash          writedelay=0\nnohkmap             noshelltemp\nnohkmapp              shellxescape=\n  autocompletedelay=0\n  autocompletetimeout=80\n  backspace=indent,eol,start\n  backupdir=.,~/.local/state/nvim/backup//\n  backupskip=/private/tmp/*,/var/folders/tp/x8sjt9pd2qdgrm3f9s_007qw0000gn/T/*\n  breakat= ^I!@*-+;:,./?\n  casemap=internal,keepascii\n  cinkeys=0{,0},0),0],:,0#,!^F,o,O,e\n  cinscopedecls=public,protected,private\n  cinwords=if,else,while,do,for,switch\n  comments=fb:*,fb:-,fb:+,n:>\n  commentstring=<!-- %s -->\n  completeitemalign=abbr,kind,menu\n  completeopt=menu,popup\n  cpoptions=aABceFs_\n  cursorlineopt=both\n  diffopt=internal,filler,closeoff,indent-heuristic,inline:char,linematch:40\n  directory=~/.local/state/nvim/swap//\n  errorfile=errors.err\n  errorformat=%*[^\"]\"%f\"%*\\D%l: %m,\"%f\"%*\\D%l: %m,%-Gg%\\?make[%*\\d]: *** [%f:%l:%m,%-Gg%\\?make: *** [%f:%l:%m,%-G%f:%l: (Each undeclared identifier is reported only once,%-G%f:%l: for each function it appears in.),%-GIn file included from %f:%l:%c:,%-GIn file included from %f:%l:%c\\,,%-GIn file included from %f:%l:%c,%-GIn file included from %f:%l,%-G%*[ ]from %f:%l:%c,%-G%*[ ]from %f:%l:,%-G%*[ ]from %f:%l\\,,%-G%*[ ]from %f:%l,%f:%l:%c:%m,%f(%l):%m,%f:%l:%m,\"%f\"\\, line %l%*\\D%c%*[^ ] %m,%D%*\\a[%*\\d]: Entering directory %*[`']%f',%X%*\\a[%*\\d]: Leaving directory %*[`']%f',%D%*\\a: Entering directory %*[`']%f',%X%*\\a: Leaving directory %*[`']%f',%DMaking %*\\a in %f,%f|%l| %m\n  fileencodings=ucs-bom,utf-8,default,latin1\n  fileformats=unix,dos\n  foldmarker={{{,}}}\n  foldopen=block,hor,mark,percent,quickfix,search,tag,undo\n  foldtext=foldtext()\n  formatlistpat=^\\s*\\d\\+\\.\\s\\+\\|^\\s*[-*+]\\s\\+\\|^\\[^\\ze[^\\]]\\+\\]:\\&^.\\{4\\}\n  formatoptions=jtcqln\n  grepformat=%f:%l:%c:%m\n  grepprg=rg --vimgrep -uu \n  guicursor=n-v-c-sm:block,i-ci-ve:ver25,r-cr-o:hor20,t:block-blinkon500-blinkoff500-TermCursor\n  guifont=SF Mono,Menlo,Monaco,Courier New,monospace\n  helpfile=/opt/homebrew/Cellar/neovim/0.12.4/share/nvim/runtime/doc/help.txt\n  highlight=8:SpecialKey,~:EndOfBuffer,z:TermCursor,@:NonText,d:Directory,e:ErrorMsg,i:IncSearch,l:Search,y:CurSearch,m:MoreMsg,M:ModeMsg,n:LineNr,a:LineNrAbove,b:LineNrBelow,N:CursorLineNr,G:CursorLineSign,O:CursorLineFold,r:Question,s:StatusLine,S:StatusLineNC,c:VertSplit,t:Title,v:Visual,V:VisualNOS,w:WarningMsg,W:WildMenu,f:Folded,F:FoldColumn,A:DiffAdd,C:DiffChange,D:DiffDelete,T:DiffText,E:DiffTextAdd,>:SignColumn,-:Conceal,B:SpellBad,P:SpellCap,R:SpellRare,L:SpellLocal,+:Pmenu,=:PmenuSel,k:PmenuMatch,<:PmenuMatchSel,[:PmenuKind,]:PmenuKindSel,{:PmenuExtra,}:PmenuExtraSel,x:PmenuSbar,X:PmenuThumb,*:TabLine,#:TabLineSel,_:TabLineFill,!:CursorColumn,.:CursorLine,o:ColorColumn,q:QuickFixLine,z:StatusLineTerm,Z:StatusLineTermNC,g:MsgArea,h:ComplMatchIns,0:Whitespace,I:PreInsert\n  inccommand=nosplit\n  indentkeys=0{,0},0),0],:,0#,!^F,o,O,e\n  isfname=@,48-57,/,.,-,_,+,,,#,$,%,~,=\n  isident=@,48-57,_,192-255\n  iskeyword=@,48-57,_,192-255\n  lispwords=defun,define,defmacro,set!,lambda,if,case,let,flet,let*,letrec,do,do*,define-syntax,let-syntax,letrec-syntax,destructuring-bind,defpackage,defparameter,defstruct,deftype,defvar,do-all-symbols,do-external-symbols,do-symbols,dolist,dotimes,ecase,etypecase,eval-when,labels,macrolet,multiple-value-bind,multiple-value-call,multiple-value-prog1,multiple-value-setq,prog1,progv,typecase,unless,unwind-protect,when,with-input-from-string,with-open-file,with-open-stream,with-output-to-string,with-package-iterator,define-condition,handler-bind,handler-case,restart-bind,restart-case,with-simple-restart,store-value,use-value,muffle-warning,abort,continue,with-slots,with-slots*,with-accessors,with-accessors*,defclass,defmethod,print-unreadable-object\n  listchars=tab:> ,trail:-,nbsp:+\n  matchpairs=(:),{:},[:],<:>\n  maxmempattern=1000\n  maxsearchcount=999\n  messagesopt=hit-enter,history:500,progress:c\n  mkspellmem=460000,2000,500\n  mousemodel=popup_setpos\n  mousescroll=ver:3,hor:6\n  packpath=/opt/homebrew/etc/xdg/nvim,/etc/xdg/nvim,/opt/homebrew/share/nvim/site,/usr/local/share/nvim/site,/usr/share/nvim/site,/opt/homebrew/Cellar/neovim/0.12.4/share/nvim/runtime,/opt/homebrew/Cellar/neovim/0.12.4/lib/nvim,/usr/share/nvim/site/after,/usr/local/share/nvim/site/after,/opt/homebrew/share/nvim/site/after,/etc/xdg/nvim/after,/opt/homebrew/etc/xdg/nvim/after\n  paragraphs=IPLPPPQPP TPHPLIPpLpItpplpipbp\n  rightleftcmd=search\n  runtimepath=/opt/homebrew/etc/xdg/nvim,/etc/xdg/nvim,/opt/homebrew/share/nvim/site,/usr/local/share/nvim/site,/usr/share/nvim/site,/opt/homebrew/Cellar/neovim/0.12.4/share/nvim/runtime,/opt/homebrew/Cellar/neovim/0.12.4/share/nvim/runtime/pack/dist/opt/netrw,/opt/homebrew/Cellar/neovim/0.12.4/share/nvim/runtime/pack/dist/opt/matchit,/opt/homebrew/Cellar/neovim/0.12.4/lib/nvim,/usr/share/nvim/site/after,/usr/local/share/nvim/site/after,/opt/homebrew/share/nvim/site/after,/etc/xdg/nvim/after,/opt/homebrew/etc/xdg/nvim/after\n  scrollopt=ver,jump\n  sections=SHNHH HUnhsh\n  selection=inclusive\n  sessionoptions=blank,buffers,curdir,folds,help,tabpages,winsize,terminal\n  shada=!,'100,<50,s10,h,r/tmp/,r/private/\n  shellpipe=2>&1| tee\n  shellredir=>%s 2>&1\n  spellcapcheck=[.?!]\\_[\\])'\"\\t ]\\+\n  spelloptions=noplainbuffer\n  statusline=%<%f %h%w%m%r %{% v:lua.require('vim._core.util').term_exitcode() %}%=%{% luaeval('(package.loaded[''vim.ui''] and vim.api.nvim_get_current_win() == tonumber(vim.g.actual_curwin or -1) and vim.ui.progress_status()) or '''' ')%}%{% &showcmdloc == 'statusline' ? '%-10.S ' : '' %}%{% exists('b:keymap_name') ? '<'..b:keymap_name..'> ' : '' %}%{% &busy > 0 ? '◐ ' : '' %}%{% luaeval('(package.loaded[''vim.diagnostic''] and next(vim.diagnostic.count()) and vim.diagnostic.status() .. '' '') or '''' ') %}%{% &ruler ? ( &rulerformat == '' ? '%-14.(%l,%c%V%) %P' : &rulerformat ) : '' %}\n  suffixes=.bak,~,.o,.h,.info,.swp,.obj\n  termpastefilter=BS,HT,ESC,DEL\n  undodir=~/.local/state/nvim/undo//\n  viewdir=~/.local/state/nvim/view//\n  viewoptions=folds,cursor,curdir\n  wildoptions=pum,tagfile" }
+  ],
+  "blocking": false,
+  "alt": { "visual": [], "insert": [], "normal": []
+  }
+ },
+ "pending": {
+  "rev": 6,
+  "text": "Refactor the parser so that errors carry a position.\n\n- keep the public API\n- add a test per error\n- no new dependencies",
+  "cursor": 20,
+  "selection": null,
+  "mode": "operator",
+  "recording": "a",
+  "pending": "2d",
+  "rows": [ { "text": "Refactor the parser so that errors carry a position.", "spans": [] }, { "text": "", "spans": [] }, { "text": "- keep the public API", "spans": [] }, { "text": "- add a test per error", "spans": [] }, { "text": "- no new dependencies", "spans": [] }
+  ],
+  "scroll": { "top": 0, "total": 5
+  },
+  "at": { "row": 0, "from": 20, "to": 21
+  },
+  "cmdline": null,
+  "floats": [],
+  "messages": [],
+  "blocking": false,
+  "alt": { "visual": [], "normal": [], "insert": []
+  }
+ },
+ "float-keys": {
+  "rev": 5,
+  "text": "Refactor the parser so that errors carry a position.\n\n- keep the public API\n- add a test per error\n- no new dependencies",
+  "cursor": 20,
+  "selection": null,
+  "mode": "normal",
+  "recording": "",
+  "pending": "",
+  "rows": [ { "text": "Refactor the parser so that errors carry a position.", "spans": [] }, { "text": "", "spans": [] }, { "text": "- keep the public API", "spans": [] }, { "text": "- add a test per error", "spans": [] }, { "text": "- no new dependencies", "spans": [] }
+  ],
+  "scroll": { "top": 0, "total": 5
+  },
+  "at": { "row": 0, "from": 20, "to": 21
+  },
+  "cmdline": null,
+  "floats": [ { "id": 5, "rows": [ { "text": "╭ <Space> ────────────────────╮", "spans": [ { "from": 1, "to": 10, "bg": "#14161b", "bold": true } ] }, { "text": "│ f  find file      g  +git   │", "spans": [ { "from": 2, "to": 3, "fg": "#8cf8f7" }, { "from": 20, "to": 21, "fg": "#8cf8f7" } ] }, { "text": "│ w  write          q  quit   │", "spans": [ { "from": 2, "to": 3, "fg": "#8cf8f7" }, { "from": 20, "to": 21, "fg": "#8cf8f7" } ] }, { "text": "│ b  +buffers       s  search │", "spans": [ { "from": 2, "to": 3, "fg": "#8cf8f7" }, { "from": 20, "to": 21, "fg": "#8cf8f7" } ] }, { "text": "╰─────────────────────────────╯", "spans": [] } ], "cols": 31, "fg": "#e0e2ea", "bg": "#07080d", "anchor": { "to": "editor", "corner": "SE", "row": 39, "cell": 72, "lower": true }, "z": 50 }
+  ],
+  "messages": [],
+  "blocking": false,
+  "alt": { "visual": [], "normal": [], "insert": []
+  }
+ },
+ "float-cursor": {
+  "rev": 6,
+  "text": "Refactor the parser so that errors carry a position.\n\n- keep the public API\n- add a test per error\n- no new dependencies",
+  "cursor": 119,
+  "selection": null,
+  "mode": "normal",
+  "recording": "",
+  "pending": "",
+  "rows": [ { "text": "Refactor the parser so that errors carry a position.", "spans": [] }, { "text": "", "spans": [] }, { "text": "- keep the public API", "spans": [] }, { "text": "- add a test per error", "spans": [] }, { "text": "- no new dependencies", "spans": [] }
+  ],
+  "scroll": { "top": 0, "total": 5
+  },
+  "at": { "row": 4, "from": 20, "to": 21
+  },
+  "cmdline": null,
+  "floats": [ { "id": 5, "rows": [ { "text": "╭────────────────────────────────────╮", "spans": [] }, { "text": "│parse(input: string): Ast           │", "spans": [] }, { "text": "│Throws ParseError with a position.  │", "spans": [] }, { "text": "╰────────────────────────────────────╯", "spans": [] } ], "cols": 38, "fg": "#e0e2ea", "bg": "#07080d", "anchor": { "to": "prompt", "corner": "NW", "row": 5, "cell": 20 }, "z": 50 }
+  ],
+  "messages": [],
+  "blocking": false,
+  "alt": { "insert": [], "visual": [], "normal": []
+  }
+ },
+ "float-notify": {
+  "rev": 5,
+  "text": "Refactor the parser so that errors carry a position.\n\n- keep the public API\n- add a test per error\n- no new dependencies",
+  "cursor": 20,
+  "selection": null,
+  "mode": "normal",
+  "recording": "",
+  "pending": "",
+  "rows": [ { "text": "Refactor the parser so that errors carry a position.", "spans": [] }, { "text": "", "spans": [] }, { "text": "- keep the public API", "spans": [] }, { "text": "- add a test per error", "spans": [] }, { "text": "- no new dependencies", "spans": [] }
+  ],
+  "scroll": { "top": 0, "total": 5
+  },
+  "at": { "row": 0, "from": 20, "to": 21
+  },
+  "cmdline": null,
+  "floats": [ { "id": 5, "rows": [ { "text": "╭────────────────────╮", "spans": [] }, { "text": "│Saved 3 files       │", "spans": [] }, { "text": "╰────────────────────╯", "spans": [] } ], "cols": 22, "fg": "#e0e2ea", "bg": "#07080d", "anchor": { "to": "editor", "corner": "NE", "row": 0, "cell": 72 }, "z": 50 }
+  ],
+  "messages": [],
+  "blocking": false,
+  "alt": { "normal": [], "visual": [], "insert": []
+  }
+ },
+ "float-focus": {
+  "rev": 5,
+  "text": "Refactor the parser so that errors carry a position.\n\n- keep the public API\n- add a test per error\n- no new dependencies",
+  "cursor": 20,
+  "selection": null,
+  "mode": "normal",
+  "recording": "",
+  "pending": "",
+  "rows": [ { "text": "Refactor the parser so that errors carry a position.", "spans": [] }, { "text": "", "spans": [] }, { "text": "- keep the public API", "spans": [] }, { "text": "- add a test per error", "spans": [] }, { "text": "- no new dependencies", "spans": [] }
+  ],
+  "scroll": { "top": 0, "total": 5
+  },
+  "at": null,
+  "cmdline": null,
+  "floats": [ { "id": 5, "rows": [ { "text": "╭──────────────────╮", "spans": [] }, { "text": "│Pick one:         │", "spans": [] }, { "text": "│  alpha           │", "spans": [] }, { "text": "│  beta            │", "spans": [] }, { "text": "╰──────────────────╯", "spans": [] } ], "cols": 20, "fg": "#e0e2ea", "bg": "#07080d", "anchor": { "to": "prompt", "corner": "NW", "row": 1, "cell": 22 }, "z": 50, "at": { "row": 2, "from": 3, "to": 4 } }
+  ],
+  "messages": [],
+  "blocking": false,
+  "alt": { "normal": [], "insert": [], "visual": []
+  }
+ },
+ "float-nested": {
+  "rev": 5,
+  "text": "Refactor the parser so that errors carry a position.\n\n- keep the public API\n- add a test per error\n- no new dependencies",
+  "cursor": 20,
+  "selection": null,
+  "mode": "normal",
+  "recording": "",
+  "pending": "",
+  "rows": [ { "text": "Refactor the parser so that errors carry a position.", "spans": [] }, { "text": "", "spans": [] }, { "text": "- keep the public API", "spans": [] }, { "text": "- add a test per error", "spans": [] }, { "text": "- no new dependencies", "spans": [] }
+  ],
+  "scroll": { "top": 0, "total": 5
+  },
+  "at": { "row": 0, "from": 20, "to": 21
+  },
+  "cmdline": null,
+  "floats": [ { "id": 5, "rows": [ { "text": "╭──────────────────────────────╮", "spans": [] }, { "text": "│outer                         │", "spans": [] }, { "text": "│                              │", "spans": [] }, { "text": "│                              │", "spans": [] }, { "text": "│                              │", "spans": [] }, { "text": "╰──────────────────────────────╯", "spans": [] } ], "cols": 32, "fg": "#e0e2ea", "bg": "#07080d", "anchor": { "to": "prompt", "corner": "NW", "row": 1, "cell": 20 }, "z": 50 }, { "id": 6, "rows": [ { "text": "╭──────────────────╮", "spans": [] }, { "text": "│on the outer one  │", "spans": [] }, { "text": "╰──────────────────╯", "spans": [] } ], "cols": 20, "fg": "#e0e2ea", "bg": "#07080d", "anchor": { "to": "float", "id": 5, "corner": "NW", "row": 2, "cell": 5 }, "z": 60 }
+  ],
+  "messages": [],
+  "blocking": false,
+  "alt": { "visual": [], "normal": [], "insert": []
+  }
+ }
+}

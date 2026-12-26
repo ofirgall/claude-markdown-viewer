@@ -64,7 +64,7 @@ body.layout-phone .att-tile,.layout-phone .att-tile{width:80px;height:80px}
   background:var(--panel);color:var(--fg);border:1px solid var(--stroke);border-radius:10px;overflow:hidden}
 .att-text-box>.att-v-note{padding:1rem}
 .att-text{flex:1;min-height:0;margin:0;padding:1rem 1.1rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;
-  font:.8rem/1.5 ui-monospace,SFMono-Regular,"SF Mono",Menlo,monospace;background:var(--code-bg);overscroll-behavior:contain}
+  font:.8rem/1.5 var(--mono);background:var(--code-bg);overscroll-behavior:contain}
 .att-text-more{flex:none;padding:.5rem 1.1rem;border-top:1px solid var(--stroke);font-size:.8rem;color:var(--fg-muted)}
 .att-text-more a{color:var(--link)}
 

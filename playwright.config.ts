@@ -12,8 +12,9 @@ export default defineConfig({
   use: { baseURL: 'http://127.0.0.1:4789' },
   projects: [
     { name: 'chromium', use: { browserName: 'chromium' } },
-    // scroll anchoring is done by the page itself, so the list specs that depend on it also run in WebKit; so does the whole path of terminal images
-    { name: 'webkit', use: { browserName: 'webkit' }, testMatch: ['**/list-anchor.spec.ts', '**/sticky.spec.ts', '**/terminal-images-live.spec.ts'] },
+    // scroll anchoring is done by the page itself, so the list specs that depend on it also run in WebKit; so does the whole path of terminal images;
+    // and what still runs while a page goes away differs between the two, where herdr-app shows the page in WebKit
+    { name: 'webkit', use: { browserName: 'webkit' }, testMatch: ['**/list-anchor.spec.ts', '**/sticky.spec.ts', '**/terminal-images-live.spec.ts', '**/nvim-close.spec.ts'] },
   ],
   webServer: {
     command:

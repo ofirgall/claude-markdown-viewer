@@ -1,0 +1,88 @@
+/* vim mode (composer-nvim 6): the drawn prompt, the mode row and nvim's floats */
+:root{--nv-visual-bg:#264f78;--nv-visual-fg:#fff;--nv-search-bg:#5c4813;--nv-search-fg:#fff;--nv-current-bg:#f2cc60;--nv-current-fg:#10131a;--nv-cursor-bg:#8cc4ff;--nv-cursor-fg:#0a0e14}
+[data-theme="light"]{--nv-visual-bg:#b6d7ff;--nv-visual-fg:#0b1f33;--nv-search-bg:#fff1a8;--nv-search-fg:#1f2328;--nv-current-bg:#ffac33;--nv-current-fg:#1f1300;--nv-cursor-bg:#0a4fa8;--nv-cursor-fg:#fff}
+
+.composer-field:has(>.nv-view){position:relative}
+/* plugins draw icons from a patched font: the first of these the person has, for the icons only */
+@font-face{font-family:nv-icons;src:local("Symbols Nerd Font Mono"),local("SymbolsNFM"),local("Symbols Nerd Font"),local("JetBrainsMono Nerd Font Mono"),local("JetBrainsMonoNFM-Regular"),local("CaskaydiaCove Nerd Font Mono"),local("CaskaydiaCoveNFM-Regular"),local("CaskaydiaCove Nerd Font"),local("CaskaydiaCoveNF-Regular"),local("FiraCode Nerd Font Mono"),local("FiraCodeNFM-Reg"),local("Hack Nerd Font Mono"),local("HackNFM-Regular"),local("MesloLGS Nerd Font Mono"),local("MesloLGSNFM-Regular"),local("0xProto Nerd Font Mono"),local("0xProtoNFM-Regular");unicode-range:U+E000-F8FF,U+F0000-F1AFF}
+.composer textarea.nv-input{font-family:var(--mono);color:transparent;caret-color:transparent;overflow:hidden;-webkit-text-fill-color:transparent;
+  height:var(--nv-h,auto)!important;max-height:none!important}
+.composer textarea.nv-input::selection{background:transparent}
+.composer textarea.nv-input::placeholder{color:var(--fg-muted);-webkit-text-fill-color:var(--fg-muted);opacity:.8}
+
+.nv-view{position:absolute;box-sizing:border-box;font:.9rem/var(--nv-line,1.4) nv-icons,var(--mono);color:var(--fg);cursor:text;user-select:none;-webkit-user-select:none;
+  font-variant-ligatures:none;font-kerning:none;overflow:hidden}
+.composer.sending .nv-view{opacity:.6}
+.nv-clip{position:absolute}
+.nv-text{position:relative;direction:ltr;tab-size:8}
+.nv-row{height:var(--nv-line);line-height:var(--nv-line);white-space:pre}
+.nv-probe{position:absolute;display:inline-block;left:0;top:0;visibility:hidden;white-space:pre;line-height:normal}
+.nv-row span{padding-block:var(--nv-pad,1px)}
+.nv-row .nv-wide{display:inline-block;padding-block:0;height:var(--nv-line);vertical-align:top;text-align:center;white-space:pre}
+.nv-row .nv-tall{display:inline-block;padding-block:0;transform:scaleY(1.25)}
+.nv-visual{background:var(--nv-visual-bg);color:var(--nv-visual-fg)}
+.nv-search{background:var(--nv-search-bg);color:var(--nv-search-fg)}
+.nv-current-search{background:var(--nv-current-bg);color:var(--nv-current-fg)}
+.nv-bold{font-weight:700}
+.nv-italic{font-style:italic}
+.nv-underline{text-decoration:underline}
+.nv-undercurl{text-decoration:underline wavy var(--err-fg)}
+.nv-strike{text-decoration:line-through}
+
+/* no blink and no slide. Opaque, with colours of its own: what is below may be any pair, and the character must read */
+.nv-cursor{position:absolute;left:0;top:0;height:var(--nv-line);line-height:var(--nv-line);white-space:pre;text-align:center;overflow:hidden;
+  box-sizing:border-box;pointer-events:none;border-radius:1px;background:var(--nv-cursor-bg);color:var(--nv-cursor-fg)}
+.nv-cursor[data-shape="bar"]{width:2px;background:var(--accent)}
+.nv-cursor[data-shape="under"]{border-bottom:3px solid var(--accent);background:none}
+/* without the focus: an outline of the cell, whatever the mode */
+.nv-view:not(.nv-focused) .nv-cursor{border:1px solid var(--fg-muted);background:none;color:transparent;min-width:var(--nv-cell)}
+.nv-ime{position:absolute;left:0;top:0;white-space:pre;background:var(--bg);text-decoration:underline;pointer-events:none}
+.nv-scroll{position:absolute;right:2px;top:0;width:3px;border-radius:2px;background:var(--scroll-thumb);pointer-events:none}
+
+/* floats keep nvim's colours; the page gives them an edge and a shadow */
+.nv-floats{position:static}
+.composer:has(.nv-float){z-index:21}
+.nv-float{position:fixed;box-sizing:content-box;margin:0;overflow:auto;overscroll-behavior:contain;border-radius:6px;cursor:default;
+  outline:1px solid var(--stroke);box-shadow:0 10px 30px rgba(0,0,0,.35);font:.9rem/var(--nv-line) nv-icons,var(--mono);font-variant-ligatures:none;
+  text-align:left;user-select:text;-webkit-user-select:text;scrollbar-width:thin}
+.nv-float-body{position:relative;width:max-content;min-width:100%}
+.nv-float .nv-row{overflow:visible}
+
+/* the mode row: one line of a fixed height, where the hint is */
+.nv-modes{flex:1 1 0;min-width:0;height:20px;display:flex;align-items:center;gap:.6rem;font-size:.75rem;line-height:20px;color:var(--fg-muted);
+  white-space:nowrap;container-type:inline-size}
+/* in the island's toolbar it takes the hint's place (composer-island) */
+.island .nv-modes{grid-area:hint;margin:0 8px}
+/* the panel is as wide as the whole row */
+.composer-row:has(>.nv-modes){position:relative}
+.nv-mode{flex:none;min-width:4.4rem;box-sizing:border-box;padding:0 .45rem;text-align:center;font-size:.66rem;font-weight:700;letter-spacing:.07em;text-transform:uppercase;
+  line-height:17px;border-radius:999px;border:1px solid var(--stroke);color:var(--fg)}
+.nv-mode[data-mode="insert"]{border-color:var(--accent);color:var(--accent)}
+.nv-mode[data-mode^="visual"],.nv-mode[data-mode="select"]{background:var(--nv-visual-bg);color:var(--nv-visual-fg);border-color:transparent}
+.nv-mode[data-mode="replace"]{border-color:var(--err-border);background:var(--err-bg);color:var(--err-fg)}
+.nv-rec{flex:none;color:var(--err-fg)}
+.nv-rec::before{content:'';display:inline-block;width:.45rem;height:.45rem;margin-right:.35rem;border-radius:50%;background:currentColor}
+.nv-cmd{flex:0 1 auto;min-width:4rem;max-width:100%;overflow:hidden;white-space:pre;font-family:var(--mono);font-size:.8rem;color:var(--fg)}
+.nv-cmd:has(+.nv-menu){max-width:55%}
+.nv-cmd-first{color:var(--accent)}
+.nv-cmd-cursor{background:var(--nv-cursor-bg);color:var(--nv-cursor-fg);border-radius:1px;padding-block:1px}
+.nv-menu{flex:1 1 0;min-width:0;position:relative;display:flex;gap:2px;overflow:hidden;font-family:var(--mono);font-size:.76rem}
+.nv-menu-item{flex:none;padding:0 .4rem;border-radius:4px}
+.nv-menu-item.on{background:color-mix(in srgb,var(--accent) 22%,transparent);color:var(--fg);box-shadow:inset 0 0 0 1px var(--accent)}
+.nv-msg,.nv-hint{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:pre}
+.nv-hint{font-size:.7rem}
+@container (max-width:21rem){.nv-hint{visibility:hidden}}
+.nv-msg{color:var(--fg)}
+.nv-error{color:var(--err-fg)}
+.nv-warning{color:var(--color-warning)}
+.nv-pending{flex:none;margin-left:auto;font-family:var(--mono);color:var(--fg);white-space:pre}
+
+/* longer output: over what is above, so nothing moves */
+.nv-panel{position:absolute;z-index:23;left:0;right:0;bottom:calc(100% + 6px);display:flex;align-items:flex-start;gap:.3rem;padding:.3rem .3rem .3rem .6rem;
+  background:var(--panel);border:1px solid var(--stroke);border-radius:8px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+.nv-panel-body{flex:1;min-width:0;max-height:min(14rem,30vh);overflow:auto;overscroll-behavior:contain;outline:none;
+  font-family:var(--mono);font-size:.76rem;line-height:1.45;color:var(--fg)}
+.nv-line{white-space:pre-wrap;overflow-wrap:anywhere}
+.nv-line.nv-error{color:var(--err-fg)}
+.nv-line.nv-warning{color:var(--color-warning)}
+.composer:has(.nv-panel){z-index:21}

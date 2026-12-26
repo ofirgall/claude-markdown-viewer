@@ -44,7 +44,7 @@ body.turns-open .composer.island{left:calc(280px + 14px)}
 .island .composer-btn.primary{grid-area:send;margin-left:5px}
 .island .composer-wait-x{grid-area:wait}
 .island:not(.open) :is(.atc-wrap,.composer-hint,[data-testid=composer-steer],.composer-btn.primary,.composer-wait-x),.island.open .isl-key{display:none}
-.isl-key kbd{font:.68rem/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--fg-muted);border:1px solid var(--stroke);border-radius:4px;padding:0 .3rem}
+.isl-key kbd{font:.68rem/1.5 var(--mono);color:var(--fg-muted);border:1px solid var(--stroke);border-radius:4px;padding:0 .3rem}
 
 /* chips: flat until pointed at. Bypass keeps a red fill in both states: the one loud thing here */
 .island .ctl-chip{height:30px;min-width:0;padding:0 8px;border:0;border-radius:15px;background:none;color:var(--fg-muted)}

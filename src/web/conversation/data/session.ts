@@ -7,6 +7,7 @@ import type { Ask, AskDone, Protocol } from '../../../shared/ask-protocol'
 import type { QueueEnded, QueuedSend } from '../../../shared/queue-protocol'
 import type { ControlsView, PublicControlsState } from '../../../shared/controls-protocol'
 import type { SessionStatus } from '../../../shared/status-protocol'
+import type { NvimEvent } from '../../../shared/nvim-protocol'
 import { mergeAnswerState, mergeControls } from './controls'
 import { connectEvents, type SseClient, type SseStatus } from './sse'
 import { sameOrigin, type Transport } from './transport'
@@ -59,6 +60,12 @@ export interface Session {
   onQueueEnded(fn: (e: QueueEnded) => void): () => void
   /** Called when the session's workspace may have changed (the `worktree` hint: an edit or Bash call completed; change-review D9). */
   onWorktree(fn: () => void): () => void
+  /** this page's id, which its event stream and the composer's nvim carry; only the daemon's own page has one (composer-nvim D5) */
+  readonly page?: string
+  /** Called for the `nvim` events of the session, other pages' too. */
+  onNvim(fn: (e: NvimEvent) => void): () => void
+  /** Called when the event stream is back after being away. */
+  onReconnect(fn: () => void): () => void
   /** Called on every live/turn update. `added` is the number of new messages and tool calls it brought
    * (a new turn counts its prompt too); 0 for in-place changes such as a call finishing. */
   onActivity(fn: (e: { n: number; live: boolean; added: number }) => void): void
@@ -75,6 +82,7 @@ export const itemWeight = (items: readonly Item[]): number => items.reduce((a, i
 export interface SessionOptions {
   /** how the session reaches the daemon (transport.ts); the page's own origin when omitted */
   transport?: Transport
+  page?: string
   maxConcurrent?: number
   reload?: () => void
   minDelay?: number
@@ -95,6 +103,9 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
   const endedSends = new Set<string>() // an `ended` replayed on reconnect is not told twice
   const closedAsks = new Set<string>() // an `ask` replayed after its `ask-done` must not reopen it
   const worktreeFns = new Set<() => void>()
+  const nvimFns = new Set<(e: NvimEvent) => void>()
+  const reconnectFns = new Set<() => void>()
+  let wasLive = false
   const activityFns: ((e: { n: number; live: boolean; added: number }) => void)[] = []
   let sse: SseClient | undefined
   let closed = false
@@ -271,10 +282,14 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
       if (closed) return // a listener of the index (the embed's protocol check) closed the session
       sse = connectEvents(transport, {
         since: idx.seq,
+        page: opts.page,
         reload: opts.reload,
         minDelay: opts.minDelay,
         maxDelay: opts.maxDelay,
-        onStatus: s => { if (s === 'live' && state.status !== 'live') agents.onReconnect(); setState('status', s) },
+        onStatus: s => {
+          if (s === 'live' && state.status !== 'live') { agents.onReconnect(); if (wasLive) reconnectFns.forEach(f => f()); wasLive = true }
+          setState('status', s)
+        },
         handlers: {
           index: applyIndex,
           turn: applyTurn,
@@ -288,6 +303,7 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
           queue: applyQueue,
           controls: applyControls,
           worktree: () => worktreeFns.forEach(f => f()),
+          nvim: e => nvimFns.forEach(f => f(e)),
           status: applyStatus,
           agents: agents.applyAgents,
           agent: agents.applyAgent,
@@ -323,6 +339,9 @@ export function createSession(id: string, opts: SessionOptions = {}): Session {
     onQueueEnded(fn) { queueEndedFns.add(fn); return () => void queueEndedFns.delete(fn) },
     onWorktree(fn) { worktreeFns.add(fn); return () => void worktreeFns.delete(fn) },
     onActivity: fn => void activityFns.push(fn),
+    page: opts.page,
+    onNvim(fn) { nvimFns.add(fn); return () => void nvimFns.delete(fn) },
+    onReconnect(fn) { reconnectFns.add(fn); return () => void reconnectFns.delete(fn) },
     applyControlsState(st) {
       const next = mergeAnswerState(state.controls, st)
       if (next && next !== state.controls) setState('controls', reconcile(next))

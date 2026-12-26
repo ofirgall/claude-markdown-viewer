@@ -4,6 +4,7 @@ import type { Ask, AskDone, Protocol } from './ask-protocol.ts'
 import type { ControlsView } from './controls-protocol.ts'
 import type { QueueEvent, QueuedSend } from './queue-protocol.ts'
 import type { SessionStatus } from './status-protocol.ts'
+import type { NvimEvent } from './nvim-protocol.ts'
 
 export type CallStatus = 'running' | 'done' | 'failed'
 
@@ -189,6 +190,8 @@ export interface SessionIndex {
    * Present on every served index once the daemon speaks agents: a page detects the feature by its presence, never by the protocol number.
    */
   agents?: AgentCounts
+  /** vim mode is on for this session (composer-nvim D9). Served copies only, like `working` */
+  vim?: true
 }
 
 /** A piece of a turn's text; item is the index into Turn.items, -1 for the prompt. */
@@ -276,6 +279,8 @@ export interface SseEvents {
   agents: { agents: AgentSummary[]; truncated?: true }
   /** the session's workspace may have changed (an edit or Bash call completed); at most one per second per session (change-review D9) */
   worktree: Record<string, never>
+  /** the composer's nvim changed by itself or ended (composer-nvim D5); to that page's stream only, not buffered, no `id:` */
+  nvim: NvimEvent
   /** theme options or the custom CSS changed: re-link theme.css/custom.css */
   style: Record<string, never>
 }

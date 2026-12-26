@@ -1,7 +1,11 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX } from 'solid-js'
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, type JSX } from 'solid-js'
 import type { Session } from './data/session'
 import { useTransport } from './data/transport'
-import { blocked, canSteer, conflict, elsewhere, focused, initComposer, installComposerSync, dismissUnsent, keepMine, notesWait, problem, reachable, refresh, registerField, send, sendable, sending, setFocused, setText, setTextAt, setWaitingSend, takeTheirs, text, unsent, waitingSend, write } from './draft'
+import { blocked, canSteer, conflict, currentField, elsewhere, focused, initComposer, installComposerSync, dismissUnsent, keepMine, notesWait, problem, reachable, refresh, registerField, send, sendable, sending, setFocused, setWaitingSend, takeTheirs, text, unsent, waitingSend, write } from './draft'
+import { plainField } from './field'
+import { ModeRow } from './nvim/ModeRow'
+import { NvimView } from './nvim/NvimView'
+import { attachNvim, detachNvim, installNvim, maxRows, nvimFailure, nvimFocused, nvimState, nvimStatus, onMetrics, onMouse, retry, usePlain } from './nvim/store'
 import { scrollToEnd } from './nav'
 import { follow, statusOpen, turnsOpen } from './ui'
 import { useLayout } from './layout'
@@ -196,6 +200,7 @@ function createOpen(root: () => HTMLElement | undefined) {
  * Page: a third of the window.
  */
 function ComposerBox(p: { phone: boolean; session: Session }) {
+  const transport = useTransport()
   const [waiting, setWaiting] = createSignal(0)
   let root!: HTMLDivElement
   let ta: HTMLTextAreaElement | undefined
@@ -209,7 +214,8 @@ function ComposerBox(p: { phone: boolean; session: Session }) {
   const working = () => showStop() || !!p.session.state.index?.working || waiting() > 0
   const MIN_FIELD = 36
   const grow = () => {
-    if (!ta) return
+    const f = currentField()
+    if (!ta || !f) return
     let room: number
     if (p.phone) {
       const vh = window.visualViewport?.height ?? window.innerHeight
@@ -217,9 +223,7 @@ function ComposerBox(p: { phone: boolean; session: Session }) {
       const rest = root ? root.offsetHeight - ta.offsetHeight : 0 // everything in the bar but the field
       room = Math.max(MIN_FIELD, Math.min(vh * 0.4 - tray, (vh * 2) / 3 - rest))
     } else room = window.innerHeight / 3
-    ta.style.height = 'auto'
-    ta.style.maxHeight = `${room}px`
-    ta.style.height = `${Math.min(ta.scrollHeight, room)}px`
+    f.grow(room)
   }
   createEffect(() => { if (p.phone) onCleanup(trackKeyboard(() => queueMicrotask(grow))) })
   createEffect(() => { text(); focused(); attachmentCount(); open(); room(); queueMicrotask(grow) })
@@ -243,28 +247,33 @@ function ComposerBox(p: { phone: boolean; session: Session }) {
 
   /** the word around the caret decides the autocomplete (complete/state.ts); no caret (a selection, or no focus): none */
   const sync = () => {
-    if (!ta) return
-    const at = document.activeElement === ta && ta.selectionStart === ta.selectionEnd ? ta.selectionStart : null
-    update(ta.value, at)
+    const f = currentField()
+    if (f) update(f.text(), f.caret())
   }
-  const apply = (ed: Edit) => {
-    setTextAt(ed.text, ed.caret)
-    grow()
-    sync()
-  }
+  const changed = () => { grow(); sync() }
+  // vim mode: the daemon's own page in the desktop layout, when the session's options turn it on (composer-nvim D9)
+  const vim = createMemo(() => !p.phone && !!p.session.page && !!p.session.state.index?.vim)
+  createEffect(() => { if (vim()) onCleanup(installNvim(p.session, transport)) })
+  // in vim mode Esc leaves only from normal mode with nothing unfinished (composer-nvim D6)
+  const escLeaves = () => { const s = nvimState(); return !!s && s.mode === 'normal' && !s.pending && !s.recording && !s.blocking }
+  // the lists follow nvim's text and cursor
+  createEffect(on(nvimState, s => { if (s) sync() }))
+  const apply = (ed: Edit) => currentField()?.edit(ed)
   const pick = (i?: number) => {
-    if (!ta) return
-    const ed = choose(ta.value, i)
+    const f = currentField()
+    if (!f) return
+    const ed = choose(f.text(), i)
     if (ed) apply(ed)
   }
   // a tapped chip (D6, D7): the word is chosen from what the field holds now, which a composing keyboard may still be changing
   const tap = createComposeTap()
   createEffect(() => tap.changed(text()))
   const pickChip = (word: string) => {
-    if (!ta) return
+    const f = currentField()
+    if (!f) return
     sync()
     const i = rows().findIndex(r => rowKey(r) === word)
-    const before = ta.value
+    const before = f.text()
     const composing = tap.composing()
     const ed = i < 0 ? undefined : choose(before, i)
     if (!ed) return
@@ -297,6 +306,7 @@ function ComposerBox(p: { phone: boolean; session: Session }) {
         return
       }
     }
+    if (currentField()?.key(e)) return
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); void write(); ta?.blur(); return }
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send('submit') }
     else if (e.key === 'Enter' && e.altKey) { e.preventDefault(); if (canSteer()) void send('steer') }
@@ -350,6 +360,18 @@ function ComposerBox(p: { phone: boolean; session: Session }) {
         {/* the shared zones (design "The composer's layout"): tray, then [lead] field [trail]; the attach button is in the lead on the phone, in the tools on the desktop */}
         <Show when={field()}>
           <AttachNotes />
+          <Show when={vim() && nvimStatus() === 'stuck'}>
+            <div class="composer-note err" role="alert" data-testid="nvim-stuck">
+              nvim is not answering. <button type="button" class="btn btn-text composer-btn" data-testid="nvim-use-plain" onMouseDown={e => e.preventDefault()} onClick={usePlain}>Use the plain box</button>
+            </div>
+          </Show>
+          <Show when={vim() && nvimFailure()}>
+            {why => (
+              <div class="composer-note err" role="alert" data-testid="nvim-failed">
+                Vim mode is off here: {why()} <button type="button" class="btn btn-text composer-btn" data-testid="nvim-retry" onMouseDown={e => e.preventDefault()} onClick={retry}>Try again</button>
+              </div>
+            )}
+          </Show>
           <Show when={why()}><div class="composer-note err" id="composer-blocked" data-testid="send-blocked">{why()}</div></Show>
           <Show when={notesWait()}>
             <div class="composer-note" data-testid="notes-wait">A command is sent without your {notes().length === 1 ? 'note, which waits' : `${notes().length} notes, which wait`} for the next prompt</div>
@@ -358,7 +380,7 @@ function ComposerBox(p: { phone: boolean; session: Session }) {
         </Show>
         </div>
         <Show when={field()}>
-          <Field phone={p.phone} grow={grow} onKey={onKey} sync={sync} nav={NAV} onPaste={onPaste} setRef={el => { ta = el }} composition={composition}>
+          <Field phone={p.phone} changed={changed} onKey={onKey} sync={sync} nav={NAV} onPaste={onPaste} setRef={el => { ta = el }} composition={composition} vim={vim()}>
             <Show when={listOpen() && chips()}><WordChips onChoose={pickChip} /></Show>
           </Field>
           <Show when={listOpen() && !chips()}><CompleteList composer={root} field={() => ta?.parentElement ?? undefined} phone={p.phone} onChoose={pick} /></Show>
@@ -372,13 +394,17 @@ function ComposerBox(p: { phone: boolean; session: Session }) {
             <Show when={canControl()}><ModeChip short={p.phone || !open() || room() === 's' || room() === 'm'} /><ModelChip /></Show>
             <Show when={!p.phone}><AgentsChip session={p.session} inline /></Show>
           </div>
-          <div class="composer-hint" data-testid="composer-hint">
-            <Show when={field() && focused()}>
-              <Show when={known()} fallback={<span class="key-hint">{mod}+Enter send{canSteer() && (p.phone || working()) ? ` · Alt+Enter steer` : ''} · Esc leave</span>}>
-                <span class="cmd-hint-text" data-testid="command-hint"><b>/{hint()!.name}</b> {hint()!.entry!.description}</span>
+          <Show when={vim() && field() && focused() && nvimState()} fallback={
+            <div class="composer-hint" data-testid="composer-hint">
+              <Show when={field() && focused()}>
+                <Show when={known()} fallback={<span class="key-hint">{mod}+Enter send{canSteer() && (p.phone || working()) ? ` · Alt+Enter steer` : ''} · Esc leave</span>}>
+                  <span class="cmd-hint-text" data-testid="command-hint"><b>/{hint()!.name}</b> {hint()!.entry!.description}</span>
+                </Show>
               </Show>
-            </Show>
-          </div>
+            </div>
+          }>
+            <ModeRow state={nvimState} hint={hint()?.entry ? hint()!.entry!.description : `${mod}+Enter send${canSteer() && working() ? ' · Alt+Enter steer' : ''}${escLeaves() ? ' · Esc leave' : ''}`} />
+          </Show>
           <Show when={!p.phone && field()}><span class="isl-key" aria-hidden="true"><kbd>i</kbd></span></Show>
           <Show when={!p.phone}><StatusGauge session={p.session} model={!canControl()} /></Show>
           <Show when={!p.phone || !field()}><StopButton isMac={isMac} phone={p.phone} /></Show>
@@ -417,12 +443,21 @@ function ComposerBox(p: { phone: boolean; session: Session }) {
 }
 
 /** The field's row: `.composer-lead`, the textarea, `.composer-trail` (phone: the mode badge while collapsed, then Stop). */
-function Field(p: { phone: boolean; grow: () => void; onKey: (e: KeyboardEvent) => void; sync: () => void; nav: Set<string>; onPaste: (e: ClipboardEvent) => void; setRef: (el: HTMLTextAreaElement | undefined) => void
-  composition: { start: () => void; end: (e: CompositionEvent) => void; input: (e: InputEvent) => void; blur: () => void }; children?: JSX.Element }) {
+function Field(p: { phone: boolean; changed: () => void; onKey: (e: KeyboardEvent) => void; sync: () => void; nav: Set<string>; onPaste: (e: ClipboardEvent) => void; setRef: (el: HTMLTextAreaElement | undefined) => void
+  composition: { start: () => void; end: (e: CompositionEvent) => void; input: (e: InputEvent) => void; blur: () => void }; vim: boolean; children?: JSX.Element }) {
   let ta!: HTMLTextAreaElement
   onMount(() => {
     p.setRef(ta)
-    registerField(ta)
+    const plain = plainField(ta, p.changed)
+    // nvim's field while vim mode is on and works; the plain one otherwise (composer-nvim D4, D8)
+    const byNvim = createMemo(() => p.vim && nvimStatus() !== 'failed')
+    registerField(plain)
+    createEffect(() => {
+      if (!byNvim()) return
+      registerField(attachNvim(ta))
+      if (document.activeElement === ta) nvimFocused()
+      onCleanup(() => { detachNvim(); registerField(plain); queueMicrotask(p.changed) })
+    })
     onCleanup(installComposerSync())
     onCleanup(() => { registerField(undefined); p.setRef(undefined) })
   })
@@ -444,8 +479,8 @@ function Field(p: { phone: boolean; grow: () => void; onKey: (e: KeyboardEvent) 
         aria-controls={canControl() ? LIST_ID : undefined}
         aria-activedescendant={activeRow() === undefined ? undefined : optionId(activeRow()!)}
         value={text()}
-        onInput={e => { p.composition.input(e); setText(e.currentTarget.value); p.grow(); p.sync() }}
-        onFocus={() => { setFocused(true); void refresh(); focusComplete(); p.sync() }}
+        onInput={e => { p.composition.input(e); currentField()?.input() }}
+        onFocus={() => { setFocused(true); nvimFocused(); void refresh(); focusComplete(); p.sync() }}
         onBlur={() => { p.composition.blur(); setFocused(false); p.sync(); void write() }}
         onKeyDown={p.onKey}
         onPaste={p.onPaste}
@@ -454,6 +489,9 @@ function Field(p: { phone: boolean; grow: () => void; onKey: (e: KeyboardEvent) 
         onCompositionStart={p.composition.start}
         onCompositionEnd={p.composition.end}
       />
+      <Show when={p.vim && nvimStatus() !== 'failed'}>
+        <NvimView state={nvimState} input={ta} maxRows={maxRows} onMouse={onMouse} onMetrics={onMetrics} />
+      </Show>
       {p.children}
       <div class="composer-trail">
         <Show when={p.phone}>

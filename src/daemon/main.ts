@@ -63,6 +63,7 @@ export async function main(argv: string[]): Promise<number> {
     console.error(`mdp daemon ${version} on 127.0.0.1:${d.port}`)
     for (const s of ['SIGINT', 'SIGTERM'] as const) process.on(s, () => void d.close())
     await d.closed
+    await routes.nvim.close() // process.exit would cut their ends short
     return 0
   } catch (e) {
     if (e instanceof AlreadyRunning) { console.error('mdp daemon: already running'); return 0 }

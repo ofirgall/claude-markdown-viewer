@@ -1,5 +1,6 @@
 // Dev/test only: renders a large fixture through the worker and the main-thread inserter.
 // The Playwright test calls window.__render() with a long-task observer installed.
+import '../styles/base.css' // the font variables
 import '../styles/markdown.css'
 import '../styles/hljs.css'
 import { renderMarkdown, insertBlocksAsync } from '../render/md'

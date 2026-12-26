@@ -96,7 +96,7 @@
 .cl-row.hi{background:color-mix(in srgb,var(--accent) 16%,transparent)}
 /* a passive list: pointing paints the row without highlighting it (composer-sources D5) */
 @media (hover:hover){.cl-passive .cl-row:not(.hi):hover{background:color-mix(in srgb,var(--fg-muted) 14%,transparent)}}
-.cl-name{flex:none;max-width:60%;overflow:hidden;text-overflow:ellipsis;font-family:var(--mono,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:.8rem}
+.cl-name{flex:none;max-width:60%;overflow:hidden;text-overflow:ellipsis;font-family:var(--mono);font-size:.8rem}
 .cl-desc{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--fg-muted);font-size:.76rem}
 /* the directory ellipsizes at its start, so the nearest folders stay */
 .cl-dir{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;direction:rtl;text-align:left;color:var(--fg-muted);font-size:.74rem}
@@ -113,7 +113,7 @@
 .word-chips::-webkit-scrollbar{display:none}
 .wc-chip{flex:none;display:flex;align-items:center;justify-content:center;box-sizing:border-box;min-width:44px;min-height:44px;max-width:62%;padding:0 .75rem;
   border:1px solid var(--stroke);border-radius:8px;cursor:pointer;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;
-  font-family:var(--mono,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:.82rem;white-space:nowrap}
+  font-family:var(--mono);font-size:.82rem;white-space:nowrap}
 .wc-chip:active,.wc-chip.hi{background:color-mix(in srgb,var(--accent) 16%,transparent)}
 .wc-chip.hi{border-color:var(--accent)}
 .wc-text{min-width:0;overflow:hidden;text-overflow:ellipsis}

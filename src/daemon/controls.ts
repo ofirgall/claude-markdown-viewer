@@ -68,6 +68,8 @@ export interface ControlsDeps {
   timeoutMs?: number
   commandsWaitMs?: number
   now?: () => number
+  /** the session's control stream closed and nothing replaced it */
+  onStreamClosed?: (session: string) => void
 }
 
 export interface Controls {
@@ -166,6 +168,7 @@ export function registerControls(d: Daemon, o: ControlsDeps): Controls {
       failPending(s, 'unavailable')
       o.log(`control stream closed session=${s}`)
       changed(s)
+      o.onStreamClosed?.(s)
     })
     changed(s)
   })

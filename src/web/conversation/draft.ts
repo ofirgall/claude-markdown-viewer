@@ -3,6 +3,7 @@
 import { batch, createSignal } from 'solid-js'
 import type { Session } from './data/session'
 import type { Transport } from './data/transport'
+import type { Field } from './field'
 import { addReady, clearAttachments, count as attachmentCount, busy as attachmentsBusy, hasFailed, readyIds, resetAttachments } from './attachments/state'
 import { withNotes } from './notes/prompt'
 import { notes, removeSent, resetNotes } from './notes/state'
@@ -28,9 +29,12 @@ let transport: Transport | undefined
 let rev = 0
 let synced = '' // the draft text as last fetched or written: a write of the same text is skipped
 let writing: string | null = null
-let el: HTMLTextAreaElement | undefined
+let field: Field | undefined
 
-export const registerField = (t: HTMLTextAreaElement | undefined): void => { el = t }
+export const registerField = (f: Field | undefined): void => { field = f }
+export const currentField = (): Field | undefined => field
+/** The draft replaces the text; what the field itself changes goes through setText. */
+const put = (t: string): void => { setText(t); field?.setAll(t) }
 // the transport adds what the host's writes need (same-origin: the X-MDP header)
 const api = (path: string, init: RequestInit = {}) =>
   transport!.fetch(path, { ...init, headers: init.body ? { 'content-type': 'application/json' } : {} })
@@ -52,7 +56,7 @@ export function initComposer(s: Session, t: Transport): void {
     const kept = atts.length && attachmentCount() ? atts.length : 0
     batch(() => {
       setUnsent(l => [...l.filter(n => n.id !== e.id), { id: e.id, preview, reason: e.reason || (e.state === 'failed' ? 'it failed' : 'it was dropped'), ...(kept ? { kept } : {}) }].slice(-5))
-      if (e.text && !text().trim()) { setText(e.text); setElsewhere(false) }
+      if (e.text && !text().trim()) { put(e.text); setElsewhere(false) }
       if (atts.length && !kept) addReady(atts)
     })
   })
@@ -60,7 +64,7 @@ export function initComposer(s: Session, t: Transport): void {
     setGone(false)
     if (conflict() || writing !== null) return // a write in flight settles it (its echo or a 409 carries the same news)
     if (!focused()) { // unfocused: show the latest
-      if (e.rev >= rev) batch(() => { rev = e.rev; synced = e.text; setText(e.text); setElsewhere(false) })
+      if (e.rev >= rev) batch(() => { rev = e.rev; synced = e.text; put(e.text); setElsewhere(false) })
       return
     }
     if (e.rev <= rev) return
@@ -83,9 +87,12 @@ export async function refresh(): Promise<void> {
   try { r = await api('draft') } catch { return }
   if (!r.ok) { agentGone(r.status); return }
   const d = (await r.json()) as DraftDto
+  // keys in flight are in text() first, or the fetched draft would overwrite them
+  const settling = field?.settle()
+  if (settling) await settling
   if (conflict()) return
   batch(() => {
-    if (text() === synced) { rev = d.rev; synced = d.text; setText(d.text); setElsewhere(false) }
+    if (text() === synced) { rev = d.rev; synced = d.text; put(d.text); setElsewhere(false) }
     else if (d.text !== synced) setElsewhere(true) // typed meanwhile and the draft moved: the write will be checked
     else rev = d.rev
   })
@@ -93,24 +100,43 @@ export async function refresh(): Promise<void> {
 
 /** Write the text if it changed since the last fetch. A 409 keeps the reader's text and opens the conflict. */
 export async function write(force = false): Promise<void> {
-  if (!session || sending() || (conflict() && !force)) return
+  const idle = () => !!session && !sending() && (!conflict() || force)
+  if (!idle()) return
+  // awaited only when it has to be: on blur and page close the request leaves inside the event's handler
+  const settling = field?.settle()
+  if (settling) { await settling; if (!idle()) return }
   const t = force ? conflict()!.mine : text()
   if (!force && (t === synced || writing === t)) return
   writing = t
   try {
     const r = await api('draft', { method: 'POST', keepalive: true, body: JSON.stringify({ text: t, base: force ? conflict()!.rev : rev, ...(force ? { force: true } : {}) }) })
     const d = await r.json().catch(() => ({}))
-    if (r.ok) batch(() => { rev = d.rev; synced = t; setText(t); setConflict(null); setElsewhere(false); setProblem(null) })
-    else if (r.status === 409) batch(() => { setText(t); setConflict({ mine: t, theirs: d.text ?? '', rev: d.rev }); setElsewhere(false) })
+    // a field that owns the text may have gone on since: only `keep mine` puts it back
+    const back = () => { if (force || !field?.owns) put(t) }
+    if (r.ok) batch(() => { rev = d.rev; synced = t; back(); setConflict(null); setElsewhere(false); setProblem(null) })
+    else if (r.status === 409) batch(() => { back(); setConflict({ mine: t, theirs: d.text ?? '', rev: d.rev }); setElsewhere(false) })
     else if (!agentGone(r.status)) setProblem(`Could not save the draft (${d.message ?? r.status}).`)
   } catch { setProblem('Could not save the draft: the viewer is not reachable.') } finally { writing = null }
+}
+
+/** the rev a write now would be based on */
+export const draftBase = (): number => rev
+/** A write the daemon made with nvim's keys (D5): what it saved, or the conflict it met. */
+export function noteSaved(s: { rev: number } | { error: string; text?: string; rev?: number }, t: string): void {
+  if (!('error' in s)) batch(() => { rev = s.rev; synced = t; setConflict(null); setElsewhere(false) })
+  else if (s.error === 'conflict') setConflict({ mine: t, theirs: s.text ?? '', rev: s.rev ?? rev })
+}
+/** The page is closing with keys nvim never answered: write what they would have typed. */
+export function saveOnClose(t: string): void {
+  if (!session || conflict() || t === synced) return
+  void api('draft', { method: 'POST', keepalive: true, body: JSON.stringify({ text: t, base: rev }) }).catch(() => {})
 }
 
 export const keepMine = (): Promise<void> => write(true)
 export function takeTheirs(): void {
   const c = conflict()
   if (!c) return
-  batch(() => { rev = c.rev; synced = c.theirs; setText(c.theirs); setConflict(null); setElsewhere(false) })
+  batch(() => { rev = c.rev; synced = c.theirs; put(c.theirs); setConflict(null); setElsewhere(false) })
 }
 
 const REASON: Record<string, string> = {
@@ -148,6 +174,8 @@ export const [waitingSend, setWaitingSend] = createSignal<'submit' | 'steer' | n
  */
 export async function send(mode: 'submit' | 'steer'): Promise<void> {
   if (!session || sending()) return
+  const settling = field?.settle()
+  if (settling) { await settling; if (!session || sending()) return }
   if (mode === 'steer' && !canSteer()) return
   const t = text()
   const n = attachmentCount()
@@ -164,26 +192,18 @@ export async function send(mode: 'submit' | 'steer'): Promise<void> {
     // `text` always present with attachments, also empty, so the daemon never substitutes the draft (D8)
     const r = await api('submit', { method: 'POST', body: JSON.stringify(ids.length ? { text: body, mode, attachments: ids } : { text: body, mode }) })
     const d = await r.json().catch(() => ({}))
-    if (r.ok) batch(() => { rev = d.rev ?? rev; synced = d.text ?? ''; setText(synced); setConflict(null); setElsewhere(false); if (ids.length) clearAttachments(); removeSent(sent) })
+    if (r.ok) batch(() => { rev = d.rev ?? rev; synced = d.text ?? ''; put(synced); setConflict(null); setElsewhere(false); if (ids.length) clearAttachments(); removeSent(sent) })
     else if (d.reason && d.message) setProblem(String(d.message))
     else setProblem(`${REASON[d.error] ?? `Failed (${r.status})`}${d.message ? `: ${d.message}` : ''}`)
   } catch { setProblem('Could not send: the viewer is not reachable.') } finally { setSending(false) }
 }
 
 /** `i` on the page. */
-export function focusComposer(): void { el?.focus() }
-
-/** Set the text and put the caret at `caret` (an autocomplete insertion: composer-controls U10, U11); the field keeps its focus. */
-export function setTextAt(t: string, caret: number): void {
-  setText(t)
-  if (!el) return
-  if (el.value !== t) el.value = t
-  el.setSelectionRange(caret, caret)
-}
+export function focusComposer(): void { field?.focus() }
 
 /** Window-level triggers; returns the disposer. */
 export function installComposerSync(): () => void {
-  const active = () => !!el && document.activeElement === el
+  const active = () => !!field && document.activeElement === field.el
   const onVis = () => { if (!active()) return; if (document.hidden) void write(); else void refresh() }
   const onBlur = () => { if (active()) void write() }
   const onFocus = () => { if (active()) void refresh() }
@@ -203,5 +223,5 @@ export function resetDraft(): void {
   resetAttachments() // uploads stop, thumbnails are released (the reload copy stays)
   resetNotes() // the reload copy stays
   offQueue?.(); offQueue = undefined
-  session = undefined; transport = undefined; el = undefined; rev = 0; synced = ''; writing = null
+  session = undefined; transport = undefined; field = undefined; rev = 0; synced = ''; writing = null
 }

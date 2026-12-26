@@ -22,6 +22,7 @@ import { registerChanges } from './changes-routes.ts'
 import { registerGit } from './git-routes.ts'
 import type { GitOptions } from './git.ts'
 import { registerDocs, type DocRegistry } from './docs.ts'
+import { registerNvim, vimOn, type NvimRoutes, type NvimRouteOptions } from './nvim-routes.ts'
 import { search, parseKinds } from './search.ts'
 import { WordCatalog } from './words.ts'
 import { isSessionId, type SessionStore } from './store.ts'
@@ -114,6 +115,8 @@ export interface RouteOptions {
   projectsDir?: string
   /** looking for terminal images: the retry delays and the reader (tests) */
   imageLookup?: LookupOptions
+  /** the composer's nvim: its starter and the clock of its ends (tests) */
+  nvim?: NvimRouteOptions
 }
 export interface Routes {
   hub: SseHub
@@ -127,6 +130,8 @@ export interface Routes {
   controls: Controls
   /** attachment storage and its retention sweep (attachments.ts) */
   attachments: Attachments
+  /** the composers' nvim processes (nvim-routes.ts) */
+  nvim: NvimRoutes
   close(): void
 }
 
@@ -171,10 +176,11 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
 
   // `working` is derived, never stored: the newest turn is unsealed and the session's mod pushed since this daemon started.
   // `controls` is the controls registry's view (composer-controls): the mod's last report, or `available: false`.
+  // `vim` tells the page that the session's options turn vim mode on.
   // `agents` is the counts of the session's agents table (subagent-view D5, D11), as served: running and waiting agents count as running.
   const withLive = async (id: string, idx: SessionIndex): Promise<SessionIndex> => {
     const last = idx.turns[idx.turns.length - 1]
-    return { ...idx, working: !!last && !last.sealed && pushed.has(id), controls: controls.view(id), agents: await store.agentCounts(id) }
+    return { ...idx, ...(vimOn(idx.options) ? { vim: true as const } : {}), working: !!last && !last.sealed && pushed.has(id), controls: controls.view(id), agents: await store.agentCounts(id) }
   }
   const lastWorking = new Map<string, boolean>() // what pages were last told, to catch a flip the index signature misses
   const lastCounts = new Map<string, string>() // the agent counts pages were last told, for the same reason
@@ -371,7 +377,12 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
   const queue = registerQueue(d, { hub, store, jsonBody, log: plog })
   const status = registerStatus(d, { hub, store, jsonBody, log: plog, ledgerPath: o.statusLedgerPath })
   const paths = registerPaths(d, { store, guard })
-  const controls = registerControls(d, { hub, store, guard, jsonBody, log: plog, paths, timeoutMs: o.controlsTimeoutMs, home: o.controlsHome })
+  const controls = registerControls(d, { hub, store, guard, jsonBody, log: plog, paths, timeoutMs: o.controlsTimeoutMs, home: o.controlsHome,
+    onStreamClosed: s => nvim.sessionLost(s, () => controls.available(s)) })
+  const nvim: NvimRoutes = registerNvim(d, {
+    store, guard, log: plog, ...o.nvim, cwdOf: s => controls.state(s)?.cwd,
+    draftPut: bridge && ((s, text, base, force) => bridge.draftPut(s, text, base, force)),
+  })
 
   // ---- the word catalogue (composer-sources D2, D3): protected as the draft is; the words are never logged
   const words = new WordCatalog(store)
@@ -595,6 +606,7 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
     if (!idx) return notFound(res)
     const since = num(url.searchParams.get('since')) ?? num((req.headers['last-event-id'] as string | undefined) ?? null)
     // `agents` goes out on every connect, right after `version` and before anything replayed (subagent-view D7)
+    nvim.stream(id, url.searchParams.get('page'), res)
     const head = async () => frame('agents', (await store.agentList(id)) ?? { agents: [] })
     await hub.subscribe(id, since, idx.seq, req, res, async s => {
       const cur = (await store.index(id)) as SessionIndex
@@ -667,12 +679,13 @@ export function registerRoutes(d: Daemon, o: RouteOptions): Routes {
     paths,
     controls,
     attachments,
+    nvim,
     hub,
     docs,
     emitFile(session, p, content) {
       const hash = crypto.createHash('sha1').update(content).digest('hex')
       hub.broadcast(session, 'file', { path: p, hash })
     },
-    close() { lookup.close(); for (const h of hintAt.values()) clearTimeout(h.timer); clearInterval(timer); clearInterval(fileTimer); clearInterval(sweepTimer); docs.close(); hub.close() },
+    close() { lookup.close(); for (const h of hintAt.values()) clearTimeout(h.timer); clearInterval(timer); clearInterval(fileTimer); clearInterval(sweepTimer); docs.close(); hub.close(); void nvim.close() },
   }
 }

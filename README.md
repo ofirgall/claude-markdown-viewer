@@ -179,7 +179,7 @@ When the session's agent can be reached, a composer floats under the conversatio
 | Key (in the composer) | Action |
 | --- | --- |
 | `i` | Focus it (from the page) |
-| `Esc` | Save the draft and give the keys back to the page |
+| `Esc` | Save the draft and give the keys back to the page (in [vim mode](#vim-mode), from normal mode) |
 | `Cmd/Ctrl+Enter` | Send the text as the agent's next prompt; the draft is cleared on success, kept with the reason on failure |
 | `Alt+Enter` | Steer the agent while it works (only shown when the agent supports it) |
 | `Cmd/Ctrl+.` | Stop Claude's running turn; the text and the focus stay |
@@ -194,6 +194,48 @@ The composer also has a **Send** button, and a **Steer** button while Claude wor
 In these two lists `Tab` highlights the first row, then `Tab`, `Shift+Tab` and `↑`/`↓` move and `Enter` chooses. Until then `Enter` is a new line, `↑`/`↓` move the caret, and pointing at a row does not choose it (a click does). In every list `Esc` closes the list only, and `Cmd/Ctrl+Enter` sends the text as typed.
 
 **Syncing** happens at focus boundaries, never per keystroke: the draft is fetched when you focus the composer (and when the tab or window becomes visible or focused) and written when you leave it (blur, tab hidden, window blur, `Esc`). If the draft changed elsewhere while you typed, a "changed elsewhere" marker shows; if both sides changed, the conflict shows both texts and you choose "keep mine" (write over it) or "take theirs" (drop your text). Replaced drafts go to a per-agent history.
+
+### Vim mode
+
+On the desktop layout the composer can be driven by a headless nvim running your own config: motions, operators, registers, macros, undo, search, `:` commands and your mappings are nvim's, and the page draws the prompt in its own look, with a row for the mode, pending keys, the `:` and `/` line and nvim's messages. It is off by default; the phone layout and embeds keep the plain box. Turn it on with `vimMode` (needs nvim 0.10 or newer):
+
+```json
+"pluginConfigs": {
+  "markdown-preview@claude-markdown-viewer": {
+    "options": { "vimMode": true, "nvimCommand": "nvim" }
+  }
+}
+```
+
+`nvimCommand` is the program with its arguments and leading `NAME=value` words, run without a shell. For a light [KoalaVim](https://github.com/KoalaVim/KoalaVim) profile: `KOALA_MODE=edit-prompt KOALA_NO_SESSION=1 kv`.
+
+**nvim can run commands on your computer (`:!`, plugins) without Claude's permission prompts.** So only the viewer's own page on this computer can start it or send it keys, not a host app or an embed. What it shows goes to that page only.
+
+| Key | Action |
+| --- | --- |
+| `Esc` | nvim's own: leaves insert, replace or visual mode, or drops what is pending. In normal mode with nothing pending (and no macro recording) it saves the draft and leaves the composer; your normal-mode `Esc` mapping still runs. With a list open it closes the list only |
+| `:w` | Save the draft and stay |
+| `:q`, `:wq`, `ZZ` (also `:q!`, `:x`, `ZQ`) | Save the draft and leave. Nothing is sent or dropped, and no file is written |
+| `Cmd/Ctrl+Enter`, `Alt+Enter`, `Cmd/Ctrl+.` | Send, steer, stop, in every mode |
+| `Cmd+C`, `Cmd+X`, `Cmd+V` (macOS) | Copy or cut the visual selection; paste as it is, as one undo step |
+| `Cmd+A`, `Cmd+Z`, `Shift+Cmd+Z` (macOS) | Select all, undo, redo |
+| `Ctrl+Shift+C`, `Ctrl+Shift+V` (Linux, Windows) | Copy, paste |
+| `Alt` + a key | Your `<M-…>` mapping for the mode, if there is one; else what the keyboard layout types |
+| Other keys, `Ctrl` combinations included | nvim's. Browsers on Linux and Windows keep `Ctrl+W`, `Ctrl+N` and `Ctrl+T` for themselves |
+
+- **Completion** is the page's lists, as above. nvim's insert menus are off for the prompt (blink.cmp and nvim-cmp too). Completion in the `:` line is nvim's.
+- **Look:** the prompt is monospace (`monoFont`) and shows the raw text (render-markdown and concealing are off there). Popups such as which-key show over the composer in nvim's colours.
+- **If nvim fails:** when it is not found or is killed, the composer becomes the plain box with your text, says why and offers **Try again**. When it stops answering for 2 seconds, **Use the plain box** is offered.
+- **One nvim per page**, started when the composer is first focused. It ends when the page or the session has been gone for 30 seconds, after 30 minutes without focus, after `:qa`, or with the daemon; the next focus starts a new one with the same text (without the old undo history and registers). At most 8 run; past that the longest unused one (idle for a minute or more) makes room.
+- **Your config** can tell it runs in the composer by `vim.g.mdp_composer` (or `$MDP_COMPOSER`). The agent's and its pane's variables (`CLAUDE*`, `HERDR_*`, `HC_*`, `AGENTS_BRIDGE_*`) are removed from its environment.
+
+  ```lua
+  if vim.g.mdp_composer then
+    vim.keymap.set('i', 'jk', '<Esc>')
+  end
+  ```
+
+- **Known limits:** a mapping on `<Esc><Esc>` does not fire; `<C-w>c` leaves the composer, like `:q`; in insert mode `Ctrl+N`, `Ctrl+P` and `Ctrl+X`, which ask for nvim's completion, do nothing unless you map them.
 
 ### agents-bridge
 
@@ -311,6 +353,7 @@ type TransportState = 'connecting' | 'live' | 'offline'
 - One conversation is mounted at a time, and it scrolls the **host page** (the list works on the window, as on the page), so give it a screen of its own: mount it where it starts at the top of the viewport, with no scrolling ancestor of its own. The header is sticky and the sheets are fixed to the viewport.
 - The daemon's `theme.css` and `custom.css` are not part of the data API, so the embed uses its built-in light and dark palettes (`theme`).
 - The [review of changes](#review-of-changes) is part of the embed (its phone layout unless `layout: 'desktop'`): it shows when the daemon's protocol minor is 3 or more, needs no mount option, adds no history entry (a host that wants its Back to close the review has no hook for it yet), and leaves no class (`review-open`) or state behind on unmount. Pass the `worktree` event through with the others.
+- [Vim mode](#vim-mode) is never part of the embed. A host gets no `nvim` events (protocol 1.7), which go to the page that owns the nvim, and can ignore the index's `vim` field.
 - The phone layout reports its answers to asks as `from: 'phone'`; opening a file pushes one history entry (Back closes it).
 - The desktop page never switches to the phone layout by window width. To see the phone layout on the daemon's own page, add `?layout=phone` to its address.
 
@@ -331,6 +374,10 @@ Set in `/plugin` (Configure), or in `settings.json`:
 | `theme` | `github` | `github`, `github-dark-ofir`, `catppuccin-mocha`/`-latte`, `tokyo-night`/`-day`, `gruvbox-dark`/`-light`, `rose-pine`/`-dawn`, `dracula`, `nord` |
 | `inlineCodeColor` | theme | Color of `` `inline code` `` |
 | `strongColor` | theme | Color of **bold** |
+| `textFont` | system interface font | Font of the page's text: a family or a list (`Inter`, or `"IBM Plex Sans", serif`). The built-in fonts follow, so a missing one falls back |
+| `monoFont` | `ui-monospace` | Font of code, paths, diffs and the composer in [vim mode](#vim-mode), in the same form. A value that is not a list of family names is ignored |
+| `vimMode` | `false` | Write the prompt with your own nvim ([vim mode](#vim-mode)). nvim can run commands without Claude's permission prompts |
+| `nvimCommand` | `nvim` | The command vim mode runs, with arguments and leading `NAME=value` words; no shell |
 | `customCss` | `~/.claude/markdown-preview/custom.css` | A stylesheet loaded last; it can override the theme's CSS variables (see `src/shared/themes.ts`) |
 
 ## How it works
@@ -357,7 +404,7 @@ One small daemon per machine (`mdp daemon`, started on demand by the mod or `mdp
   ```
 - **Images pasted in the terminal.** The engine's messages carry a prompt's text but not its images, so the daemon reads them from the session's own Claude Code transcript (`<config>/projects/<dir>/<session id>.jsonl`; not a documented format, and anything unexpected leaves the prompt as plain text). The mod sends the file's path with a push when it is new or changed; the daemon takes it only when it is absolute, named `<session id>.jsonl` and really a regular file of that name, and for a session without one it searches `<CLAUDE_CONFIG_DIR or ~/.claude>/projects`. No page or proxy request can choose the file, and paths written in a prompt are never read. It looks in the background, so no push or page request waits: after a push, for the changed turns whose prompt has `[Image #N]` (at once, then after 250 ms, 1 s, 3 s and 10 s, until the images are there or the transcript has moved on without any), and once per daemon run when a page opens a session, for turns recorded without them. A turn is matched to its transcript row by the prompt's text, equal texts paired from the newest; while the transcript holds fewer rows of a text than there are turns with it, none of them is paired. Each image is stored like an upload (same content checks and limits, not the 10 per send) and counts as sent when stored, so retention removes it 30 days later; the turn still lists it, and it is not stored again. It is listed in `Turn.attachments` as `Image #N` with `mark: N` (`Image` without `mark` when the number is not certain). The turn gets a new `rev` and the pages `index` and `turn` events; the mod's next push is not refused for it. Images in tool results and in subagents' conversations are not read.
 - **Proxy access.** A process of the same user (the herdr-mobile host, for one) gets the port, token and data protocol from `mdp daemon --ensure` (one JSON line, `{"port":…,"token":…,"version":…,"protocol":{"major":1,"minor":0}}`; it starts the daemon if needed), and sends the token as `Authorization: Bearer <token>` on `/api/*` instead of the cookie or `?k=`. The Host check still applies; a Bearer write needs no `X-MDP` header or Origin, and a request that carries both an Origin and the Bearer token is refused. The pages (`/s/<id>`, `/assets/`) are not served this way. `GET /api/s/<id>/status` answers `{known, live, title}` (`live`: the mod pushed since the daemon started, an ask is open, or the bridge reaches its agent), to map an agent's transcript id to its conversation.
-- **Protocol version.** The session index, `/health` and `--ensure` carry `protocol: {major, minor}` (now `1.6`: `1.1` added the session controls, `1.2` attachments, `1.3` the change routes and the `worktree` event, `1.4` the session status, `1.5` agents, `1.6` `Attachment.mark`, the number of a terminal prompt's image). Within a major version fields are only added; a client that supports one major shows an "update" notice on another.
+- **Protocol version.** The session index, `/health` and `--ensure` carry `protocol: {major, minor}` (now `1.7`: `1.1` added the session controls, `1.2` attachments, `1.3` the change routes and the `worktree` event, `1.4` the session status, `1.5` agents, `1.6` `Attachment.mark`, the number of a terminal prompt's image, `1.7` vim mode's nvim routes and `nvim` event). Within a major version fields are only added; a client that supports one major shows an "update" notice on another.
 
 - **Words.** `GET /api/s/<id>/words` (same protection as the draft routes) answers `{rev, words}`: at most 5,000 distinct identifiers from the session's prompts, Claude's replies and the code in them, and the base names of the files it edited, newest turn first. A word has 4 to 80 characters and an inner capital, a digit beside letters, `_`, `$`, or an inner `.` or `/`; a word with only a hyphen counts when it is in code. Hashes and UUIDs are left out, and tool input and output, what a `!` or local slash command printed, subagents' text and task notifications are never read. The answer is compressed, with `rev` as its ETag (`304` when the words are the same); `404` for an unknown session. A client checks for the `404`, not the protocol number.
 - **Changes and the workspace diff (protocol 1.3).** All GET, read-only, under `/api/s/<id>/`; a client checks `protocol.minor >= 3` first. Recorded edits (what Claude's Edit, Write and NotebookEdit calls changed): `changes/t/<n>[.<rev>]?[rev=][&path=][&full=1][&ctx=all]` (a turn's files, each with a net diff and its edits; `full` and `ctx` need `path`; a sealed turn at an explicit rev is immutable, the live turn is `no-store`) and `changes/file?path=[&ctx=all]` (one edited file across the session; `404` for a path Claude never edited). The workspace diff, from git: `git?base=head|branch` answers `{root, base: {kind, sha, label}, files: [{path, oldPath?, status, add, del, binary?}], total, truncated?}` (no hunks; `status` is `added|modified|deleted|renamed|untracked`; `add: -1` is an untracked file over 1 MB; at most 1,000 files, `total` counts all) or, with status `200`, `{unavailable: 'no-workspace'|'not-a-repo'|'timeout'|'error', message}`; `git/file?base=&path=[&full=1][&ctx=all]` answers one file's `{path, oldPath?, status, add, del, binary?, hunks, truncated?, expandable, base: {sha}}`, `404` unless the path is in the summary for that base (at most 2 s old, else it is recomputed first), the same `unavailable` object at `200` when git fails. `head` is `HEAD` (an empty tree before the first commit), `branch` is where the branch left the default branch (on the default branch: its upstream, else `HEAD`); `base.label` says which. Any other `base`, `full` other than `1` or `ctx` other than `all` is `400`. Diffs are cut at 3,000 lines (`truncated.lines` is the total; `full=1` or `ctx=all` raise the cap to 50,000). The workspace is the session's `meta.workspace`; git runs read-only (no shell, `GIT_OPTIONAL_LOCKS=0` and a private copy of the index, no fsmonitor, external diff or textconv, 5 s for a summary and 10 s for a file, one process per session and four overall). The SSE event `worktree` (`{}`) says the workspace may have changed after an Edit, Write or Bash call completed, at most once per second per session (a leading and a trailing hint); it is not replayed on reconnect. Changes made outside the session show on the next request.

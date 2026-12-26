@@ -41,6 +41,30 @@
       "description": "Text color of **bold** text, e.g. #7a9cff. Empty uses the theme.",
       "default": ""
     },
+    "textFont": {
+      "type": "string",
+      "title": "Text font",
+      "description": "Font family of the page's text, one or a list, e.g. Inter or \"IBM Plex Sans\", serif. Empty uses the system's interface font.",
+      "default": ""
+    },
+    "monoFont": {
+      "type": "string",
+      "title": "Monospace font",
+      "description": "Font family of code, paths, diffs and the composer in vim mode, one or a list, e.g. JetBrains Mono. Empty uses the system's monospace font.",
+      "default": ""
+    },
+    "vimMode": {
+      "type": "boolean",
+      "title": "Vim mode",
+      "description": "Edit the page's prompt with a headless nvim and your own config. nvim can run commands on this computer without Claude's permission prompts.",
+      "default": false
+    },
+    "nvimCommand": {
+      "type": "string",
+      "title": "nvim command",
+      "description": "The command vim mode runs, with arguments and leading NAME=value words; no shell, e.g. KOALA_MODE=edit-prompt kv.",
+      "default": "nvim"
+    },
     "customCss": {
       "type": "string",
       "title": "Custom CSS",

@@ -10,6 +10,7 @@ import os, { homedir, tmpdir } from "node:os";
 import { access, chmod, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import zlib, { gunzip, gzip as gzip$1 } from "node:zlib";
 import { promisify } from "node:util";
+import { setTimeout as setTimeout$1 } from "node:timers/promises";
 import { Readable } from "node:stream";
 // src/daemon/http.ts
 /**
@@ -232,7 +233,7 @@ var AlreadyRunning = class extends Error {
 		super("already running");
 	}
 };
-var sleep$1 = (ms) => new Promise((r) => setTimeout(r, ms));
+var sleep$2 = (ms) => new Promise((r) => setTimeout(r, ms));
 function listen(server, sockPath) {
 	return new Promise((resolve, reject) => {
 		const onErr = (e) => e.code === "EADDRINUSE" ? resolve("inuse") : reject(e);
@@ -264,7 +265,7 @@ async function acquire(server, sockPath) {
 			} catch {}
 		}
 		if (!held) {
-			await sleep$1(25);
+			await sleep$2(25);
 			continue;
 		}
 		try {
@@ -282,7 +283,7 @@ async function acquire(server, sockPath) {
 // src/shared/ask-protocol.ts
 var PROTOCOL$1 = {
 	major: 1,
-	minor: 6
+	minor: 7
 };
 var ASK_KINDS = [
 	"question",
@@ -327,7 +328,7 @@ function writeInfo(runDir, info) {
 }
 // src/daemon/lifecycle.ts
 var DEFAULT_IDLE_MS = 18e5;
-var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+var sleep$1 = (ms) => new Promise((r) => setTimeout(r, ms));
 var SEMVER = /^(\d+)\.(\d+)\.(\d+)$/;
 /** Is version a strictly newer than b? Unparseable versions are never newer. */
 function newer(a, b) {
@@ -448,7 +449,7 @@ async function ensure(opts) {
 	if (h && newer(opts.version, h.version)) {
 		await sockRequest(sockPath, "POST", "/admin/exit", {}).catch(() => {});
 		const end = Date.now() + timeout;
-		while (Date.now() < end && await probe(sockPath, 300)) await sleep(25);
+		while (Date.now() < end && await probe(sockPath, 300)) await sleep$1(25);
 		h = null;
 	}
 	if (!h) {
@@ -468,7 +469,7 @@ async function ensure(opts) {
 		}).unref();
 		started = true;
 		const end = Date.now() + timeout;
-		while (Date.now() < end && !(h = await health(sockPath))) await sleep(25);
+		while (Date.now() < end && !(h = await health(sockPath))) await sleep$1(25);
 		if (!h) throw new Error("daemon did not become ready");
 	}
 	const info = readInfo(runDir);
@@ -3292,6 +3293,14 @@ var SessionStore = class {
 		const l = await this.get(id);
 		return l && buildIndex$1(l.state, this.agentEdits(l, await this.table(l)));
 	}
+	/** The pushed options and workspace alone: cheap enough for every key of the composer's nvim. */
+	async config(id) {
+		const l = await this.get(id);
+		return l && {
+			options: l.state.options,
+			workspace: l.state.meta?.workspace
+		};
+	}
 	/** The agents of a session by start, all of them; each status as served (`unknown` until the session's mod pushed). */
 	async agents(id) {
 		const l = await this.get(id);
@@ -4145,16 +4154,16 @@ var SseHub = class {
 // src/daemon/ask-registry.ts
 var ASK_ID = /^[A-Za-z0-9._:@-]{1,200}$/;
 var KEEP_CLOSED = 50;
-var str$1 = (v) => typeof v === "string" ? v : "";
+var str$2 = (v) => typeof v === "string" ? v : "";
 /** One line for alerts, from whatever the mod put in the payload; never the whole of it. */
 function summarize(kind, payload) {
 	const p = payload && typeof payload === "object" ? payload : {};
 	const first = Array.isArray(p.questions) ? p.questions[0] : void 0;
 	let s = "";
-	if (kind === "question") s = str$1(first?.question) || str$1(p.question);
+	if (kind === "question") s = str$2(first?.question) || str$2(p.question);
 	else if (kind === "plan") s = "Plan approval";
-	else if (kind === "permission") s = [str$1(p.tool), str$1(p.summary) || str$1(p.input)].filter(Boolean).join(": ");
-	else s = str$1(p.message);
+	else if (kind === "permission") s = [str$2(p.tool), str$2(p.summary) || str$2(p.input)].filter(Boolean).join(": ");
+	else s = str$2(p.message);
 	s = s.replace(/\s+/g, " ").trim();
 	return s.length > 200 ? s.slice(0, 199) + "…" : s || kind;
 }
@@ -4753,7 +4762,7 @@ var MAX_PATH$2 = 4096;
 var SAME_WINDOW_S = 60;
 var isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var num$1 = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0;
-var str = (v, max = 200) => typeof v === "string" && v.length > 0 && v.length <= max;
+var str$1 = (v, max = 200) => typeof v === "string" && v.length > 0 && v.length <= max;
 /** Check a report's shape and bounds; returns the report rebuilt from the known fields only, or the first problem (never a value: it may be the email) */
 function parseReport(b) {
 	const bad = (field) => ({ error: `bad ${field}` });
@@ -4761,17 +4770,17 @@ function parseReport(b) {
 	if (!isSessionId(b.session)) return bad("session");
 	if (typeof b.configDir !== "string" || b.configDir.length > MAX_PATH$2 || !isAbsolute(b.configDir)) return bad("configDir");
 	if (!num$1(b.at)) return bad("at");
-	if (!isObj(b.model) || !str(b.model.id) || !str(b.model.name)) return bad("model");
+	if (!isObj(b.model) || !str$1(b.model.id) || !str$1(b.model.name)) return bad("model");
 	if (b.thinking !== void 0 && typeof b.thinking !== "boolean") return bad("thinking");
 	if (b.fast !== void 0 && typeof b.fast !== "boolean") return bad("fast");
-	if (b.effort !== void 0 && !str(b.effort) && !num$1(b.effort)) return bad("effort");
+	if (b.effort !== void 0 && !str$1(b.effort) && !num$1(b.effort)) return bad("effort");
 	if (!isObj(b.context) || !num$1(b.context.window) || b.context.tokens !== void 0 && !num$1(b.context.tokens)) return bad("context");
 	const c = b.compact;
 	if (!isObj(c) || !num$1(c.window) || c.threshold !== null && !num$1(c.threshold) || typeof c.enabled !== "boolean") return bad("compact");
 	if (!Array.isArray(b.rateLimits) || b.rateLimits.length > 8) return bad("rateLimits");
 	const rateLimits = [];
 	for (const l of b.rateLimits) {
-		if (!isObj(l) || !str(l.kind) || !num$1(l.percentUsed) || l.resetsAt !== void 0 && !str(l.resetsAt)) return bad("rateLimits");
+		if (!isObj(l) || !str$1(l.kind) || !num$1(l.percentUsed) || l.resetsAt !== void 0 && !str$1(l.resetsAt)) return bad("rateLimits");
 		rateLimits.push({
 			kind: l.kind,
 			percentUsed: l.percentUsed,
@@ -4779,11 +4788,11 @@ function parseReport(b) {
 		});
 	}
 	if (b.cost !== void 0 && (!isObj(b.cost) || !num$1(b.cost.usd) || b.cost.hasUnknownPrice !== void 0 && b.cost.hasUnknownPrice !== true)) return bad("cost");
-	if (b.email !== void 0 && !str(b.email, 320)) return bad("email");
+	if (b.email !== void 0 && !str$1(b.email, 320)) return bad("email");
 	let worktree;
 	if (b.worktree !== void 0) {
 		const w = b.worktree;
-		if (!isObj(w) || !str(w.name) || !str(w.path, MAX_PATH$2) || w.branch !== null && !str(w.branch)) return bad("worktree");
+		if (!isObj(w) || !str$1(w.name) || !str$1(w.path, MAX_PATH$2) || w.branch !== null && !str$1(w.branch)) return bad("worktree");
 		worktree = {
 			name: w.name,
 			path: w.path,
@@ -5383,6 +5392,7 @@ function registerControls(d, o) {
 			failPending(s, "unavailable");
 			o.log(`control stream closed session=${s}`);
 			changed(s);
+			o.onStreamClosed?.(s);
 		});
 		changed(s);
 	});
@@ -7803,6 +7813,36 @@ var VARIANTS = { "github-dark-ofir": {
 	}
 } };
 var safeColor = (s) => typeof s === "string" && /^(#[0-9a-fA-F]{3,8}|[a-zA-Z]+|(rgb|rgba|hsl|hsla|oklch|lab|lch)\([0-9.,%\s/+-]+\))$/.test(s.trim()) ? s.trim() : "";
+var GENERIC = /* @__PURE__ */ new Set([
+	"serif",
+	"sans-serif",
+	"monospace",
+	"cursive",
+	"fantasy",
+	"system-ui",
+	"ui-serif",
+	"ui-sans-serif",
+	"ui-monospace",
+	"ui-rounded",
+	"math",
+	"emoji",
+	"fangsong",
+	"-apple-system",
+	"blinkmacsystemfont"
+]);
+var NAME = /^[\p{L}\p{M}\p{N} _.-]+$/u;
+function fontList(s) {
+	if (typeof s !== "string" || s.length > 300 || /[;{}()<>\\@\p{Cc}\u2028\u2029]|\/\*/u.test(s)) return "";
+	const out = [];
+	for (const part of s.split(",")) {
+		const quoted = /^ *(?:"([^"]*)"|'([^']*)') *$/.exec(part);
+		const name = (quoted ? quoted[1] ?? quoted[2] : part).trim();
+		if (GENERIC.has(name.toLowerCase())) out.push(name);
+		else if (quoted ? name && !name.includes("\"") : NAME.test(name)) out.push(`"${name}"`);
+		else return "";
+	}
+	return out.join(",");
+}
 function vars(p) {
 	const dark = p.mode === "dark";
 	const v = {
@@ -7853,6 +7893,8 @@ function themeCss(options) {
 	const light = main?.mode === "light" ? main : pair;
 	const inline = safeColor(options.inlineCodeColor);
 	const strong = safeColor(options.strongColor);
+	const text = fontList(options.textFont);
+	const mono = fontList(options.monoFont);
 	return [
 		`/* generated by markdown-preview from its settings: theme ${name} */`,
 		`:root{--configured-theme:${name};${main || variant ? `--configured-mode:${(main ?? variant).mode};` : ""}}`,
@@ -7861,6 +7903,8 @@ function themeCss(options) {
 		variant ? `[data-theme="${variant.mode}"]{${Object.entries(variant.vars).map(([k, v]) => `--${k}:${v};`).join("")}}` : "",
 		inline ? `:root{--inline-code:${inline};}` : "",
 		strong ? `:root{--strong:${strong};}` : "",
+		text ? `:root{--font-text:${text},var(--font-text-default);}\n:where(button,input,select){font-family:var(--font-text);}` : "",
+		mono ? `:root{--mono:${mono},var(--mono-default);}\n:where(pre,code,samp){font-family:var(--mono);}` : "",
 		""
 	].join("\n");
 }
@@ -8212,6 +8256,2775 @@ function registerDocs(d, o) {
 		});
 	}));
 	return reg;
+}
+// src/daemon/msgpack.ts
+/** An extension value. nvim's handles are ext 0 (buffer), 1 (window), 2 (tabpage); they encode back as they came. */
+var Ext = class {
+	type;
+	data;
+	constructor(type, data) {
+		this.type = type;
+		this.data = Buffer.from(data);
+	}
+	/** the handle number: the data is itself a msgpack integer */
+	get id() {
+		return Number(new Decoder().push(this.data)[0]);
+	}
+};
+var MsgpackError = class extends Error {
+	constructor(message) {
+		super(`msgpack: ${message}`);
+		this.name = "MsgpackError";
+	}
+};
+var MAX_DEPTH = 128;
+/** `undefined` object values are left out, as JSON does; a lone surrogate becomes U+FFFD. */
+function encode(value) {
+	let buf = Buffer.allocUnsafe(256);
+	let n = 0;
+	const room = (k) => {
+		if (n + k <= buf.length) return;
+		const next = Buffer.allocUnsafe(Math.max(buf.length * 2, n + k));
+		buf.copy(next, 0, 0, n);
+		buf = next;
+	};
+	const u8 = (tag, v) => {
+		room(2);
+		buf[n++] = tag;
+		buf[n++] = v & 255;
+	};
+	const u16 = (tag, v) => {
+		room(3);
+		buf[n++] = tag;
+		n = buf.writeUInt16BE(v, n);
+	};
+	const u32 = (tag, v) => {
+		room(5);
+		buf[n++] = tag;
+		n = buf.writeUInt32BE(v, n);
+	};
+	const one = (b) => {
+		room(1);
+		buf[n++] = b;
+	};
+	const bytes = (b) => {
+		room(b.length);
+		buf.set(b, n);
+		n += b.length;
+	};
+	/** header of a sized value: `fix` below `fixMax`, else 8 (when the format has one), 16 or 32 bits */
+	const head = (len, fix, fixMax, t8, t16, t32) => {
+		if (len < fixMax) one(fix | len);
+		else if (t8 && len <= 255) u8(t8, len);
+		else if (len <= 65535) u16(t16, len);
+		else u32(t32, len);
+	};
+	const big = (v) => {
+		room(9);
+		if (v >= 0n) {
+			buf[n++] = 207;
+			n = buf.writeBigUInt64BE(v, n);
+		} else {
+			buf[n++] = 211;
+			n = buf.writeBigInt64BE(v, n);
+		}
+	};
+	const int = (v) => {
+		if (v >= 0) {
+			if (v < 128) one(v);
+			else if (v <= 255) u8(204, v);
+			else if (v <= 65535) u16(205, v);
+			else if (v <= 0xffffffff) u32(206, v);
+			else big(BigInt(v));
+		} else if (v >= -32) one(v & 255);
+		else if (v >= -128) u8(208, v);
+		else if (v >= -32768) u16(209, v & 65535);
+		else if (v >= -0x80000000) u32(210, v >>> 0);
+		else big(BigInt(v));
+	};
+	const put = (v, depth) => {
+		if (depth > MAX_DEPTH) throw new MsgpackError("nested too deeply (a cycle?)");
+		if (v === null || v === void 0) one(192);
+		else if (typeof v === "boolean") one(v ? 195 : 194);
+		else if (typeof v === "number") {
+			if (Number.isSafeInteger(v)) int(v);
+			else {
+				room(9);
+				buf[n++] = 203;
+				n = buf.writeDoubleBE(v, n);
+			}
+		} else if (typeof v === "bigint") {
+			if (v < -(1n << 63n) || v >= 1n << 64n) throw new MsgpackError("integer out of the 64-bit range");
+			big(v);
+		} else if (typeof v === "string") {
+			const len = Buffer.byteLength(v);
+			head(len, 160, 32, 217, 218, 219);
+			room(len);
+			n += buf.write(v, n, "utf8");
+		} else if (v instanceof Uint8Array) {
+			head(v.length, 0, 0, 196, 197, 198);
+			bytes(v);
+		} else if (v instanceof Ext) {
+			const len = v.data.length;
+			const fix = [
+				1,
+				2,
+				4,
+				8,
+				16
+			].indexOf(len);
+			if (fix >= 0) one(212 + fix);
+			else head(len, 0, 0, 199, 200, 201);
+			one(v.type & 255);
+			bytes(v.data);
+		} else if (Array.isArray(v)) {
+			head(v.length, 144, 16, 0, 220, 221);
+			for (const x of v) put(x, depth + 1);
+		} else if (typeof v === "object") {
+			const e = v instanceof Map ? [...v] : Object.entries(v).filter((x) => x[1] !== void 0);
+			head(e.length, 128, 16, 0, 222, 223);
+			for (const [k, x] of e) {
+				put(k, depth + 1);
+				put(x, depth + 1);
+			}
+		} else throw new MsgpackError(`cannot encode a ${typeof v}`);
+	};
+	put(value, 0);
+	return buf.subarray(0, n);
+}
+var Decoder = class {
+	chunks = [];
+	length = 0;
+	/** bytes the next item needs before it is worth looking again */
+	need = 1;
+	stack = [];
+	failed;
+	/** Feed a chunk, get the messages it completes. Throws MsgpackError on corrupt input, and again on every later call. */
+	push(chunk) {
+		if (this.failed) throw this.failed;
+		this.chunks.push(chunk);
+		this.length += chunk.length;
+		if (this.length < this.need) return [];
+		const buf = this.chunks.length === 1 ? this.chunks[0] : Buffer.concat(this.chunks, this.length);
+		const out = [];
+		let pos = 0;
+		try {
+			for (;;) {
+				const next = this.item(buf, pos, out);
+				if (next < 0) {
+					this.need = -next;
+					break;
+				}
+				pos = next;
+			}
+		} catch (e) {
+			this.chunks = [];
+			this.length = 0;
+			throw this.failed = e instanceof MsgpackError ? e : new MsgpackError(e.message);
+		}
+		const rest = buf.subarray(pos);
+		this.chunks = rest.length ? [rest] : [];
+		this.length = rest.length;
+		return out;
+	}
+	/** Reads one scalar or one container header at `pos`: the position after it, or minus the bytes needed from `pos`. */
+	item(b, pos, out) {
+		const have = b.length - pos;
+		if (have < 1) return -1;
+		const t = b[pos];
+		const done = (v, size) => {
+			this.value(v, out);
+			return pos + size;
+		};
+		const str = (at, len) => {
+			if (len > 67108864) throw new MsgpackError(`string of ${len} bytes`);
+			return have < at + len ? -(at + len) : done(b.toString("utf8", pos + at, pos + at + len), at + len);
+		};
+		const bin = (at, len) => {
+			if (len > 67108864) throw new MsgpackError(`binary of ${len} bytes`);
+			return have < at + len ? -(at + len) : done(Buffer.from(b.subarray(pos + at, pos + at + len)), at + len);
+		};
+		const ext = (at, len) => {
+			if (len > 67108864) throw new MsgpackError(`extension of ${len} bytes`);
+			return have < at + 1 + len ? -(at + 1 + len) : done(new Ext(b.readInt8(pos + at), b.subarray(pos + at + 1, pos + at + 1 + len)), at + 1 + len);
+		};
+		const open = (size, count, isMap) => {
+			if (count > 16777216) throw new MsgpackError(`container of ${count} items`);
+			if (!count) return done(isMap ? {} : [], size);
+			if (this.stack.length >= MAX_DEPTH) throw new MsgpackError("nested too deeply");
+			this.stack.push(isMap ? {
+				map: {},
+				left: count
+			} : {
+				arr: [],
+				left: count
+			});
+			return pos + size;
+		};
+		if (t < 128) return done(t, 1);
+		if (t >= 224) return done(t - 256, 1);
+		if (t < 144) return open(1, t & 15, true);
+		if (t < 160) return open(1, t & 15, false);
+		if (t < 192) return str(1, t & 31);
+		/** the fixed part of each format from 0xc0, tag included */
+		const size = [
+			1,
+			1,
+			1,
+			1,
+			2,
+			3,
+			5,
+			2,
+			3,
+			5,
+			5,
+			9,
+			2,
+			3,
+			5,
+			9,
+			2,
+			3,
+			5,
+			9,
+			1,
+			1,
+			1,
+			1,
+			1,
+			2,
+			3,
+			5,
+			3,
+			5,
+			3,
+			5
+		][t - 192];
+		if (have < size) return -size;
+		const p = pos + 1;
+		const wide = (v) => done(v >= BigInt(Number.MIN_SAFE_INTEGER) && v <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(v) : v, 9);
+		switch (t) {
+			case 192: return done(null, 1);
+			case 194: return done(false, 1);
+			case 195: return done(true, 1);
+			case 196: return bin(2, b[p]);
+			case 197: return bin(3, b.readUInt16BE(p));
+			case 198: return bin(5, b.readUInt32BE(p));
+			case 199: return ext(2, b[p]);
+			case 200: return ext(3, b.readUInt16BE(p));
+			case 201: return ext(5, b.readUInt32BE(p));
+			case 202: return done(b.readFloatBE(p), 5);
+			case 203: return done(b.readDoubleBE(p), 9);
+			case 204: return done(b[p], 2);
+			case 205: return done(b.readUInt16BE(p), 3);
+			case 206: return done(b.readUInt32BE(p), 5);
+			case 207: return wide(b.readBigUInt64BE(p));
+			case 208: return done(b.readInt8(p), 2);
+			case 209: return done(b.readInt16BE(p), 3);
+			case 210: return done(b.readInt32BE(p), 5);
+			case 211: return wide(b.readBigInt64BE(p));
+			case 212: return ext(1, 1);
+			case 213: return ext(1, 2);
+			case 214: return ext(1, 4);
+			case 215: return ext(1, 8);
+			case 216: return ext(1, 16);
+			case 217: return str(2, b[p]);
+			case 218: return str(3, b.readUInt16BE(p));
+			case 219: return str(5, b.readUInt32BE(p));
+			case 220: return open(3, b.readUInt16BE(p), false);
+			case 221: return open(5, b.readUInt32BE(p), false);
+			case 222: return open(3, b.readUInt16BE(p), true);
+			case 223: return open(5, b.readUInt32BE(p), true);
+			default: throw new MsgpackError(`invalid type byte 0x${t.toString(16)}`);
+		}
+	}
+	/** Puts a finished value into the innermost open container, closing every container it fills. */
+	value(v, out) {
+		for (;;) {
+			const top = this.stack[this.stack.length - 1];
+			if (!top) {
+				out.push(v);
+				return;
+			}
+			if (top.arr) top.arr.push(v);
+			else if (top.key === void 0) {
+				if (typeof v === "object" && !Buffer.isBuffer(v)) throw new MsgpackError("unusable map key");
+				top.key = String(v);
+				return;
+			} else {
+				Object.defineProperty(top.map, top.key, {
+					value: v,
+					enumerable: true,
+					writable: true,
+					configurable: true
+				});
+				top.key = void 0;
+			}
+			if (--top.left) return;
+			this.stack.pop();
+			v = top.arr ?? top.map;
+		}
+	}
+};
+/** after the child exits, what its pipes (or a forked nvim holding them) get to finish */
+var DRAIN_MS = 500;
+/** notifications kept until the first listener */
+var BACKLOG = 1e4;
+var NvimError = class extends Error {
+	code;
+	constructor(code, message) {
+		super(message);
+		this.name = "NvimError";
+		this.code = code;
+	}
+};
+/** Words with '…', "…" and backslash, leading NAME=value words as environment, `~` at the start of a word. Nothing else of a shell. */
+function parseCommand(s, home = os.homedir()) {
+	const argv = [];
+	const env = {};
+	const bad = (why) => new NvimError("command", `nvim command: ${why}`);
+	let i = 0;
+	const space = (c) => c === " " || c === "	" || c === "\n" || c === "\r";
+	while (i < s.length) {
+		if (space(s[i])) {
+			i++;
+			continue;
+		}
+		let word = "";
+		/** length of the leading part written without quotes or backslash: only there do NAME= and ~ count */
+		let plain = -1;
+		const quoted = () => {
+			if (plain < 0) plain = word.length;
+		};
+		while (i < s.length && !space(s[i])) {
+			const c = s[i++];
+			if (c === "\\") {
+				if (i >= s.length) throw bad("ends in a backslash");
+				quoted();
+				word += s[i++];
+			} else if (c === "'" || c === "\"") {
+				quoted();
+				for (;;) {
+					if (i >= s.length) throw bad(`unterminated ${c} quote`);
+					const d = s[i++];
+					if (d === c) break;
+					if (c === "\"" && d === "\\" && (s[i] === "\"" || s[i] === "\\")) word += s[i++];
+					else word += d;
+				}
+			} else word += c;
+		}
+		if (plain < 0) plain = word.length;
+		const tilde = (w, unquoted) => w[0] === "~" && unquoted > 0 && (w.length === 1 ? unquoted === 1 : w[1] === "/" && unquoted > 1) ? home + w.slice(1) : w;
+		const set = argv.length ? null : /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(word.slice(0, plain));
+		if (set) env[set[1]] = tilde(word.slice(set[0].length), plain - set[0].length);
+		else argv.push(tilde(word, plain));
+	}
+	if (!argv[0]) throw bad(Object.keys(env).length ? "only environment values, no program" : "empty");
+	return {
+		argv,
+		env
+	};
+}
+/** D8: the agent's and its pane's variables, or a config that knows agents-bridge would sync the draft a second time. */
+var AGENT_VARS = /^(HERDR_|HC_|AGENTS_BRIDGE_|KOALA_EDIT_PROMPT_|CLAUDE)|^(NVIM|NVIM_LISTEN_ADDRESS)$/;
+function cleanEnv(env) {
+	return Object.fromEntries(Object.entries(env).filter(([k]) => !AGENT_VARS.test(k)));
+}
+var UI_OPTIONS = {
+	rgb: true,
+	ext_linegrid: true,
+	ext_multigrid: true,
+	ext_cmdline: true,
+	ext_messages: true,
+	ext_popupmenu: true,
+	ext_hlstate: true
+};
+var live = /* @__PURE__ */ new Set();
+var hooked = false;
+/** SIGKILL to every nvim, synchronously: for the daemon's exit. */
+function killAll() {
+	for (const p of live) p.killNow();
+}
+async function startNvim(opts) {
+	const cmd = parseCommand(opts.command);
+	const [bin, ...args] = cmd.argv;
+	const at = args.indexOf("--");
+	args.splice(at < 0 ? args.length : at, 0, "--embed");
+	let dir = false;
+	try {
+		dir = fs.statSync(opts.cwd).isDirectory();
+	} catch {}
+	if (!dir) throw new NvimError("cwd", `no such directory: ${opts.cwd}`);
+	const env = {
+		...cleanEnv(opts.env ?? process.env),
+		...cmd.env,
+		MDP_COMPOSER: "1"
+	};
+	const failed = (e) => {
+		opts.log?.(`mdp nvim: cannot start ${path.basename(bin)}: ${e.code ?? "error"}`);
+		return e.code === "ENOENT" ? new NvimError("not-found", `command not found: ${bin}`) : new NvimError("spawn", `cannot start ${bin}: ${e.code ?? e.message}`);
+	};
+	let child;
+	try {
+		child = spawn(bin, args, {
+			cwd: opts.cwd,
+			env,
+			stdio: "pipe",
+			detached: true
+		});
+	} catch (e) {
+		throw failed(e);
+	}
+	if (child.pid === void 0) throw failed(await new Promise((r) => child.once("error", r)));
+	const nvim = new NvimProcess(child, opts);
+	if (!hooked) {
+		hooked = true;
+		process.on("exit", killAll);
+	}
+	live.add(nvim);
+	nvim.record();
+	try {
+		await nvim.requestWithin(opts.startTimeoutMs ?? 1e4, "nvim_ui_attach", opts.cols, opts.rows, {
+			...UI_OPTIONS,
+			...opts.ui
+		});
+	} catch (e) {
+		opts.log?.(`mdp nvim: start failed pid=${nvim.pid}: ${e.code}`);
+		await nvim.close();
+		throw e;
+	}
+	await nvim.record();
+	opts.log?.(`mdp nvim: started pid=${nvim.pid} (${path.basename(bin)})`);
+	return nvim;
+}
+var NvimProcess = class {
+	pid;
+	child;
+	opts;
+	decoder = new Decoder();
+	nextId = 1;
+	pending = /* @__PURE__ */ new Map();
+	notes = /* @__PURE__ */ new Set();
+	backlog = [];
+	requestFn;
+	exitFns = /* @__PURE__ */ new Set();
+	stderr = Buffer.alloc(0);
+	ended;
+	gone;
+	closing;
+	timers = [];
+	holds = 0;
+	recording = Promise.resolve();
+	file;
+	done;
+	constructor(child, opts) {
+		this.child = child;
+		this.opts = opts;
+		this.pid = child.pid;
+		this.file = path.join(opts.runDir, "nvim", `${this.pid}.json`);
+		if (opts.onNotification) this.onNotification(opts.onNotification);
+		this.requestFn = opts.onRequest;
+		for (const s of [
+			child.stdin,
+			child.stdout,
+			child.stderr
+		]) s.on("error", () => {});
+		child.on("error", () => {});
+		child.stdout.on("data", (c) => this.read(c));
+		child.stderr.on("data", (c) => {
+			this.stderr = Buffer.concat([this.stderr, c.subarray(-8192)]).subarray(-8192);
+		});
+		this.done = new Promise((resolve) => {
+			let drain;
+			const end = (code, signal) => {
+				clearTimeout(drain);
+				if (this.ended) return;
+				this.finish(code, signal);
+				resolve();
+			};
+			child.once("exit", (code, signal) => {
+				drain = setTimeout(end, DRAIN_MS, code, signal);
+			});
+			child.once("close", end);
+		});
+		this.ref(false);
+	}
+	ref(on) {
+		for (const h of [
+			this.child,
+			this.child.stdin,
+			this.child.stdout,
+			this.child.stderr
+		]) on ? h.ref() : h.unref();
+	}
+	hold(n) {
+		this.holds += n;
+		if (this.holds === (n > 0 ? 1 : 0)) this.ref(n > 0);
+	}
+	request(method, ...args) {
+		return this.call(0, method, args);
+	}
+	requestWithin(timeoutMs, method, ...args) {
+		return this.call(timeoutMs, method, args);
+	}
+	call(timeoutMs, method, args) {
+		if (this.gone) return Promise.reject(this.gone);
+		return new Promise((resolve, reject) => {
+			const id = this.nextId++;
+			const bytes = encode([
+				0,
+				id,
+				method,
+				args
+			]);
+			const p = {
+				resolve,
+				reject
+			};
+			if (timeoutMs) p.timer = setTimeout(() => {
+				this.take(id)?.reject(new NvimError("timeout", `${method} got no answer in ${timeoutMs} ms`));
+			}, timeoutMs);
+			this.pending.set(id, p);
+			this.hold(1);
+			this.child.stdin.write(bytes);
+		});
+	}
+	take(id) {
+		const p = this.pending.get(id);
+		if (!p) return;
+		this.pending.delete(id);
+		clearTimeout(p.timer);
+		this.hold(-1);
+		return p;
+	}
+	notify(method, ...args) {
+		if (!this.gone) this.child.stdin.write(encode([
+			2,
+			method,
+			args
+		]));
+	}
+	onNotification(fn) {
+		this.notes.add(fn);
+		const early = this.backlog;
+		this.backlog = void 0;
+		for (const [m, a] of early ?? []) this.emit(fn, m, a);
+		return () => {
+			this.notes.delete(fn);
+		};
+	}
+	onRequest(fn) {
+		this.requestFn = fn;
+	}
+	onExit(fn) {
+		const info = this.ended;
+		if (info) queueMicrotask(() => fn(info));
+		else this.exitFns.add(fn);
+		return () => {
+			this.exitFns.delete(fn);
+		};
+	}
+	emit(fn, method, args) {
+		try {
+			fn(method, args);
+		} catch (e) {
+			this.opts.log?.(`mdp nvim: notification listener failed: ${e.name}`);
+		}
+	}
+	read(chunk) {
+		let messages;
+		try {
+			messages = this.decoder.push(chunk);
+			for (const m of messages) this.message(m);
+		} catch {
+			if (this.gone) return;
+			this.fail(new NvimError("protocol", "output on stdout is not msgpack-RPC"));
+			this.opts.log?.(`mdp nvim: bad output pid=${this.pid}`);
+			this.close();
+		}
+	}
+	message(m) {
+		if (!Array.isArray(m)) throw new Error("not rpc");
+		const [type, a, b, c] = m;
+		if (type === 1) {
+			const p = this.take(a);
+			if (b === null) p?.resolve(c);
+			else p?.reject(new NvimError("rpc", String(Array.isArray(b) ? b[1] : b)));
+		} else if (type === 2) {
+			const method = String(a), args = b;
+			if (this.backlog) {
+				if (this.backlog.length < BACKLOG) this.backlog.push([method, args]);
+			} else for (const f of [...this.notes]) this.emit(f, method, args);
+		} else if (type === 0) this.answer(a, String(b), c);
+		else throw new Error("not rpc");
+	}
+	/** nvim blocks until its request is answered, so it always is. */
+	async answer(id, method, args) {
+		let reply;
+		try {
+			if (!this.requestFn) throw new Error(`no handler for ${method}`);
+			reply = encode([
+				1,
+				id,
+				null,
+				await this.requestFn(method, args)
+			]);
+		} catch (e) {
+			reply = encode([
+				1,
+				id,
+				e.message ?? "failed",
+				null
+			]);
+		}
+		if (!this.gone) this.child.stdin.write(reply);
+	}
+	fail(e) {
+		this.gone ??= e;
+		for (const id of [...this.pending.keys()]) this.take(id)?.reject(this.gone);
+	}
+	signal(sig) {
+		try {
+			process.kill(-this.pid, sig);
+		} catch {}
+	}
+	killNow() {
+		this.signal("SIGKILL");
+		fs.rmSync(this.file, { force: true });
+	}
+	close() {
+		if (this.closing) return this.closing;
+		if (this.ended) return this.done;
+		this.fail(new NvimError("closed", "nvim was closed"));
+		this.hold(1);
+		this.child.stdin.end();
+		this.timers = [setTimeout(() => this.signal("SIGTERM"), this.opts.termAfterMs ?? 1e3), setTimeout(() => this.signal("SIGKILL"), this.opts.killAfterMs ?? 3e3)];
+		return this.closing = this.done;
+	}
+	finish(code, signal) {
+		for (const t of this.timers) clearTimeout(t);
+		this.signal("SIGKILL");
+		for (const s of [
+			this.child.stdin,
+			this.child.stdout,
+			this.child.stderr
+		]) s.destroy();
+		const info = this.ended = {
+			code,
+			signal,
+			stderr: this.stderr.toString("utf8")
+		};
+		live.delete(this);
+		fs.rmSync(this.file, { force: true });
+		this.fail(new NvimError("exited", `nvim exited (${signal ?? `code ${code}`})${info.stderr ? `: ${info.stderr.trim().slice(-500)}` : ""}`));
+		this.opts.log?.(`mdp nvim: exited pid=${this.pid} ${signal ? `signal=${signal}` : `code=${code}`}`);
+		for (const f of this.exitFns) try {
+			f(info);
+		} catch (e) {
+			this.opts.log?.(`mdp nvim: exit listener failed: ${e.name}`);
+		}
+		this.exitFns.clear();
+	}
+	/** Writes the pid file with each process of the group. Calls run in order; a failure only costs the sweep. */
+	record() {
+		return this.recording = this.recording.then(async () => {
+			const procs = (await processes()).filter((p) => p.pgid === this.pid);
+			if (this.ended || !procs.length) return;
+			fs.mkdirSync(path.dirname(this.file), {
+				recursive: true,
+				mode: 448
+			});
+			fs.writeFileSync(this.file, JSON.stringify({
+				pgid: this.pid,
+				owner: process.pid,
+				procs
+			}), { mode: 384 });
+		}).catch(() => {
+			this.opts.log?.(`mdp nvim: cannot write the pid file of pid=${this.pid}`);
+		});
+	}
+};
+var PS = [
+	"-axww",
+	"-o",
+	"pid=",
+	"-o",
+	"pgid=",
+	"-o",
+	"lstart=",
+	"-o",
+	"command="
+];
+var PS_OPTS = {
+	env: {
+		LC_ALL: "C",
+		TZ: "UTC"
+	},
+	encoding: "utf8",
+	maxBuffer: 16777216,
+	timeout: 5e3
+};
+var parsePs = (out) => out.split("\n").flatMap((line) => {
+	const m = /^\s*(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\d+\s+[\d:]+\s+\d+)\s+(.*)$/.exec(line);
+	return m ? [{
+		pid: Number(m[1]),
+		pgid: Number(m[2]),
+		start: m[3],
+		command: m[4].trimEnd()
+	}] : [];
+});
+/** Linux: /proc, whose start time in ticks does not move with the clock as `ps lstart` can. */
+function procfs() {
+	return fs.readdirSync("/proc").flatMap((name) => {
+		if (!/^\d+$/.test(name)) return [];
+		try {
+			const stat = fs.readFileSync(`/proc/${name}/stat`, "utf8");
+			const f = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+			const command = fs.readFileSync(`/proc/${name}/cmdline`, "utf8").replaceAll("\0", " ").trimEnd();
+			return [{
+				pid: Number(name),
+				pgid: Number(f[2]),
+				start: f[19],
+				command
+			}];
+		} catch {
+			return [];
+		}
+	});
+}
+function processes() {
+	if (process.platform === "linux") return Promise.resolve(procfs());
+	return new Promise((resolve, reject) => execFile("/bin/ps", PS, PS_OPTS, (e, out) => e ? reject(e) : resolve(parsePs(out))));
+}
+/**
+* For a starting daemon (it holds the run dir's lock): ends the groups the pid files of an earlier one name, but only
+* while a recorded process is still there with the same group, start time and command line, so a reused pid is safe.
+*/
+function sweepLeftovers(runDir, log) {
+	const dir = path.join(runDir, "nvim");
+	let names;
+	try {
+		names = fs.readdirSync(dir);
+	} catch {
+		return;
+	}
+	if (!names.length) return;
+	let table;
+	try {
+		table = process.platform === "linux" ? procfs() : parsePs(execFileSync("/bin/ps", PS, PS_OPTS));
+	} catch {
+		log?.("mdp nvim: cannot list processes; leftovers not swept");
+		return;
+	}
+	for (const name of names) {
+		const file = path.join(dir, name);
+		try {
+			const r = JSON.parse(fs.readFileSync(file, "utf8"));
+			if (r.owner === process.pid) continue;
+			if (r.pgid > 1 && r.procs.some((p) => table.some((t) => t.pid === p.pid && t.pgid === r.pgid && t.start === p.start && t.command === p.command))) {
+				process.kill(-r.pgid, "SIGKILL");
+				log?.(`mdp nvim: ended leftover pid=${r.pgid}`);
+			}
+		} catch {
+			log?.(`mdp nvim: bad pid file ${name}`);
+		}
+		fs.rmSync(file, { force: true });
+	}
+}
+var PUM_ROWS = 15;
+var PUM_Z = 100;
+function modeOf(mode) {
+	if (mode.startsWith("no")) return "operator";
+	switch (mode[0]) {
+		case "i":
+		case "t": return "insert";
+		case "R": return "replace";
+		case "v": return "visual";
+		case "V": return "visual-line";
+		case "": return "visual-block";
+		case "s":
+		case "S":
+		case "": return "select";
+		case "c": return "cmdline";
+		case "r": return "prompt";
+		default: return "normal";
+	}
+}
+var blank = () => ({
+	t: " ",
+	h: 0
+});
+var handle = (w) => typeof w === "number" ? w : w.id;
+var hex = (n) => "#" + (n & 0xffffff).toString(16).padStart(6, "0");
+var ROLES = {
+	Visual: "visual",
+	VisualNOS: "visual",
+	Search: "search",
+	Substitute: "search",
+	CurSearch: "current-search",
+	IncSearch: "current-search"
+};
+/** backgrounds a whole line or window gets: they are the colour scheme's, not a mark's */
+var AMBIENT = [
+	"Normal",
+	"NormalNC",
+	"CursorLine",
+	"CursorColumn",
+	"ColorColumn"
+];
+var fonts = (a) => ({
+	...a.bold && { bold: true },
+	...a.italic && { italic: true },
+	...(a.underline || a.underdouble || a.underdotted || a.underdashed) && { underline: true },
+	...a.undercurl && { undercurl: true },
+	...a.strikethrough && { strike: true }
+});
+var sameStyle = (a, b) => a.role === b.role && a.fg === b.fg && a.bg === b.bg && a.bold === b.bold && a.italic === b.italic && a.underline === b.underline && a.undercurl === b.undercurl && a.strike === b.strike;
+/** Cells to a row; `keep` is the cursor's cell, or -1. `at` is that cell as a range of the text. */
+function toRow(line, styleOf, keep) {
+	const styles = line.map(styleOf);
+	const styled = (i) => {
+		for (const _ in styles[i]) return true;
+		return false;
+	};
+	let last = line.length - 1;
+	while (last >= 0 && last !== keep && (line[last].t === " " || line[last].t === "") && !styled(last)) last--;
+	let text = "", end = 0, from = -1, to = -1;
+	const cells = [];
+	const spans = [];
+	for (let i = 0; i <= last; i++) {
+		const t = line[i].t;
+		if (!t) continue;
+		const start = text.length, width = line[i + 1]?.t === "" ? 2 : 1;
+		text += t;
+		for (let k = start; k < text.length; k++) cells.push(i);
+		end = i + width;
+		if (keep >= i && keep < end) {
+			from = start;
+			to = text.length;
+		}
+		if (!styled(i)) continue;
+		const prev = spans.at(-1);
+		if (prev && prev.to === start && sameStyle(prev, styles[i])) prev.to = text.length;
+		else spans.push({
+			from: start,
+			to: text.length,
+			...styles[i]
+		});
+	}
+	if (from < 0) from = to = text.length;
+	return {
+		row: end === text.length && cells.every((c, k) => c === k) ? {
+			text,
+			spans
+		} : {
+			text,
+			spans,
+			cells: [...cells, end]
+		},
+		from,
+		to
+	};
+}
+var WIDE = /[ᄀ-ᅟ⺀-〾ぁ-㏿㐀-䶿一-鿿ꀀ-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦\u{20000}-\u{3fffd}]|\p{Emoji_Presentation}|️/u;
+var segmenter$1;
+/** for text the screen makes itself (the popup menu); grid text arrives as cells */
+function toCells(s, h) {
+	const out = [];
+	for (const { segment } of (segmenter$1 ??= new Intl.Segmenter()).segment(s.replace(/[\x00-\x1f]/g, " "))) {
+		out.push({
+			t: segment,
+			h
+		});
+		if (WIDE.test(segment)) out.push({
+			t: "",
+			h
+		});
+	}
+	return out;
+}
+var utf16At = (s, bytes) => Buffer.from(s).subarray(0, Math.max(0, bytes)).toString().length;
+var chunks = (content) => Array.isArray(content) ? content.map((c) => String(c[1] ?? "")).join("") : "";
+var bounded$1 = (s) => s.length > 2e4 ? s.slice(0, 19999) + "…" : s;
+var levelOf = (kind) => /^(emsg|echoerr|lua_error|rpc_error|shell_err)$/.test(kind) ? "error" : kind === "wmsg" ? "warning" : "info";
+var Screen = class {
+	/** `flush` events seen */
+	flushed = 0;
+	prompt = -1;
+	grids = /* @__PURE__ */ new Map();
+	wins = /* @__PURE__ */ new Map();
+	hls = /* @__PURE__ */ new Map();
+	groups = /* @__PURE__ */ new Map();
+	fg = 0;
+	bg = 0xffffff;
+	cursor = {
+		grid: 1,
+		row: 0,
+		col: 0
+	};
+	/** per grid: screen rows above the first one (scroll_delta counts those) */
+	viewports = /* @__PURE__ */ new Map();
+	lines = /* @__PURE__ */ new Map();
+	block = [];
+	pum = null;
+	messages = [];
+	nextMessage = 1;
+	pending = "";
+	setPrompt(win) {
+		this.prompt = handle(win);
+	}
+	/** nvim says msg_clear rarely: the caller drops old messages when the person goes on */
+	clearMessages() {
+		this.messages = [];
+	}
+	apply(events) {
+		const shows = events.reduce((n, e) => n + (e[0] === "msg_show" ? e.length - 1 : 0), 0);
+		for (const event of events) {
+			const [name, ...calls] = event;
+			for (const a of calls) this.event(name, a, shows);
+		}
+	}
+	event(name, a, shows) {
+		switch (name) {
+			case "flush":
+				this.flushed++;
+				break;
+			case "grid_resize":
+				this.resize(a[0], a[1], a[2]);
+				break;
+			case "grid_line":
+				this.line(a[0], a[1], a[2], a[3]);
+				break;
+			case "grid_scroll":
+				this.scroll(a[0], a[1], a[2], a[3], a[4], a[5]);
+				break;
+			case "grid_clear":
+				for (const l of this.grids.get(a[0])?.lines ?? []) for (let i = 0; i < l.length; i++) l[i] = blank();
+				break;
+			case "grid_destroy":
+				this.grids.delete(a[0]);
+				this.wins.delete(a[0]);
+				this.viewports.delete(a[0]);
+				break;
+			case "grid_cursor_goto":
+				this.cursor = {
+					grid: a[0],
+					row: a[1],
+					col: a[2]
+				};
+				break;
+			case "default_colors_set":
+				this.fg = a[0] < 0 ? this.fg : a[0];
+				this.bg = a[1] < 0 ? this.bg : a[1];
+				break;
+			case "hl_attr_define":
+				this.hls.set(a[0], {
+					attr: a[1],
+					info: a[3] ?? []
+				});
+				break;
+			case "hl_group_set":
+				this.groups.set(a[0], a[1]);
+				break;
+			case "win_pos":
+				this.wins.set(a[0], {
+					float: false,
+					win: handle(a[1]),
+					row: a[2],
+					col: a[3],
+					hidden: false
+				});
+				break;
+			case "win_float_pos":
+				this.wins.set(a[0], {
+					float: true,
+					win: handle(a[1]),
+					corner: a[2],
+					anchor: a[3],
+					row: a[4],
+					col: a[5],
+					z: a[7] ?? 50,
+					order: a[8] ?? 0,
+					screen: a[10] === void 0 ? void 0 : [a[9], a[10]],
+					hidden: false
+				});
+				break;
+			case "win_hide": {
+				const w = this.wins.get(a[0]);
+				if (w) w.hidden = true;
+				break;
+			}
+			case "win_close": {
+				const w = this.wins.get(a[0]);
+				if (w) w.hidden = true;
+				break;
+			}
+			case "win_viewport": {
+				const before = this.viewports.get(a[0]);
+				this.viewports.set(a[0], {
+					topline: a[2],
+					botline: a[3],
+					lines: a[6],
+					top: Math.max(a[2], before ? before.top + (a[7] ?? a[2] - before.topline) : a[2])
+				});
+				break;
+			}
+			case "cmdline_show":
+				this.lines.set(a[5], {
+					first: a[2],
+					prompt: a[3],
+					text: chunks(a[0]),
+					pos: a[1],
+					indent: a[4]
+				});
+				break;
+			case "cmdline_pos": {
+				const l = this.lines.get(a[1]);
+				if (l) {
+					l.pos = a[0];
+					delete l.special;
+				}
+				break;
+			}
+			case "cmdline_special_char": {
+				const l = this.lines.get(a[2]);
+				if (l) l.special = {
+					c: a[0],
+					shift: a[1]
+				};
+				break;
+			}
+			case "cmdline_hide": {
+				const level = a[0] ?? Math.max(0, ...this.lines.keys());
+				for (const k of [...this.lines.keys()]) if (k >= level) this.lines.delete(k);
+				if (this.pum?.grid === -1) this.pum = null;
+				break;
+			}
+			case "cmdline_block_show":
+				this.block = a[0].map(chunks);
+				break;
+			case "cmdline_block_append":
+				this.block = [...this.block, chunks(a[0])].slice(-200);
+				break;
+			case "cmdline_block_hide":
+				this.block = [];
+				break;
+			case "popupmenu_show":
+				this.pum = {
+					items: a[0],
+					selected: a[1],
+					row: a[2],
+					col: a[3],
+					grid: a[4]
+				};
+				break;
+			case "popupmenu_select":
+				if (this.pum) this.pum.selected = a[0];
+				break;
+			case "popupmenu_hide":
+				this.pum = null;
+				break;
+			case "msg_show":
+				this.show(a, shows);
+				break;
+			case "msg_clear":
+				this.messages = [];
+				break;
+			case "msg_showcmd":
+				this.pending = chunks(a[0]);
+				break;
+			case "msg_history_show":
+				this.messages = [];
+				for (const [kind, content, append] of a[0].slice(-50)) this.add(kind, chunks(content), append);
+		}
+	}
+	show([kind, content, replaceLast, , append, id], shows) {
+		if (kind === "empty") {
+			if (shows === 1) this.messages = [];
+			return;
+		}
+		const text = chunks(content);
+		const target = (id === void 0 || id === -1 ? void 0 : this.messages.find((m) => m.from === id)) ?? (replaceLast ? this.messages.at(-1) : void 0);
+		if (!target) return this.add(kind, text, append, id);
+		Object.assign(target, {
+			kind: levelOf(kind),
+			text: bounded$1(text.trimEnd()),
+			from: id
+		});
+	}
+	add(kind, text, append, from) {
+		const last = this.messages.at(-1);
+		if (append && last) {
+			last.text = bounded$1(last.text + text);
+			return;
+		}
+		if (!text.trim()) return;
+		this.messages.push({
+			id: this.nextMessage++,
+			kind: levelOf(kind),
+			text: bounded$1(text.trimEnd()),
+			from
+		});
+		if (this.messages.length > 50) this.messages.shift();
+	}
+	resize(id, w, h) {
+		const old = this.grids.get(id)?.lines ?? [];
+		this.grids.set(id, {
+			w,
+			lines: Array.from({ length: h }, (_, r) => Array.from({ length: w }, (_, c) => old[r]?.[c] ?? blank()))
+		});
+	}
+	line(id, row, col, cells) {
+		const g = this.grids.get(id), line = g?.lines[row];
+		if (!line) return;
+		let h = 0;
+		for (const [t, hl, repeat = 1] of cells) {
+			if (hl !== void 0) h = hl;
+			for (let k = 0; k < repeat && col < g.w; k++) line[col++] = {
+				t,
+				h
+			};
+		}
+	}
+	scroll(id, top, bot, left, right, rows) {
+		const lines = this.grids.get(id)?.lines;
+		if (!lines) return;
+		const src = lines.map((l) => l.slice(left, right));
+		for (let r = top; r < bot; r++) {
+			if (r + rows < top || r + rows >= bot || !lines[r]) continue;
+			for (let c = left; c < right; c++) lines[r][c] = src[r + rows][c - left];
+		}
+	}
+	has(h, ui) {
+		return !!this.hls.get(h)?.info.some((i) => i.ui_name === ui);
+	}
+	colors(a) {
+		const fg = a.foreground ?? this.fg, bg = a.background ?? this.bg;
+		return a.reverse ? {
+			fg: bg,
+			bg: fg
+		} : {
+			fg,
+			bg
+		};
+	}
+	/** D2's rule for the prompt's text */
+	promptStyle() {
+		const ambient = /* @__PURE__ */ new Set([this.bg]);
+		for (const name of AMBIENT) {
+			const bg = this.hls.get(this.groups.get(name) ?? -1)?.attr.background;
+			if (bg !== void 0) ambient.add(bg);
+		}
+		const seen = /* @__PURE__ */ new Map();
+		const make = (h) => {
+			const hl = this.hls.get(h);
+			if (!h || !hl) return {};
+			const { attr, info } = hl;
+			const role = ROLES[info.findLast((i) => ROLES[i.ui_name ?? ""])?.ui_name ?? info.findLast((i) => ROLES[i.hi_name ?? ""])?.hi_name ?? ""];
+			if (role) return {
+				role,
+				...fonts(attr)
+			};
+			if (!attr.reverse && (attr.background === void 0 || ambient.has(attr.background))) return fonts(attr);
+			const { fg, bg } = this.colors(attr);
+			return {
+				fg: hex(fg),
+				bg: hex(bg),
+				...fonts(attr)
+			};
+		};
+		return (c) => seen.get(c.h) ?? (seen.set(c.h, make(c.h)), seen.get(c.h));
+	}
+	/** A float keeps its colours: the commonest pair is the float's, spans carry what differs. */
+	paint(lines, cursor) {
+		const tally = {
+			fg: /* @__PURE__ */ new Map(),
+			bg: /* @__PURE__ */ new Map()
+		};
+		const count = (m, k) => m.set(k, (m.get(k) ?? 0) + 1);
+		for (const l of lines) for (const c of l) {
+			const { fg, bg } = this.colors(this.hls.get(c.h)?.attr ?? {});
+			count(tally.bg, bg);
+			if (c.t !== " " && c.t !== "") count(tally.fg, fg);
+		}
+		const top = (m, or) => [...m].reduce((best, e) => e[1] > best[1] ? e : best, [or, 0])[0];
+		const fg = top(tally.fg, this.fg), bg = top(tally.bg, this.bg);
+		const styleOf = (c) => {
+			const attr = this.hls.get(c.h)?.attr ?? {}, own = this.colors(attr), font = fonts(attr);
+			return {
+				...(c.t !== " " || font.underline || font.undercurl || font.strike) && own.fg !== fg && { fg: hex(own.fg) },
+				...own.bg !== bg && { bg: hex(own.bg) },
+				...font
+			};
+		};
+		let at;
+		return {
+			rows: lines.map((l, r) => {
+				const here = cursor?.row === r;
+				const made = toRow(l, styleOf, here ? cursor.col : -1);
+				if (here) at = {
+					row: r,
+					from: made.from,
+					to: made.to
+				};
+				return made.row;
+			}),
+			fg: hex(fg),
+			bg: hex(bg),
+			at
+		};
+	}
+	promptGrid() {
+		for (const [id, w] of this.wins) if (!w.float && w.win === this.prompt) return id;
+		return -1;
+	}
+	/** Where a float sits, seen from the page: the prompt, nvim's screen, or a float that is shown. */
+	anchorOf(w, grid, prompt) {
+		let { anchor, row, col } = w;
+		const corner = w.corner;
+		for (let hops = 0; hops < 16; hops++) {
+			const on = this.wins.get(anchor), g = this.grids.get(anchor);
+			if (!on?.float || !on.hidden || !g) break;
+			row += on.row - (on.corner[0] === "S" ? g.lines.length : 0);
+			col += on.col - (on.corner[1] === "E" ? g.w : 0);
+			anchor = on.anchor;
+		}
+		const on = this.wins.get(anchor);
+		if (anchor === prompt) return {
+			to: "prompt",
+			corner,
+			row,
+			cell: col
+		};
+		if (on?.float && !on.hidden) return {
+			to: "float",
+			id: anchor,
+			corner,
+			row,
+			cell: col
+		};
+		if (on && !on.float) {
+			row += on.row;
+			col += on.col;
+		} else if (anchor !== 1 && w.screen) {
+			const [r, c] = w.screen;
+			return this.onEditor("NW", r, c, grid);
+		}
+		return this.onEditor(corner, row, col, grid);
+	}
+	onEditor(corner, row, cell, grid) {
+		const height = grid.lines.length, screen = this.grids.get(1)?.lines.length ?? 0;
+		return {
+			to: "editor",
+			corner,
+			row,
+			cell,
+			...(corner[0] === "S" ? row - height : row) + height / 2 > screen / 2 && { lower: true }
+		};
+	}
+	floats(prompt, inCmdline) {
+		const out = [];
+		for (const [id, w] of this.wins) {
+			const grid = this.grids.get(id);
+			if (!w.float || w.hidden || !grid?.w || !grid.lines.length) continue;
+			if (grid.lines.every((l) => l.every((c) => c.t === " ")) && grid.lines.some((l) => l.some((c) => (this.hls.get(c.h)?.attr.blend ?? 0) > 0))) continue;
+			const cursor = !inCmdline && this.cursor.grid === id ? this.cursor : null;
+			const { rows, fg, bg, at } = this.paint(grid.lines, cursor);
+			out.push({
+				id,
+				rows,
+				cols: grid.w,
+				fg,
+				bg,
+				anchor: this.anchorOf(w, grid, prompt),
+				z: w.z,
+				order: w.order,
+				...at && { at }
+			});
+		}
+		const menu = this.completionMenu(prompt);
+		if (menu) out.push(menu);
+		return out.sort((a, b) => a.z - b.z || a.order - b.order || a.id - b.id).map(({ order, ...f }) => f);
+	}
+	/** nvim's completion menu in a window, which ext_popupmenu leaves to us: a float below the word (id 0) */
+	completionMenu(prompt) {
+		const p = this.pum;
+		if (!p || p.grid === -1 || !p.items.length) return null;
+		const first = Math.min(Math.max(0, p.selected - PUM_ROWS + 1), Math.max(0, p.items.length - PUM_ROWS));
+		const group = (name) => this.groups.get(name) ?? 0;
+		const lines = p.items.slice(first, first + PUM_ROWS).map((item, i) => toCells(item.slice(0, 3).filter(Boolean).join(" ").slice(0, 200), group(first + i === p.selected ? "PmenuSel" : "Pmenu")));
+		const cols = Math.max(...lines.map((l) => l.length));
+		for (const l of lines) {
+			const h = l[0]?.h ?? group("Pmenu");
+			while (l.length < cols) l.push({
+				t: " ",
+				h
+			});
+		}
+		const { rows, fg, bg } = this.paint(lines, null);
+		return {
+			id: 0,
+			rows,
+			cols,
+			fg,
+			bg,
+			anchor: {
+				...p.grid === prompt ? { to: "prompt" } : this.wins.get(p.grid)?.float ? {
+					to: "float",
+					id: p.grid
+				} : { to: "editor" },
+				corner: "NW",
+				row: p.row + 1,
+				cell: p.col
+			},
+			z: PUM_Z,
+			order: 1e400
+		};
+	}
+	cmdline() {
+		const level = Math.max(0, ...this.lines.keys()), l = this.lines.get(level);
+		if (!l) return null;
+		let text = l.text, cursor = utf16At(l.text, l.pos);
+		if (l.special) {
+			const over = l.special.shift ? 0 : String.fromCodePoint(text.codePointAt(cursor) ?? 0).length;
+			text = text.slice(0, cursor) + l.special.c + text.slice(cursor + over);
+		}
+		const before = (this.block.length ? this.block.join("\n") + "\n" : "") + " ".repeat(l.indent);
+		const menu = this.pum?.grid === -1 ? this.pum : null;
+		const first = menu ? Math.min(Math.max(0, menu.selected - 500 + 1), Math.max(0, menu.items.length - 500)) : 0;
+		return {
+			first: l.first,
+			prompt: l.prompt,
+			text: before + text,
+			cursor: before.length + cursor,
+			...menu && { menu: {
+				items: menu.items.slice(first, first + 500).map((i) => String(i[0])),
+				selected: menu.selected < 0 ? -1 : menu.selected - first
+			} }
+		};
+	}
+	view(caller = {}) {
+		const id = this.promptGrid(), grid = this.grids.get(id), cmdline = this.cmdline();
+		const cursor = !cmdline && this.cursor.grid === id ? this.cursor : null;
+		const rows = [];
+		let at = null;
+		const styleOf = this.promptStyle();
+		for (const [r, line] of (grid?.lines ?? []).entries()) {
+			if (line[0] && this.has(line[0].h, "EndOfBuffer")) continue;
+			const end = line.at(-1);
+			const cells = end?.t === ">" && this.has(end.h, "NonText") ? [...line.slice(0, -1), blank()] : line;
+			const here = cursor?.row === r;
+			const made = toRow(cells, styleOf, here ? cursor.col : -1);
+			if (here) at = {
+				row: rows.length,
+				from: made.from,
+				to: made.to
+			};
+			rows.push(made.row);
+		}
+		const v = this.viewports.get(id);
+		const top = v?.top ?? 0;
+		return {
+			mode: modeOf(caller.mode ?? "n"),
+			recording: caller.recording ?? "",
+			pending: this.pending,
+			rows,
+			scroll: caller.scroll ?? {
+				top,
+				total: top + rows.length + Math.max(0, (v?.lines ?? 0) - (v?.botline ?? 0))
+			},
+			at,
+			cmdline,
+			floats: this.floats(id, !!cmdline),
+			messages: this.messages.map(({ from, ...m }) => m)
+		};
+	}
+};
+// src/daemon/nvim-setup.ts
+var SETUP_LUA = String.raw`
+local initial = ...
+local api, fn = vim.api, vim.fn
+local M = {}
+_G.__mdp = M
+local function note(name, arg) vim.rpcnotify(0, name, arg) end
+local function term(s) return api.nvim_replace_termcodes(s, true, true, true) end
+local group = api.nvim_create_augroup('mdp_composer', { clear = true })
+local function au(events, opts) opts.group = group; api.nvim_create_autocmd(events, opts) end
+
+local WIN = { wrap = true, linebreak = true, number = false, relativenumber = false, signcolumn = 'no', foldcolumn = '0',
+  statuscolumn = '', winbar = '', conceallevel = 0, foldenable = false, colorcolumn = '' }
+local GLOBAL = { laststatus = 0, showtabline = 0, cmdheight = 0, mouse = 'a', showcmd = true, showcmdloc = 'last', winbar = '' }
+
+-- text ---------------------------------------------------------------------------------------------------------------
+local function lines_of() return api.nvim_buf_get_lines(M.buf, 0, -1, false) end
+local function text_of() return table.concat(lines_of(), '\n') end
+local CHAR = '()([%z\1-\127\194-\253][\128-\191]*)'
+local function u16(s) local n = 0; for _, c in s:gmatch(CHAR) do n = n + (#c == 4 and 2 or 1) end; return n end
+local function byte_at(s, units)
+  local n = 0
+  for p, c in s:gmatch(CHAR) do
+    if n >= units then return p - 1 end
+    n = n + (#c == 4 and 2 or 1)
+  end
+  return #s
+end
+
+-- completion and rendering off ----------------------------------------------------------------------------------------
+local function quiet()
+  if not api.nvim_buf_is_loaded(M.buf) then return end
+  vim.b[M.buf].completion = false
+  for k, v in pairs({ complete = '', omnifunc = '', completefunc = '' }) do
+    if vim.bo[M.buf][k] ~= v then vim.bo[M.buf][k] = v end
+  end
+  if fn.exists('+autocomplete') == 1 and api.nvim_get_option_value('autocomplete', { buf = M.buf }) ~= false then
+    pcall(api.nvim_set_option_value, 'autocomplete', false, { buf = M.buf })
+  end
+  if package.loaded.cmp then pcall(api.nvim_buf_call, M.buf, function() require('cmp').setup.buffer({ enabled = false }) end) end
+  if package.loaded['render-markdown'] and not M.raw then
+    M.raw = pcall(api.nvim_buf_call, M.buf, function() require('render-markdown').buf_disable() end)
+  end
+end
+
+-- Esc -----------------------------------------------------------------------------------------------------------------
+local function default_register()
+  local cb = vim.o.clipboard
+  return cb:find('unnamedplus') and '+' or cb:find('unnamed') and '*' or '"'
+end
+local ESC = term('<Esc>')
+local mine -- a buffer-local Esc of the person, which ours replaces
+local function users_esc()
+  if mine then return mine end
+  for _, m in ipairs(api.nvim_get_keymap('n')) do if term(m.lhs) == ESC then return m end end
+end
+-- their mapping under another name, so nvim runs it with its own expr, remap and script rules
+local function as_plug(m)
+  local d = vim.deepcopy(m)
+  d.lhs, d.lhsraw, d.lhsrawalt, d.buffer, d.nowait = '<Plug>(mdp-user)', term('<Plug>(mdp-user)'), nil, 1, 0
+  -- a leading Esc in a recursive rhs would be ours again; in normal mode it does nothing anyway
+  if d.rhs and d.noremap == 0 and d.expr == 0 then d.rhs = d.rhs:gsub('^<[Ee][Ss][Cc]>', '') end
+  api.nvim_buf_call(M.buf, function() fn.mapset('n', false, d) end)
+end
+local running, clean = false, false
+local function esc()
+  -- an Esc their mapping sends itself
+  if running then return api.nvim_feedkeys(ESC, 'ni', false) end
+  local count, register = vim.v.count, vim.v.register
+  clean = count == 0 and register == default_register() and fn.reg_recording() == '' and fn.reg_executing() == ''
+    and api.nvim_get_current_win() == M.win
+  local m = users_esc()
+  local keys = ''
+  if m and m.rhs ~= '' then
+    as_plug(m)
+    running = true
+    keys = (register ~= default_register() and '"' .. register or '') .. (count > 0 and tostring(count) or '') .. term('<Plug>(mdp-user)')
+  end
+  api.nvim_feedkeys(keys .. term('<Plug>(mdp-after)'), 'mi', false)
+end
+function M.after()
+  running = false
+  if clean and api.nvim_get_mode().mode == 'n' and api.nvim_get_current_win() == M.win then note('mdp_leave') end
+  clean = false
+end
+local function wrap_esc()
+  local m = api.nvim_buf_call(M.buf, function() return fn.maparg('<Esc>', 'n', false, true) end)
+  if m.buffer == 1 then
+    if m.desc == 'mdp-esc' then return end
+    mine = m
+  end
+  vim.keymap.set('n', '<Esc>', esc, { buffer = M.buf, nowait = true, desc = 'mdp-esc' })
+end
+
+-- the buffer and its window -------------------------------------------------------------------------------------------
+local forcing, asked = false, false
+local function force()
+  asked = false
+  if forcing or not (M.buf and api.nvim_win_is_valid(M.win)) then return end
+  forcing = true
+  for k, v in pairs(WIN) do
+    if api.nvim_get_option_value(k, { win = M.win }) ~= v then api.nvim_set_option_value(k, v, { win = M.win, scope = 'local' }) end
+  end
+  for k, v in pairs(GLOBAL) do if vim.go[k] ~= v then vim.go[k] = v end end
+  quiet()
+  forcing = false
+end
+-- once per burst: a plugin that sets an option back must not make a busy loop
+local function force_soon()
+  if asked or forcing then return end
+  asked = true
+  vim.schedule(function() local ok = pcall(force); if not ok then forcing = false end end)
+end
+
+local function keys_of_buffer()
+  local buf = M.buf
+  vim.keymap.set('n', '<Plug>(mdp-after)', '<Cmd>lua __mdp.after()<CR>', { buffer = buf })
+  wrap_esc()
+  -- :close refuses the last window; these mean quit
+  vim.keymap.set('n', '<C-w>c', '<Cmd>quit<CR>', { buffer = buf })
+  -- keys that ask for nvim's completion, which is the page's here; with nothing to complete from, <C-n> types itself
+  for _, k in ipairs({ '<C-Space>', '<C-n>', '<C-p>', '<C-x>' }) do
+    if api.nvim_buf_call(buf, function() return fn.maparg(k, 'i') end) == '' then vim.keymap.set('i', k, '<Nop>', { buffer = buf }) end
+  end
+end
+
+-- where the cursor and the selection are, without the text
+local function place()
+  local w = api.nvim_get_current_win() == M.win and M.win or nil
+  local c = api.nvim_win_get_cursor(M.win)
+  local v = w and fn.getpos('v')
+  return { row = c[1] - 1, col = c[2], vrow = v and v[2] - 1 or nil, vcol = v and v[3] - 1 or nil, rec = fn.reg_recording() }
+end
+
+local function attach(lines)
+  local buf = api.nvim_create_buf(true, false)
+  M.buf, M.raw, mine = buf, false, nil
+  -- before the name: naming opens a swap file, and two composers would fight over the same one
+  vim.bo[buf].swapfile = false
+  api.nvim_buf_set_name(buf, 'mdp://prompt')
+  vim.bo[buf].buftype = 'acwrite'
+  vim.bo[buf].bufhidden = 'hide'
+  -- the initial text is not a change to undo
+  vim.bo[buf].undolevels = -1
+  api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  vim.bo[buf].undolevels = -123456
+  api.nvim_win_set_buf(M.win, buf)
+  api.nvim_set_current_win(M.win)
+  vim.bo[buf].filetype = 'markdown'
+  vim.bo[buf].modified = false
+  au('BufWriteCmd', { buffer = buf, callback = function() vim.bo[buf].modified = false; note('mdp_write') end })
+  au({ 'BufWinEnter', 'WinEnter', 'InsertEnter', 'LspAttach' }, { buffer = buf, callback = function(e)
+    if e.event == 'BufWinEnter' then M.raw = false end
+    force_soon()
+  end })
+  -- a key wait answers no calls: the page's text and cursor are told as they change
+  -- only what changed, this runs for every key typed. The lines are right in on_lines (on_bytes can come before them,
+  -- as with J) and the column in on_bytes.
+  api.nvim_buf_attach(buf, false, {
+    on_lines = function(_, b, _, first, last, now)
+      if b ~= M.buf then return true end
+      note('mdp_pre', { rec = fn.reg_recording(), splice = { first, last - first, api.nvim_buf_get_lines(b, first, now, false) } })
+    end,
+    on_bytes = function(_, b, _, sr, sc, _, _, _, _, er, ec)
+      if b ~= M.buf then return true end
+      note('mdp_pre', { row = math.min(sr + er, api.nvim_buf_line_count(b) - 1), col = er == 0 and sc + ec or ec, rec = fn.reg_recording() })
+    end,
+  })
+  keys_of_buffer()
+  force()
+end
+
+local function ensure()
+  if not api.nvim_buf_is_valid(M.buf) then
+    if not api.nvim_win_is_valid(M.win) then M.win = api.nvim_get_current_win() end
+    return attach(M.lines)
+  end
+  if not api.nvim_buf_is_loaded(M.buf) then
+    fn.bufload(M.buf)
+    api.nvim_buf_set_lines(M.buf, 0, -1, false, M.lines)
+    keys_of_buffer()
+  end
+  -- the second window of a quit: it takes over, or goes when the quit was refused
+  if M.spare then
+    if not api.nvim_win_is_valid(M.win) then M.win = M.spare
+    elseif api.nvim_win_is_valid(M.spare) then pcall(api.nvim_win_close, M.spare, true) end
+    M.spare = nil
+  end
+  if not api.nvim_win_is_valid(M.win) then
+    M.win = fn.win_findbuf(M.buf)[1] or api.nvim_get_current_win()
+    api.nvim_win_set_buf(M.win, M.buf)
+  elseif api.nvim_win_get_buf(M.win) ~= M.buf then
+    api.nvim_win_set_buf(M.win, M.buf)
+  end
+  wrap_esc()
+end
+
+-- calls ---------------------------------------------------------------------------------------------------------------
+local alts, alts_at = nil, 0
+local function alt_of(mode)
+  local seen, out = {}, {}
+  for _, list in ipairs({ api.nvim_get_keymap(mode), api.nvim_buf_get_keymap(M.buf, mode) }) do
+    for _, m in ipairs(list) do
+      local k = m.lhs:match('^<[MA]%-(>)>') or m.lhs:match('^<[MA]%-([^>]+)>')
+      -- nvim spells Ctrl letters in capitals
+      if k then k = k:gsub('C%-(%u)$', function(c) return 'C-' .. c:lower() end) end
+      if k and not seen[k] then seen[k] = true; out[#out + 1] = k end
+    end
+  end
+  table.sort(out)
+  return out
+end
+
+-- a block's text: all its lines, drawn or not, and whole lines however they wrap
+local function block_of()
+  if fn.exists('*getregion') == 0 or api.nvim_get_mode().mode ~= '\22' or api.nvim_get_current_win() ~= M.win then return end
+  local v, c = fn.getpos('v'), fn.getpos('.')
+  if fn.getcurpos()[5] ~= vim.v.maxcol then return table.concat(fn.getregion(v, c, { type = '\22' }), '\n') end
+  -- after $ each line goes to its own end: ask for the widest, then take the padding off
+  local top, bottom = math.min(v[2], c[2]), math.max(v[2], c[2])
+  local lines, width = api.nvim_buf_get_lines(M.buf, top - 1, bottom, false), 1
+  for _, l in ipairs(lines) do width = math.max(width, fn.strdisplaywidth(l)) end
+  local out = fn.getregion(v, c, { type = '\22' .. width })
+  for i, s in ipairs(out) do
+    local kept = s:gsub(' +$', '')
+    out[i] = kept == '' and '' or kept .. lines[i]:match('[ \t]*$')
+  end
+  return table.concat(out, '\n')
+end
+
+function M.snap(rows, resized)
+  ensure()
+  force()
+  local win = M.win
+  local total = api.nvim_win_text_height(win, {}).all
+  local info = fn.getwininfo(win)[1]
+  local skip = api.nvim_win_call(win, function() return fn.winsaveview().skipcol end)
+  -- all of it fits: a scroll from before the grid grew is undone
+  if total <= rows and (info.topline > 1 or skip > 0) then
+    api.nvim_win_call(win, function() fn.winrestview({ topline = 1, skipcol = 0 }) end)
+    info, skip = fn.getwininfo(win)[1], 0
+  end
+  local function hidden()
+    local n = info.topline > 1 and api.nvim_win_text_height(win, { end_row = info.topline - 2 }).all or 0
+    return n + math.floor(skip / math.max(1, info.width))
+  end
+  local above = hidden()
+  -- a new height may leave room below the last line: scroll back to fill it
+  if resized and total > rows and total - above < rows then
+    api.nvim_win_call(win, function() vim.cmd('normal! ' .. (rows - total + above) .. '\25') end)
+    info, skip = fn.getwininfo(win)[1], api.nvim_win_call(win, function() return fn.winsaveview().skipcol end)
+    above = hidden()
+  end
+  local now = vim.uv.now()
+  if not alts or now - alts_at > 500 then
+    alts, alts_at = { normal = alt_of('n'), insert = alt_of('i'), visual = alt_of('x') }, now
+  end
+  local s = place()
+  M.lines = lines_of()
+  s.text = text_of()
+  s.selected = block_of()
+  s.win, s.total, s.above, s.alt = win, total, above, alts
+  s.timeout = vim.o.timeout and vim.o.timeoutlen or 0
+  vim.cmd('redraw')
+  note('mdp_mark')
+  return s
+end
+
+function M.paste(on)
+  if on and not M.saved then
+    M.saved = { paste = vim.o.paste, backspace = vim.o.backspace }
+    vim.o.paste, vim.o.backspace = true, 'indent,eol,start'
+  elseif not on and M.saved then
+    local s = M.saved
+    M.saved = nil
+    vim.o.paste, vim.o.backspace = s.paste, s.backspace
+  end
+end
+au({ 'InsertLeave', 'SafeState' }, { callback = function(e)
+  M.paste(false)
+  if e.event == 'SafeState' then running = false end
+end })
+
+-- characters typed without mappings, abbreviations or indentation; erase is keys before them
+function M.type(s, erase)
+  local m = api.nvim_get_mode().mode:sub(1, 1)
+  local insert = m == 'i' or m == 'R'
+  s = s:gsub('\r\n?', '\n'):gsub('%z', ''):gsub('[\1-\8\11-\31\127]', '\22%0'):gsub('\n', '\r')
+  if insert then api.nvim_feedkeys(term('<Cmd>lua __mdp.paste(true)<CR>'), 'n', false) end
+  if erase and erase ~= '' then api.nvim_feedkeys(term(erase), 'nt', false) end
+  api.nvim_feedkeys(s, 'nt', true)
+  if insert then api.nvim_feedkeys(term('<Cmd>lua __mdp.paste(false)<CR>'), 'n', false) end
+end
+
+function M.replace(from, to, s)
+  if api.nvim_get_current_win() ~= M.win then return end
+  local lines, c = lines_of(), api.nvim_win_get_cursor(M.win)
+  local row, col = c[1], c[2]
+  local base = 0
+  for i = 1, row - 1 do base = base + u16(lines[i]) + 1 end
+  local line = lines[row]
+  from, to = from - base, to - base
+  if from < 0 or to < from or to > u16(line) then return end
+  local a, b = byte_at(line, from), byte_at(line, to)
+  if a > col or b < col then return end
+  local erase = string.rep('<BS>', fn.strcharlen(line:sub(a + 1, col))) .. string.rep('<Del>', fn.strcharlen(line:sub(col + 1, b)))
+  -- Replace mode's <BS> restores instead of deleting
+  if erase ~= '' and api.nvim_get_mode().mode:sub(1, 1) == 'R' then erase = '<Insert>' .. erase .. '<Insert>' end
+  M.type(s, erase)
+end
+
+local function boundary(s, i) -- i bytes is between two characters
+  local b = s:byte(i + 1)
+  return not b or b < 128 or b >= 192
+end
+function M.set(new)
+  ensure()
+  local old = text_of()
+  if old == new then return end
+  local m = api.nvim_get_mode().mode:sub(1, 1)
+  if m == 'v' or m == 'V' or m == '\22' or m == 's' or m == 'S' or m == '\19' then vim.cmd('normal! \27') end
+  local max = math.min(#old, #new)
+  local p = 0
+  while p < max and old:byte(p + 1) == new:byte(p + 1) do p = p + 1 end
+  while not (boundary(old, p) and boundary(new, p)) do p = p - 1 end
+  local s = 0
+  while s < max - p and old:byte(#old - s) == new:byte(#new - s) do s = s + 1 end
+  while not (boundary(old, #old - s) and boundary(new, #new - s)) do s = s - 1 end
+  local function pos(text, off)
+    local row, start = 0, 0
+    while true do
+      local nl = text:find('\n', start + 1, true)
+      if not nl or nl > off then return row, off - start end
+      row, start = row + 1, nl
+    end
+  end
+  local c = api.nvim_win_get_cursor(M.win)
+  local o = c[2]
+  local lines = lines_of()
+  for i = 1, c[1] - 1 do o = o + #lines[i] + 1 end
+  if o > p then o = o >= #old - s and o + #new - #old or math.min(o, #new - s) end
+  while o > 0 and not boundary(new, o) do o = o - 1 end
+  local sr, sc = pos(old, p)
+  local er, ec = pos(old, #old - s)
+  local function undo_break() api.nvim_buf_call(M.buf, function() vim.cmd('let &l:undolevels = &l:undolevels') end) end
+  undo_break()
+  api.nvim_buf_set_text(M.buf, sr, sc, er, ec, vim.split(new:sub(p + 1, #new - s), '\n', { plain = true }))
+  undo_break()
+  local row, col = pos(new, o)
+  api.nvim_win_set_cursor(M.win, { row + 1, col })
+end
+
+function M.enter(fresh)
+  local mode = api.nvim_get_mode().mode
+  local m = mode:sub(1, 1)
+  if m == 'i' or m == 'R' or m == 'c' or m == 't' or m == 'r' or api.nvim_get_current_win() ~= M.win then return end
+  local keys = m ~= 'n' and ESC or ''
+  local c = api.nvim_win_get_cursor(M.win)
+  local last = api.nvim_buf_get_mark(M.buf, '^')
+  local char = fn.strcharpart(api.nvim_get_current_line():sub(c[2] + 1), 0, 1)
+  -- unmoved since insert mode was left behind the cursor's character: go on there
+  local after = fresh or (last[1] == c[1] and last[2] > c[2] and last[2] <= c[2] + #char)
+  api.nvim_feedkeys(keys .. (after and 'a' or 'i'), 'n', false)
+end
+
+-- start ---------------------------------------------------------------------------------------------------------------
+local function start()
+  local win = api.nvim_get_current_win()
+  local function floating(w) return api.nvim_win_get_config(w).relative ~= '' end
+  if floating(win) then
+    for _, w in ipairs(api.nvim_list_wins()) do if not floating(w) then win = w; break end end
+  end
+  -- a tree or a dashboard split opened at start
+  for _, w in ipairs(api.nvim_list_wins()) do if w ~= win and not floating(w) then pcall(api.nvim_win_close, w, false) end end
+  M.win = win
+  local before = api.nvim_win_get_buf(win)
+  M.lines = vim.split(initial, '\n', { plain = true })
+  attach(M.lines)
+  if api.nvim_buf_is_valid(before) and api.nvim_buf_get_name(before) == '' and not vim.bo[before].modified then
+    pcall(api.nvim_buf_delete, before, {})
+  end
+  api.nvim_win_set_cursor(win, { #M.lines, #M.lines[#M.lines] })
+
+  local watched = { 'complete', 'omnifunc', 'completefunc', 'autocomplete' }
+  for k in pairs(vim.tbl_extend('keep', vim.deepcopy(WIN), GLOBAL)) do watched[#watched + 1] = k end
+  au('OptionSet', { pattern = watched, callback = force_soon })
+  au('ModeChanged', { pattern = '*:n', callback = function() pcall(wrap_esc) end })
+  au('User', { pattern = 'VeryLazy', callback = force_soon })
+  au('QuitPre', { callback = function()
+    if not api.nvim_buf_is_valid(M.buf) then return end
+    -- the draft has the text; unmodified, no quit stops at a question
+    vim.bo[M.buf].modified = false
+    if api.nvim_get_current_win() ~= M.win or api.nvim_get_current_buf() ~= M.buf then return end
+    M.spare = api.nvim_open_win(M.buf, false, { split = 'above', win = M.win, noautocmd = true })
+    note('mdp_leave')
+    vim.schedule(function() ensure(); force() end)
+  end })
+  au('VimLeavePre', { callback = function()
+    local ok, s = pcall(function() local s = place(); s.text = text_of(); return s end)
+    note('mdp_bye', { info = ok and s or nil, dying = vim.v.dying })
+  end })
+
+  local sent = ''
+  vim.on_key(function()
+    pcall(function()
+      if fn.reg_executing() ~= '' or api.nvim_get_mode().mode:sub(1, 1) == 'i' then return end
+      local s = place()
+      local key = table.concat({ s.row, s.col, s.vrow or '', s.vcol or '', s.rec, api.nvim_buf_get_changedtick(M.buf) }, ',')
+      if key ~= sent then sent = key; note('mdp_pre', s) end
+    end)
+  end, api.nvim_create_namespace('mdp_composer'))
+  note('mdp_ready')
+end
+
+-- after what the config schedules for after start (VeryLazy)
+local function soon() vim.schedule(function() vim.schedule(function()
+  local ok, err = pcall(start)
+  if not ok then note('mdp_ready', tostring(err)) end
+end) end) end
+if vim.v.vim_did_enter == 1 then soon() else au('VimEnter', { once = true, callback = soon }) end
+`;
+// src/daemon/nvim-session.ts
+/** nvim's screen keeps a terminal's height, so floats and pagers have room; only the prompt's grid follows the text */
+var UI_ROWS = 40;
+var SETUP_TIMEOUT_MS = 1e4;
+/** a prompt at start (a config's confirm) is dismissed after this */
+var START_PROMPT_MS = 1500;
+var COALESCE_MS = 15;
+var PASTE_CHUNK = 32768;
+var INPUT_CHUNK = 4e3;
+/** answers kept for a repeated seq */
+var KEPT = 16;
+/** waits for a key, a mapping's next key, or an answer to a prompt: a deferred call would wait with it */
+var stuck = (m) => m.blocking || m.mode[0] === "r";
+var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+var segmenter;
+/** Cursor and selection as UTF-16 offsets; nvim counts bytes. */
+function offsets(t, mode) {
+	const lines = t.text.split("\n");
+	const starts = [0];
+	for (const l of lines) starts.push(starts.at(-1) + l.length + 1);
+	const at = (row, col) => {
+		const r = Math.max(0, Math.min(row, lines.length - 1));
+		return starts[r] + Buffer.from(lines[r]).subarray(0, Math.max(0, col)).toString().length;
+	};
+	const cursor = at(t.row, t.col);
+	if (t.vrow === void 0 || !(mode.startsWith("visual") || mode === "select")) return {
+		cursor,
+		selection: null
+	};
+	if (mode === "visual-line") {
+		const [a, b] = t.vrow < t.row ? [t.vrow, t.row] : [t.row, t.vrow];
+		return {
+			cursor,
+			selection: {
+				from: starts[a],
+				to: starts[b] + (lines[b]?.length ?? 0)
+			}
+		};
+	}
+	const other = at(t.vrow, t.vcol ?? 0);
+	const from = Math.min(cursor, other), last = Math.max(cursor, other);
+	return {
+		cursor,
+		selection: {
+			from,
+			to: last + ((segmenter ??= new Intl.Segmenter()).segment(t.text.slice(last, last + 64))[Symbol.iterator]().next().value?.segment.length ?? 0)
+		}
+	};
+}
+/** text for nvim_input */
+var asKeys = (s) => s.replaceAll("<", "<lt>").replace(/\r\n?|\n/g, "<CR>");
+/** Pieces of at most `size`, none ending inside a `<…>` name. */
+function keyPieces(keys, size) {
+	const out = [];
+	while (keys.length > size) {
+		let end = size;
+		const open = keys.lastIndexOf("<", end - 1);
+		if (open > 0 && keys.indexOf(">", open) >= end) end = open;
+		if ((keys.charCodeAt(end - 1) & 64512) === 55296) end--;
+		out.push(keys.slice(0, end));
+		keys = keys.slice(end);
+	}
+	return keys ? [...out, keys] : out;
+}
+function chunksOf(s, size) {
+	const out = [];
+	for (let i = 0; i < s.length;) {
+		let end = Math.min(s.length, i + size);
+		if (end < s.length && (s.charCodeAt(end - 1) & 64512) === 55296) end--;
+		out.push(s.slice(i, end));
+		i = end;
+	}
+	return out;
+}
+async function startSession(opts) {
+	const session = new NvimSession(opts);
+	await session.start();
+	return session;
+}
+var NvimSession = class {
+	nvim;
+	screen = new Screen();
+	opts;
+	cols;
+	maxRows;
+	told;
+	/** line changes told since the last snapshot, not yet put into its text */
+	splices = [];
+	grids = /* @__PURE__ */ new Map();
+	/** the prompt's grid as last asked for */
+	sized = null;
+	mode = {
+		mode: "n",
+		blocking: false
+	};
+	rev = 0;
+	last = "";
+	lastState;
+	queue = Promise.resolve();
+	answers = /* @__PURE__ */ new Map();
+	inputs = 0;
+	leave = false;
+	write = false;
+	/** something was drawn since the last snapshot */
+	dirty = false;
+	timer;
+	closing = false;
+	exit;
+	/** nvim told us it was exiting, not because of a signal */
+	quit = false;
+	/** the cursor is still where setup put it, at the end */
+	fresh = true;
+	ready;
+	live = false;
+	constructor(opts) {
+		this.opts = opts;
+		this.cols = opts.start.cols;
+		this.maxRows = opts.start.maxRows;
+		this.told = {
+			text: opts.start.text,
+			row: 0,
+			col: 0,
+			rec: "",
+			win: 0,
+			total: 1,
+			above: 0,
+			alt: {
+				normal: [],
+				insert: [],
+				visual: []
+			},
+			timeout: 1e3
+		};
+	}
+	get pid() {
+		return this.nvim.pid;
+	}
+	get uiRows() {
+		return Math.max(UI_ROWS, this.maxRows + 2);
+	}
+	async start() {
+		const { command, cwd, runDir, log, env } = this.opts;
+		const flag = " --cmd \"let g:mdp_composer=1\"";
+		const dash = /\s--(\s|$)/.exec(command);
+		this.nvim = await startNvim({
+			command: dash ? command.slice(0, dash.index) + flag + command.slice(dash.index) : command + flag,
+			cwd,
+			runDir,
+			log,
+			env,
+			cols: this.cols,
+			rows: this.uiRows,
+			onNotification: (m, a) => this.note(m, a)
+		});
+		this.nvim.onExit((info) => this.exited(info));
+		try {
+			await this.setup();
+			await this.look();
+		} catch (e) {
+			this.closing = true;
+			await this.nvim.close();
+			log?.(`mdp nvim: setup failed pid=${this.nvim.pid}`);
+			throw e;
+		}
+		this.live = true;
+		if (this.dirty) this.later();
+	}
+	async setup() {
+		let done = false, error;
+		this.ready = (e) => {
+			done = true;
+			error = e;
+		};
+		const began = Date.now();
+		const call = this.lua(SETUP_LUA, this.opts.start.text.replace(/\r\n?/g, "\n"));
+		let failed;
+		call.catch((e) => {
+			failed = e;
+		});
+		let blockedSince = 0;
+		while (!done) {
+			if (failed) throw failed;
+			if (Date.now() - began > SETUP_TIMEOUT_MS) throw new NvimError("timeout", "nvim did not finish starting");
+			await sleep(5);
+			if (done || Date.now() - began < 200) continue;
+			if (!stuck(await this.nvim.requestWithin(SETUP_TIMEOUT_MS, "nvim_get_mode"))) blockedSince = 0;
+			else if (!blockedSince) blockedSince = Date.now();
+			else if (Date.now() - blockedSince > START_PROMPT_MS) {
+				blockedSince = 0;
+				await this.nvim.request("nvim_input", "<CR>");
+			}
+		}
+		if (error) throw new NvimError("rpc", error);
+		await call;
+	}
+	lua(code, ...args) {
+		return this.nvim.request("nvim_exec_lua", code, args);
+	}
+	call(name, ...args) {
+		return this.lua(`return __mdp.${name}(...)`, ...args);
+	}
+	note(method, args) {
+		switch (method) {
+			case "redraw": {
+				for (const e of args) {
+					if (e[0] === "win_pos") for (const [grid, win] of e.slice(1)) this.grids.set(win.id, grid);
+					if (e[0] !== "flush" && e[0] !== "grid_cursor_goto") this.dirty = true;
+				}
+				const before = this.screen.flushed;
+				this.screen.apply(args);
+				if (this.screen.flushed > before && this.dirty) this.later();
+				break;
+			}
+			case "mdp_mark":
+				this.dirty = false;
+				this.splices = [];
+				break;
+			case "mdp_pre": {
+				const { splice, ...place } = args[0];
+				if (splice) this.splices.push(splice);
+				Object.assign(this.told, {
+					vrow: void 0,
+					vcol: void 0,
+					selected: void 0
+				}, place);
+				break;
+			}
+			case "mdp_ready":
+				this.ready?.(args[0] ?? void 0);
+				break;
+			case "mdp_leave":
+				this.leave = true;
+				this.later();
+				break;
+			case "mdp_write":
+				this.write = true;
+				this.later();
+				break;
+			case "mdp_bye": {
+				const bye = args[0];
+				if (bye.info) {
+					this.splices = [];
+					Object.assign(this.told, {
+						vrow: void 0,
+						vcol: void 0
+					}, bye.info);
+				}
+				this.quit = !bye.dying;
+				break;
+			}
+		}
+	}
+	/** A look at what changed with no input running, after a short wait so that a burst makes one. */
+	later() {
+		if (!this.live || this.inputs || this.timer || this.closing || this.exit) return;
+		this.timer = setTimeout(() => {
+			this.timer = void 0;
+			this.run(async () => {
+				if (this.closing || this.exit || this.inputs) return;
+				const before = this.last;
+				const state = await this.look();
+				if (this.last !== before || this.leave || this.write) this.opts.onEvent({
+					type: "state",
+					state,
+					...this.flags()
+				});
+			}).catch(() => {});
+		}, COALESCE_MS);
+		this.timer.unref();
+	}
+	flags() {
+		const out = {
+			...this.leave && { leave: true },
+			...this.write && { write: true }
+		};
+		this.leave = this.write = false;
+		return out;
+	}
+	run(job) {
+		const next = this.queue.then(job);
+		this.queue = next.catch(() => {});
+		return next;
+	}
+	async getMode() {
+		return this.mode = await this.nvim.request("nvim_get_mode");
+	}
+	/** The barrier, then the state: a snapshot, or what is known while nvim waits for a key. */
+	async look() {
+		if (!stuck(await this.getMode())) await this.snapshot();
+		return this.compose();
+	}
+	async snapshot() {
+		let resized = false;
+		for (let round = 0; round < 3; round++) {
+			const s = await this.call("snap", this.sized?.rows ?? 0, resized);
+			s.win = typeof s.win === "number" ? s.win : s.win.id;
+			this.told = s;
+			const win = s.win, grid = this.grids.get(win);
+			this.screen.setPrompt(win);
+			const rows = Math.max(1, Math.min(s.total, this.maxRows));
+			if (grid === void 0 || this.sized?.win === win && this.sized.cols === this.cols && this.sized.rows === rows) return;
+			await this.nvim.request("nvim_ui_try_resize_grid", grid, this.cols, rows);
+			this.sized = {
+				win,
+				cols: this.cols,
+				rows
+			};
+			resized = true;
+		}
+	}
+	compose() {
+		if (this.splices.length) {
+			const lines = this.told.text.split("\n");
+			for (const [at, gone, now] of this.splices) lines.splice(at, gone, ...now);
+			this.told.text = lines.join("\n");
+			this.splices = [];
+		}
+		const t = this.told, { mode, blocking } = this.mode;
+		const view = this.screen.view({
+			mode,
+			recording: t.rec,
+			scroll: {
+				top: t.above,
+				total: t.total
+			}
+		});
+		const selected = modeOf(mode) === "visual-block" ? t.selected : void 0;
+		const state = {
+			rev: 0,
+			text: t.text,
+			...offsets(t, modeOf(mode)),
+			...selected !== void 0 && { selected },
+			...view,
+			blocking,
+			alt: t.alt
+		};
+		this.last = JSON.stringify(state);
+		state.rev = ++this.rev;
+		return this.lastState = state;
+	}
+	input(input) {
+		const kept = this.answers.get(input.seq);
+		if (kept) return kept;
+		if (input.seq <= Math.max(0, ...this.answers.keys())) return this.state().then((state) => ({
+			seq: input.seq,
+			state
+		}));
+		this.inputs++;
+		const answer = this.run(async () => {
+			try {
+				if (input.seq > 1 && this.mode.mode === "n" && !this.mode.blocking && input.items.some((i) => i.t === "key")) this.screen.clearMessages();
+				await this.apply(input.items);
+				const state = await this.look();
+				return {
+					seq: input.seq,
+					state,
+					...this.flags()
+				};
+			} catch (e) {
+				if (!(e instanceof NvimError && e.code === "exited")) throw e;
+				await new Promise((r) => this.nvim.onExit(() => r()));
+				if (!this.left) throw e;
+				this.leave = true;
+				return {
+					seq: input.seq,
+					state: this.compose(),
+					...this.flags()
+				};
+			} finally {
+				this.inputs--;
+				if (this.dirty || this.leave || this.write) this.later();
+			}
+		});
+		this.answers.set(input.seq, answer);
+		if (this.answers.size > KEPT) this.answers.delete(this.answers.keys().next().value);
+		return answer;
+	}
+	state() {
+		return this.run(async () => this.exit ? {
+			...this.lastState,
+			rev: ++this.rev
+		} : this.look());
+	}
+	async keys(keys) {
+		for (const piece of keyPieces(keys, INPUT_CHUNK)) {
+			let rest = Buffer.from(piece), refused = 0;
+			while (rest.length) {
+				const taken = await this.nvim.request("nvim_input", rest.toString());
+				rest = rest.subarray(taken);
+				refused = taken ? 0 : refused + 1;
+				if (refused > 500) throw new NvimError("timeout", "nvim takes no more input");
+				if (rest.length) {
+					await this.getMode();
+					if (!taken) await sleep(2);
+				}
+			}
+			if (keys.length > INPUT_CHUNK) await this.getMode();
+		}
+	}
+	/** The mode once nvim can take a call: a mapping's wait is given its time, a key wait is dropped when `drop`. */
+	async free(drop) {
+		let m = await this.getMode();
+		const until = Date.now() + Math.min(this.told.timeout, 3e3) + 50;
+		while (stuck(m) && m.mode[0] !== "r" && Date.now() < until) {
+			await sleep(10);
+			m = await this.getMode();
+		}
+		for (let i = 0; drop && stuck(m) && i < 3; i++) {
+			await this.keys("<Esc>");
+			m = await this.getMode();
+		}
+		return m;
+	}
+	async apply(items) {
+		let pending = "";
+		const flush = async () => {
+			const k = pending;
+			pending = "";
+			if (k) await this.keys(k);
+		};
+		for (const item of items) {
+			if (item.t === "key") {
+				pending += item.keys;
+				this.fresh = false;
+				continue;
+			}
+			await flush();
+			switch (item.t) {
+				case "text": {
+					this.fresh = false;
+					const m = await this.getMode();
+					if (stuck(m)) await this.keys(asKeys(item.text));
+					else if (/^[iRcsS\x13t]/.test(m.mode)) await this.call("type", item.text);
+					break;
+				}
+				case "paste": {
+					this.fresh = false;
+					if (!item.text) break;
+					await this.free(true);
+					const parts = chunksOf(item.text.replace(/\r\n?/g, "\n"), PASTE_CHUNK);
+					for (const [i, part] of parts.entries()) {
+						const phase = parts.length === 1 ? -1 : i === 0 ? 1 : i === parts.length - 1 ? 3 : 2;
+						if (!await this.nvim.request("nvim_paste", part, false, phase)) break;
+					}
+					break;
+				}
+				case "replace": {
+					const m = await this.free(false);
+					if (!stuck(m) && /^[iR]/.test(m.mode)) await this.call("replace", item.from, item.to, item.text);
+					break;
+				}
+				case "set": {
+					let m = await this.free(true);
+					if (m.mode.startsWith("no")) {
+						await this.keys("<Esc>");
+						m = await this.getMode();
+					}
+					if (!stuck(m)) await this.call("set", item.text.replace(/\r\n?/g, "\n"));
+					break;
+				}
+				case "mouse": {
+					this.fresh = false;
+					const grid = this.grids.get(this.told.win);
+					if (grid !== void 0) await this.nvim.request("nvim_input_mouse", item.button, item.action, item.mods, grid, item.row, item.cell);
+					await this.getMode();
+					break;
+				}
+				case "resize":
+					this.cols = item.cols;
+					this.maxRows = item.maxRows;
+					this.sized = null;
+					if (stuck(await this.getMode())) this.nvim.notify("nvim_ui_try_resize", this.cols, this.uiRows);
+					else await this.nvim.request("nvim_ui_try_resize", this.cols, this.uiRows);
+					break;
+				case "enter": if (!stuck(await this.getMode())) await this.call("enter", this.fresh);
+			}
+		}
+		await flush();
+	}
+	get left() {
+		return !this.closing && !!this.exit && (this.quit || this.exit.code === 0);
+	}
+	exited(info) {
+		this.exit = info;
+		clearTimeout(this.timer);
+		if (this.closing || !this.live) return;
+		const how = info.signal ?? `code ${info.code}`;
+		this.run(async () => {
+			this.opts.onEvent({
+				type: "exit",
+				left: this.left,
+				message: this.left ? "nvim was quit" : `nvim exited (${how})${info.stderr ? `: ${info.stderr.trim().slice(-500)}` : ""}`
+			});
+		});
+	}
+	close() {
+		this.closing = true;
+		clearTimeout(this.timer);
+		return this.nvim.close();
+	}
+};
+// src/daemon/nvim-routes.ts
+var PAGE_GONE_MS = 3e4;
+var IDLE_MS = 18e5;
+/** how long an input waits for the ones before it */
+var HOLD_MS = 1e3;
+/** the draft route's body limit */
+var BODY_LIMIT = 2e6;
+var MAX_ITEMS = 2e3;
+/** ended ids remembered, and saves kept for a repeated seq */
+var KEPT_ENDED = 64;
+var KEPT_SAVES = 16;
+var PAGE_ID = /^[A-Za-z0-9_-]{8,64}$/;
+/** unref'd: an idle nvim does not hold the daemon */
+var CLOCK = {
+	now: Date.now,
+	setTimeout: (fn, ms) => setTimeout(fn, ms).unref(),
+	clearTimeout: (t) => clearTimeout(t)
+};
+var vimOn = (options) => options?.vimMode === true || options?.vimMode === "on";
+var int = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
+var str = (v) => typeof v === "string";
+var WHEEL = [
+	"up",
+	"down",
+	"left",
+	"right"
+];
+/** The item with its own fields only, or undefined. */
+function parseItem(v) {
+	if (!v || typeof v !== "object") return;
+	const i = v;
+	switch (i.t) {
+		case "key": return str(i.keys) ? {
+			t: "key",
+			keys: i.keys
+		} : void 0;
+		case "text":
+		case "paste":
+		case "set": return str(i.text) ? {
+			t: i.t,
+			text: i.text
+		} : void 0;
+		case "replace": return str(i.text) && int(i.from, 0, BODY_LIMIT) && int(i.to, i.from, BODY_LIMIT) ? {
+			t: "replace",
+			from: i.from,
+			to: i.to,
+			text: i.text
+		} : void 0;
+		case "resize": return int(i.cols, 1, 500) && int(i.maxRows, 1, 200) ? {
+			t: "resize",
+			cols: i.cols,
+			maxRows: i.maxRows
+		} : void 0;
+		case "enter": return { t: "enter" };
+		case "mouse": {
+			const { button, action, mods, row, cell } = i;
+			return (button === "wheel" ? WHEEL : [
+				"press",
+				"drag",
+				"release"
+			]).includes(action) && [
+				"left",
+				"middle",
+				"right",
+				"wheel"
+			].includes(button) && str(mods) && /^[SCAMD-]{0,8}$/.test(mods) && int(row, 0, 199) && int(cell, 0, 499) ? {
+				t: "mouse",
+				button,
+				action,
+				mods,
+				row,
+				cell
+			} : void 0;
+		}
+	}
+}
+function registerNvim(d, o) {
+	const SID = "([A-Za-z0-9][A-Za-z0-9._-]{0,127})";
+	const NID = "([0-9a-f]{32})";
+	const clock = o.clock ?? CLOCK;
+	const start = o.start ?? startSession;
+	const live = /* @__PURE__ */ new Map();
+	const ended = /* @__PURE__ */ new Map();
+	/** open event streams per session and page */
+	const streams = /* @__PURE__ */ new Map();
+	const closing = /* @__PURE__ */ new Set();
+	const lost = /* @__PURE__ */ new Set();
+	let closed = false;
+	sweepLeftovers(d.runDir, o.log);
+	const keyOf = (session, page) => `${session}\0${page}`;
+	/** To its own page only: another tab has no use for it, and a proxy must not see it. */
+	const tell = (e, ev) => {
+		for (const res of streams.get(keyOf(e.session, e.page)) ?? []) res.write(frame("nvim", ev));
+	};
+	/** for an nvim that is over: its timers, and the inputs still waiting for their turn */
+	const settle = (e) => {
+		clock.clearTimeout(e.idle);
+		clock.clearTimeout(e.gone);
+		for (const h of e.held.splice(0)) {
+			clock.clearTimeout(h.timer);
+			h.drop();
+		}
+	};
+	const shut = (nvim) => {
+		const p = nvim.close().catch(() => {});
+		closing.add(p);
+		p.then(() => closing.delete(p));
+	};
+	/** Out of the list, remembered for a 410, and the page told. */
+	const retire = (e, left, message) => {
+		if (live.get(e.id) !== e) return false;
+		live.delete(e.id);
+		settle(e);
+		const how = {
+			session: e.session,
+			left,
+			message
+		};
+		ended.set(e.id, how);
+		if (ended.size > KEPT_ENDED) ended.delete(ended.keys().next().value);
+		e.resolveExited(how);
+		tell(e, {
+			id: e.id,
+			type: "exit",
+			left,
+			message
+		});
+		return true;
+	};
+	const end = (e, why, message) => {
+		if (!retire(e, false, message)) return;
+		o.log(`nvim end session=${e.session}: ${why}`);
+		if (e.nvim) shut(e.nvim);
+	};
+	/** Hands the waiting inputs whose turn has come to the session, lowest seq first; `upTo` gives up on what is missing below it. */
+	const drain = (e, upTo = 0) => {
+		for (let h; (h = e.held[0]) && (h.seq <= e.next || h.seq <= upTo);) {
+			e.held.shift();
+			clock.clearTimeout(h.timer);
+			h.apply();
+		}
+	};
+	/**
+	* The session gets inputs by seq, not by arrival: a page that is closing sends its last one while the one before may
+	* still be on its way, and the session takes nothing older than what it has. Undefined: the nvim ended first.
+	*/
+	const inOrder = (e, seq, items) => new Promise((resolve) => {
+		const apply = () => {
+			resolve(e.nvim.input({
+				seq,
+				items
+			}));
+			e.next = Math.max(e.next, seq + 1);
+		};
+		if (seq <= e.next) {
+			apply();
+			return drain(e);
+		}
+		const timer = clock.setTimeout(() => {
+			o.log(`nvim input session=${e.session}: an earlier input never arrived`);
+			drain(e, seq);
+		}, HOLD_MS);
+		const at = e.held.findIndex((h) => h.seq > seq);
+		e.held.splice(at < 0 ? e.held.length : at, 0, {
+			seq,
+			timer,
+			apply,
+			drop: () => resolve(void 0)
+		});
+	});
+	const use = (e) => {
+		e.used = clock.now();
+		clock.clearTimeout(e.idle);
+		e.idle = clock.setTimeout(() => end(e, "idle", "nvim was closed after 30 minutes without input"), IDLE_MS);
+	};
+	const awayTimer = (e) => {
+		clock.clearTimeout(e.gone);
+		e.gone = clock.setTimeout(() => end(e, "page gone", "nvim was closed because the page went away"), PAGE_GONE_MS);
+	};
+	const ofPage = (session, page) => [...live.values()].filter((e) => e.session === session && e.page === page);
+	const stream = (session, page, res) => {
+		if (!page || !PAGE_ID.test(page) || res.closed) return;
+		const key = keyOf(session, page);
+		const open = streams.get(key) ?? /* @__PURE__ */ new Set();
+		streams.set(key, open.add(res));
+		for (const e of ofPage(session, page)) clock.clearTimeout(e.gone);
+		res.once("close", () => {
+			open.delete(res);
+			if (open.size) return;
+			streams.delete(key);
+			for (const e of ofPage(session, page)) awayTimer(e);
+		});
+	};
+	const fail = (res, what, session, status, error, message, more) => {
+		o.log(`page ${what} session=${session}: ${status} ${error}`);
+		send(res, status, {
+			error,
+			message,
+			...more
+		});
+	};
+	/** guard() without the Bearer path: a proxy does not reach nvim, for reads too. */
+	const guardPage = (ctx, write) => {
+		if (!hasBearer(ctx.req, d.token)) return o.guard(ctx, write);
+		fail(ctx.res, "nvim", ctx.match[1], 403, "bearer_refused", "vim mode is for the viewer's own page");
+		return false;
+	};
+	/** Read before anything is awaited, so a client that has gone still has its request handled. */
+	const readBody = async (ctx) => {
+		const chunks = [];
+		let n = 0;
+		for await (const c of ctx.req) {
+			n += c.length;
+			if (n <= BODY_LIMIT) chunks.push(c);
+		}
+		return {
+			n,
+			raw: Buffer.concat(chunks).toString("utf8")
+		};
+	};
+	/** The session's options while vim mode is on; else answers 404. */
+	const vimSession = async (ctx, what) => {
+		const session = ctx.match[1];
+		const s = await o.store.config(session);
+		if (s && vimOn(s.options)) return s;
+		fail(ctx.res, what, session, 404, "not_found", s ? "vim mode is off" : "unknown session");
+	};
+	const parsed = (ctx, what, body) => {
+		const session = ctx.match[1];
+		if (body.n > BODY_LIMIT) return void fail(ctx.res, what, session, 413, "too_large", "the text is too large");
+		try {
+			const v = JSON.parse(body.raw);
+			if (v && typeof v === "object" && !Array.isArray(v)) return v;
+		} catch {}
+		fail(ctx.res, what, session, 400, "bad_request", "bad json");
+	};
+	const gone = (res, what, e) => fail(res, what, e.session, 410, "exited", e.message, { left: e.left });
+	/** The session's own running nvim, else 404 or 410. */
+	const entryOf = (ctx, what) => {
+		const session = ctx.match[1], id = ctx.match[2];
+		const e = live.get(id);
+		if (e?.session === session && e.nvim) return e;
+		const x = ended.get(id);
+		if (x?.session === session) return void gone(ctx.res, what, x);
+		fail(ctx.res, what, session, 404, "not_found", "no such nvim");
+	};
+	/** nvim's failure after the start: an exit is a 410 with what the exit event says. */
+	const nvimFailed = async (res, what, e, err) => {
+		const code = err instanceof NvimError ? err.code : "internal";
+		const message = err instanceof NvimError ? err.message : "the request failed";
+		if (code === "exited" || code === "closed") {
+			const x = await Promise.race([e.exited, setTimeout$1(1e3, void 0, { ref: false })]);
+			return gone(res, what, x ?? {
+				session: e.session,
+				left: false,
+				message
+			});
+		}
+		fail(res, what, e.session, code === "timeout" ? 504 : 500, code === "timeout" ? "timeout" : code === "internal" ? "internal" : "nvim_error", message);
+	};
+	/** Room for one more, at the cost of the longest unused one that has had no input for a minute. */
+	const makeRoom = () => {
+		if (live.size < 8) return true;
+		const spare = [...live.values()].filter((e) => e.nvim && clock.now() - e.used >= 6e4).sort((a, b) => a.used - b.used)[0];
+		if (spare) end(spare, "evicted", "nvim was closed to make room for another composer");
+		return !!spare;
+	};
+	d.tcp.post(new RegExp(`^/api/s/${SID}/nvim$`), async (ctx) => {
+		if (!guardPage(ctx, true)) return;
+		const t0 = Date.now(), what = "nvim.start", session = ctx.match[1];
+		const body = await readBody(ctx);
+		const conf = await vimSession(ctx, what);
+		if (!conf) return;
+		const b = parsed(ctx, what, body);
+		if (!b) return;
+		const { cols, maxRows, text, page } = b;
+		if (!int(cols, 1, 500) || !int(maxRows, 1, 200) || !str(text) || !str(page) || !PAGE_ID.test(page)) return fail(ctx.res, what, session, 400, "bad_request", `cols (1-500), maxRows (1-200), text and page are required`);
+		if (closed) return fail(ctx.res, what, session, 503, "unavailable", "the viewer is shutting down");
+		const set = conf.options.nvimCommand;
+		const command = str(set) && set.trim() ? set : "nvim";
+		const dir = o.cwdOf(session) ?? conf.workspace?.replace(/^~(?=\/|$)/, os.homedir());
+		let cwd = os.homedir();
+		try {
+			if (dir && path.isAbsolute(dir) && fs.statSync(dir).isDirectory()) cwd = dir;
+		} catch {}
+		if (!makeRoom()) return fail(ctx.res, what, session, 429, "too_many", `8 composers are already using vim mode; close one and try again`);
+		let resolveExited;
+		const e = {
+			id: crypto.randomBytes(16).toString("hex"),
+			session,
+			page,
+			used: clock.now(),
+			saves: /* @__PURE__ */ new Map(),
+			next: 1,
+			held: [],
+			exited: new Promise((r) => {
+				resolveExited = r;
+			}),
+			resolveExited: (x) => resolveExited(x)
+		};
+		live.set(e.id, e);
+		const onEvent = (ev) => {
+			if (live.get(e.id) !== e) return;
+			if (ev.type === "state") return tell(e, {
+				id: e.id,
+				...ev
+			});
+			o.log(`nvim end session=${session}: ${ev.left ? "quit" : "exited"}`);
+			retire(e, ev.left, ev.message);
+		};
+		let nvim;
+		try {
+			nvim = await start({
+				command,
+				cwd,
+				runDir: d.runDir,
+				start: {
+					cols,
+					maxRows,
+					text
+				},
+				onEvent,
+				log: o.log
+			});
+			const state = await nvim.state();
+			const was = ended.get(e.id);
+			if (closed || was) {
+				shut(nvim);
+				return was ? gone(ctx.res, what, was) : fail(ctx.res, what, session, 503, "unavailable", "the viewer is shutting down");
+			}
+			e.nvim = nvim;
+			use(e);
+			if (!streams.has(keyOf(session, page))) awayTimer(e);
+			o.log(`page ${what} session=${session}: 201 in ${Date.now() - t0} ms`);
+			send(ctx.res, 201, {
+				id: e.id,
+				state
+			});
+		} catch (err) {
+			live.delete(e.id);
+			if (nvim) shut(nvim);
+			const code = err instanceof NvimError ? err.code : "internal";
+			const message = err instanceof NvimError ? err.message : "nvim could not be started";
+			if (code === "not-found") return fail(ctx.res, what, session, 422, "command_not_found", message);
+			if (code === "command") return fail(ctx.res, what, session, 422, "bad_command", message);
+			fail(ctx.res, what, session, code === "timeout" ? 504 : 502, "start_failed", message);
+		}
+	});
+	/** As POST draft does, logged the same way. */
+	const save = async (session, text, base, force) => {
+		const t0 = Date.now();
+		const line = `page draft.put base=${base}${force ? " force" : ""} len=${text.length} (nvim) session=${session}`;
+		try {
+			if (!o.draftPut) throw new BridgeError("unavailable", "no prompt bridge");
+			const r = await o.draftPut(session, text, base, force);
+			o.log(`${line}: ok rev=${r.rev} in ${Date.now() - t0} ms`);
+			return { rev: r.rev };
+		} catch (err) {
+			const code = err instanceof BridgeError ? err.code : "internal";
+			o.log(`${line}: ${code} in ${Date.now() - t0} ms`);
+			const data = err.data;
+			return {
+				error: code,
+				...code === "conflict" ? {
+					text: data?.text,
+					rev: data?.rev
+				} : {}
+			};
+		}
+	};
+	d.tcp.post(new RegExp(`^/api/s/${SID}/nvim/${NID}/input$`), async (ctx) => {
+		if (!guardPage(ctx, true)) return;
+		const what = "nvim.input", session = ctx.match[1];
+		const body = await readBody(ctx);
+		if (!await vimSession(ctx, what)) return;
+		const b = parsed(ctx, what, body);
+		if (!b) return;
+		const bad = (message) => fail(ctx.res, what, session, 400, "bad_request", message);
+		if (!int(b.seq, 1, Number.MAX_SAFE_INTEGER) || !Array.isArray(b.items)) return bad("seq and items are required");
+		if (b.items.length > MAX_ITEMS) return bad(`at most ${MAX_ITEMS} items`);
+		const items = b.items.map(parseItem);
+		if (items.includes(void 0)) return bad("bad item");
+		const s = b.save;
+		if (s !== void 0 && (!s || !Number.isInteger(s.base) || s.force !== void 0 && typeof s.force !== "boolean")) return bad("save needs base, and force is a boolean");
+		const e = entryOf(ctx, what);
+		if (!e) return;
+		use(e);
+		let answer;
+		try {
+			answer = await inOrder(e, b.seq, items);
+		} catch (err) {
+			return nvimFailed(ctx.res, what, e, err);
+		}
+		if (!answer) {
+			const x = ended.get(e.id);
+			if (x) return gone(ctx.res, what, x);
+			return closed ? fail(ctx.res, what, session, 503, "unavailable", "the viewer is shutting down") : fail(ctx.res, what, session, 404, "not_found", "no such nvim");
+		}
+		if (s) {
+			let saved = e.saves.get(b.seq);
+			if (!saved) {
+				e.saves.set(b.seq, saved = save(session, answer.state.text, s.base, s.force === true));
+				if (e.saves.size > KEPT_SAVES) e.saves.delete(e.saves.keys().next().value);
+			}
+			answer = {
+				...answer,
+				saved: await saved
+			};
+		}
+		send(ctx.res, 200, answer);
+	});
+	d.tcp.get(new RegExp(`^/api/s/${SID}/nvim/${NID}$`), async (ctx) => {
+		if (!guardPage(ctx, false) || !await vimSession(ctx, "nvim.state")) return;
+		const e = entryOf(ctx, "nvim.state");
+		if (!e) return;
+		try {
+			send(ctx.res, 200, await e.nvim.state());
+		} catch (err) {
+			await nvimFailed(ctx.res, "nvim.state", e, err);
+		}
+	});
+	d.tcp.delete(new RegExp(`^/api/s/${SID}/nvim/${NID}$`), async (ctx) => {
+		if (!guardPage(ctx, true) || !await vimSession(ctx, "nvim.delete")) return;
+		const e = entryOf(ctx, "nvim.delete");
+		if (!e) return;
+		live.delete(e.id);
+		settle(e);
+		e.resolveExited({
+			session: e.session,
+			left: false,
+			message: "nvim was closed"
+		});
+		o.log(`nvim end session=${e.session}: deleted`);
+		shut(e.nvim);
+		send(ctx.res, 200, { ok: true });
+	});
+	const close = async () => {
+		if (!closed) {
+			closed = true;
+			for (const t of lost) clock.clearTimeout(t);
+			for (const e of live.values()) {
+				settle(e);
+				if (e.nvim) shut(e.nvim);
+			}
+			live.clear();
+		}
+		await Promise.all(closing);
+	};
+	d.closed.then(close);
+	return {
+		stream,
+		sessionLost(session, back) {
+			if (closed || ![...live.values()].some((e) => e.session === session)) return;
+			const t = clock.setTimeout(() => {
+				lost.delete(t);
+				if (back()) return;
+				for (const e of [...live.values()]) if (e.session === session) end(e, "session ended", "nvim was closed because the session ended");
+			}, PAGE_GONE_MS);
+			lost.add(t);
+		},
+		close
+	};
 }
 // src/daemon/search.ts
 var KINDS = [
@@ -8719,6 +11532,7 @@ function registerRoutes(d, o) {
 		const last = idx.turns[idx.turns.length - 1];
 		return {
 			...idx,
+			...vimOn(idx.options) ? { vim: true } : {},
 			working: !!last && !last.sealed && pushed.has(id),
 			controls: controls.view(id),
 			agents: await store.agentCounts(id)
@@ -9044,7 +11858,16 @@ function registerRoutes(d, o) {
 		log: plog,
 		paths,
 		timeoutMs: o.controlsTimeoutMs,
-		home: o.controlsHome
+		home: o.controlsHome,
+		onStreamClosed: (s) => nvim.sessionLost(s, () => controls.available(s))
+	});
+	const nvim = registerNvim(d, {
+		store,
+		guard,
+		log: plog,
+		...o.nvim,
+		cwdOf: (s) => controls.state(s)?.cwd,
+		draftPut: bridge && ((s, text, base, force) => bridge.draftPut(s, text, base, force))
 	});
 	const words = new WordCatalog(store);
 	d.tcp.get(new RegExp(`^/api/s/${SID}/words$`), async (ctx) => {
@@ -9342,6 +12165,7 @@ function registerRoutes(d, o) {
 		const idx = await store.index(id);
 		if (!idx) return notFound(res);
 		const since = num(url.searchParams.get("since")) ?? num(req.headers["last-event-id"] ?? null);
+		nvim.stream(id, url.searchParams.get("page"), res);
 		const head = async () => frame("agents", await store.agentList(id) ?? { agents: [] });
 		await hub.subscribe(id, since, idx.seq, req, res, async (s) => {
 			const cur = await store.index(id);
@@ -9422,6 +12246,7 @@ function registerRoutes(d, o) {
 		paths,
 		controls,
 		attachments,
+		nvim,
 		hub,
 		docs,
 		emitFile(session, p, content) {
@@ -9439,6 +12264,7 @@ function registerRoutes(d, o) {
 			clearInterval(sweepTimer);
 			docs.close();
 			hub.close();
+			nvim.close();
 		}
 	};
 }
@@ -9921,6 +12747,7 @@ async function main(argv) {
 		console.error(`mdp daemon ${version} on 127.0.0.1:${d.port}`);
 		for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => void d.close());
 		await d.closed;
+		await routes.nvim.close();
 		return 0;
 	} catch (e) {
 		if (e instanceof AlreadyRunning) {
