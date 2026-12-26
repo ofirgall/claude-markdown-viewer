@@ -110,7 +110,7 @@ test('unmounting leaves no listener, observer, worker, interval, stream or eleme
     children: document.getElementById('host')!.childNodes.length,
     cls: document.getElementById('host')!.className,
     attrs: document.getElementById('host')!.getAttributeNames(),
-    vars: ['--composer-h', '--ask-h', '--header-h', '--kb'].filter(v => document.documentElement.style.getPropertyValue(v)),
+    vars: ['--composer-h', '--ask-h', '--header-h', '--bar-top', '--kb'].filter(v => document.documentElement.style.getPropertyValue(v)),
     stray: document.querySelectorAll('#searchBar, .mmd-overlay, .sheet, section.turn').length,
     bodyCls: document.body.className,
     htmlCls: document.documentElement.className,

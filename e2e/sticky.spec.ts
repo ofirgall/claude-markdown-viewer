@@ -46,7 +46,7 @@ test('sticky: the prompt of the turn being read stays under the header', async (
   await expect(bar).toBeVisible()
   await expect(bar).toContainText('Prompt of turn 2')
   const r = await rect(page, `${sec(2)} .sticky-prompt`)
-  expect(Math.abs(r.top - (hh + 8))).toBeLessThanOrEqual(2)
+  expect(Math.abs(r.top - hh)).toBeLessThanOrEqual(1)
   // and keeps still while reading on
   await page.mouse.wheel(0, 900)
   await settle(page, 400)
@@ -62,13 +62,13 @@ test('sticky: the next turn\'s prompt pushes the stuck one off and becomes the s
   const bar2 = await rect(page, `${sec(2)} .sticky-prompt`)
   const prompt3 = await rect(page, `${sec(3)} .user-prompt`)
   expect(bar2.bottom).toBeLessThanOrEqual(prompt3.top + 1) // never overlaps the incoming prompt
-  expect(bar2.top).toBeLessThan(hh + 8 - 1) // it has started to move up
+  expect(bar2.top).toBeLessThan(hh - 1) // it has started to move up
   await expect(page.locator(`${sec(3)}.stuck`)).toHaveCount(0)
   // scroll on: turn 3's prompt takes over under the header
   await scrollSectionTo(page, 3, -200)
   await expect(page.locator(`${sec(3)}.stuck`)).toHaveCount(1)
   const bar3 = await rect(page, `${sec(3)} .sticky-prompt`)
-  expect(Math.abs(bar3.top - (hh + 8))).toBeLessThanOrEqual(2)
+  expect(Math.abs(bar3.top - hh)).toBeLessThanOrEqual(1)
   const gone = await rect(page, `${sec(2)} .sticky-prompt`)
   expect(gone.bottom).toBeLessThanOrEqual(hh + 1) // turn 2's bar is behind the header
 })
@@ -175,4 +175,56 @@ test('current turn: scrolling into turn 12 updates the address, the counter and 
   await page.evaluate(() => (window as any).__list.ctrl.scrollToEnd())
   await expect.poll(() => new URL(page.url()).hash).toBe('')
   await expect(page.getByTestId('turn-counter')).toHaveText('Turn 14 / 14')
+})
+
+/** The free space in turn n's prompt box above its first and below its last visible content (text, or a code block's frame). */
+const space = (page: Page, n: number) => page.evaluate(n => {
+  const box = document.querySelector(`section.turn[data-n="${n}"] .user-prompt`)!
+  const b = box.getBoundingClientRect()
+  const blocks = [...box.querySelectorAll('.md-block > *')]
+  const edges = blocks.flatMap(el => {
+    if (el.matches('.code-wrap')) return [el.getBoundingClientRect()]
+    const lines = [...el.querySelectorAll('p, li')].filter(e => !e.querySelector('p, li'))
+    return (lines.length ? lines : [el]).map(e => e.getBoundingClientRect())
+  })
+  return { above: Math.min(...edges.map(e => e.top)) - b.top, below: b.bottom - Math.max(...edges.map(e => e.bottom)), height: b.height }
+}, n)
+
+test('prompt box: the same space above and below the text, whatever the prompt ends with', async ({ page }) => {
+  const prompts = ['yes', 'First.\n\nSecond.\n\nThird.', 'Do:\n\n- one\n- two', '- one\n\n- two\n\n  - deep\n\n  - deeper', 'Run:\n\n```sh\nls -la\n```']
+  await open(page, c, prompts.flatMap(p => [user(p), asst('ok')]), '#turn-1')
+  await expect(page.locator('.user-prompt .md-block')).not.toHaveCount(0)
+  await expect(page.locator(`${sec(5)} .user-prompt .code-wrap`)).toHaveCount(1)
+  await settle(page, 500)
+  for (let n = 1; n <= prompts.length; n++) {
+    const s = await space(page, n)
+    expect(Math.abs(s.above - s.below), `prompt ${n}: ${JSON.stringify(s)}`).toBeLessThanOrEqual(2)
+  }
+  // paragraphs keep the space between them
+  const gap = await page.evaluate(() => {
+    const [a, b] = document.querySelectorAll('section.turn[data-n="2"] .user-prompt p')
+    return b!.getBoundingClientRect().top - a!.getBoundingClientRect().bottom
+  })
+  expect(gap).toBeGreaterThan(10)
+})
+
+test('a turn at its start shows nothing of the previous turn\'s bar', async ({ page }) => {
+  await goTo(page, 3)
+  const hh = await headerH(page)
+  expect(Math.abs((await rect(page, sec(3))).top - (hh + 6))).toBeLessThanOrEqual(3)
+  expect((await rect(page, `${sec(2)} .sticky-prompt`)).bottom).toBeLessThanOrEqual(hh)
+  // nor its shadow, which would fall on this turn's prompt; the bar of the turn being read has one
+  const shadow = (n: number) => page.locator(`${sec(n)} .sticky-prompt`).evaluate(e => getComputedStyle(e).boxShadow)
+  await expect.poll(() => shadow(2)).toBe('none')
+  await scrollSectionTo(page, 3, -300)
+  await expect.poll(() => shadow(3)).not.toBe('none')
+})
+
+test('a long table\'s header row sticks right under the stuck prompt', async ({ page }) => {
+  const table = '| a | b |\n|---|---|\n' + Array.from({ length: 60 }, (_, i) => `| ${i} | x |`).join('\n')
+  await open(page, c, [user('one'), asst(table), user('two'), asst(para(2, 1))], '#turn-1')
+  await settle(page, 500)
+  await scrollSectionTo(page, 1, -700)
+  const bar = await rect(page, `${sec(1)} .sticky-prompt`)
+  expect(Math.abs((await rect(page, `${sec(1)} th`)).top - bar.bottom)).toBeLessThanOrEqual(1)
 })

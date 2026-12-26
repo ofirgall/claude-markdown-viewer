@@ -2,15 +2,15 @@
 import { START_GAP } from './list/controller'
 
 export { START_GAP }
-/** px between the header's bottom edge and the stuck prompt bar (conversation.css: top: header-h + 8px). */
-const BAR_GAP = 8
 /** one line of text: the line at the bottom of the viewport lands on the first line under the stuck bar */
 export const LINE = 24
 
 export const headerH = (): number => document.querySelector('header')?.getBoundingClientRect().height || 49
+/** Viewport y of the stuck prompt bar's top edge (conversation.css: --bar-top): the header's bottom when it is pinned, else the top of the screen. */
+export const barTop = (): number => (document.querySelector('header')?.classList.contains('pinned') ? headerH() : 0)
 export const stickyH = (): number => 2.9 * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16)
-/** Viewport y of the bottom edge of the stuck prompt bar (the header's when no bar would show). */
-export const barBottom = (): number => headerH() + BAR_GAP + stickyH()
+/** Viewport y of the bottom edge of the stuck prompt bar. */
+export const barBottom = (): number => barTop() + stickyH()
 export const sectionEl = (n: number): HTMLElement | null => document.querySelector<HTMLElement>(`section.turn[data-n="${n}"]`)
 
 /** Resolves when `fn` returns a truthy value (polled once per frame), or null after `ms`. */

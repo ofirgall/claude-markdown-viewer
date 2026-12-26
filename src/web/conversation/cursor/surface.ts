@@ -3,7 +3,7 @@
 import { scrollToTurn, setFollow, turnTotal, userScroll } from '../nav'
 import { stepBlock } from '../steps'
 import type { Session } from '../data/session'
-import { barBottom, headerH, sectionEl, waitFor } from '../viewport'
+import { barBottom, barTop, headerH, sectionEl, waitFor } from '../viewport'
 import { boxOf, frontId, type SurfaceId } from './front'
 import { reviewHost } from './hosts'
 
@@ -56,9 +56,9 @@ function conversation(session: Session): Surface {
     id: 'conversation',
     root: () => boxOf('conversation'),
     band(at) {
-      // the stuck prompt covers a turn's text once the turn's start is above the header
+      // the stuck prompt covers a turn's text once the turn's start is above the top line
       const sec = at?.closest('section.turn')
-      const covered = sec && !at!.closest('.user-prompt') && sec.getBoundingClientRect().top < headerH()
+      const covered = sec && !at!.closest('.user-prompt') && sec.getBoundingClientRect().top < barTop()
       return { top: covered || (!at && document.querySelector('section.turn.stuck')) ? barBottom() : headerH(), bottom: floor() }
     },
     scrollBy(dy) { userScroll(); window.scrollBy({ top: dy, behavior: 'instant' }) },

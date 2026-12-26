@@ -7,7 +7,7 @@ import { cycleWidth, toggleHeaderPinned } from './prefs'
 import { cancelStep, stepBlock } from './steps'
 import { closeSearch, openSearch } from './search/state'
 import { appRoot, currentTurn, openFile, overlayOpen, searchOpen, setStatusOpen, setTurnsOpen, statusOpen, toggleAllTools, toggleFilesPinned, turnsOpen } from './ui'
-import { barBottom, headerH, LINE, sectionEl, START_GAP } from './viewport'
+import { barBottom, barTop, LINE, sectionEl, START_GAP } from './viewport'
 import { canControl, controlsOpen, openControl, showStop, stop } from './controls/state'
 import { canReview, openReview, reviewOpen } from './review/state'
 import { agentOpen, agentsListOpen, closeAgentsList, confirmOpen, setAgentsListOpen } from './agents/state'
@@ -104,7 +104,7 @@ export function prevTurn(): void {
   const n = currentTurn()
   if (!n) return
   const top = sectionEl(n)?.getBoundingClientRect().top ?? 0
-  if (top < headerH() + START_GAP - 4) scrollToTurn(n, { align: 'start' }) // inside it: its start first
+  if (top < barTop() + START_GAP - 4) scrollToTurn(n, { align: 'start' }) // inside it: its start first
   else if (n > 1) scrollToTurn(n - 1, { align: 'start' })
 }
 export function nextTurn(): void {

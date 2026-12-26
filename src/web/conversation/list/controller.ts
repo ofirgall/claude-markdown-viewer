@@ -10,12 +10,11 @@ import { agentViewOpen, appRoot, currentTurn, embedded, fileNav, follow, openFil
 import { createHeights, type Heights } from './heights'
 import { reviewOpen } from '../review/state'
 
-/** px between the header and a section's top when the list scrolls a turn to its start: the prompt is in the flow, not stuck. */
+/** px between the top line (`--bar-top`) and a section's top when the list scrolls a turn to its start: the prompt is in the flow, not stuck. */
 export const START_GAP = 6
-/** A prompt counts as stuck once its section's top is this far under the header's bottom edge, i.e. hidden behind the header
- * (so the previous turn's bar, parked right above the section, never peeks out when a turn is at its start). */
+/** A prompt counts as stuck once its section's top is this far under the top line, i.e. where its bar takes over in place. */
 export const STUCK_LINE = -1
-/** the current turn flips when a prompt is this far under the header: past the start position, short of nothing */
+/** the current turn flips when a prompt is this far under the top line: past the start position, short of nothing */
 const CURRENT_LINE = 44
 
 export interface SectionHandle {
@@ -55,6 +54,9 @@ export function createListController(session: Session): ListController {
   const content = () => document.getElementById('content')
   const headerEl = () => document.querySelector('header') as HTMLElement | null
   let headerH = headerEl()?.offsetHeight || 50
+  // the top line: where the stuck bar sits. A collapsed header is a strip over the page, so the line is the top of the screen.
+  const topLine = (h: number) => (headerEl()?.classList.contains('pinned') ? h : 0)
+  let barTop = topLine(headerH)
   // the width the ResizeObserver reports later (content box), so the cache key at start matches the one afterwards
   const contentWidth = (): number => {
     let el = content()
@@ -158,14 +160,19 @@ export function createListController(session: Session): ListController {
     }
   }, { rootMargin: '400% 0px' })
 
-  // ---- sticky and current turn: sentinels above a line under the header
+  // ---- sticky and current turn: sentinels above a line at the top
   const above = new Set<number>()
   let maxAbove = 0
   const setCurrent = () => {
     const c = maxAbove || (secs.size ? 1 : 0)
     if (c !== currentTurn()) setCurrent_(c)
   }
-  const setCurrent_ = (c: number) => { setCurrentTurn(c); scheduleHash() }
+  const setCurrent_ = (c: number) => {
+    secs.get(currentTurn())?.el.classList.remove('reading')
+    secs.get(c)?.el.classList.add('reading') // its stuck bar casts the shadow
+    setCurrentTurn(c)
+    scheduleHash()
+  }
   let ioStuck: IntersectionObserver
   let ioCurrent: IntersectionObserver
   // An IntersectionObserver only reports when an element enters or leaves the root, so a sentinel that jumps from far
@@ -178,7 +185,7 @@ export function createListController(session: Session): ListController {
     const band = (line: number) => ({ rootMargin: `100000px 0px -${Math.max(0, Math.round(window.innerHeight - line))}px 0px` })
     ioStuck = new IntersectionObserver(es => {
       for (const e of es) bySentinel.get(e.target)?.el.classList.toggle('stuck', e.isIntersecting)
-    }, band(headerH + STUCK_LINE))
+    }, band(barTop + STUCK_LINE))
     ioCurrent = new IntersectionObserver(es => {
       let changed = false
       for (const e of es) {
@@ -192,7 +199,7 @@ export function createListController(session: Session): ListController {
         }
       }
       if (changed) setCurrent()
-    }, band(headerH + CURRENT_LINE))
+    }, band(barTop + CURRENT_LINE))
     for (const s of secs.values()) { ioStuck.observe(s.sentinel); ioCurrent.observe(s.sentinel) }
   }
   let resizeTimer: ReturnType<typeof setTimeout> | undefined
@@ -306,11 +313,16 @@ export function createListController(session: Session): ListController {
     pageH = sh
     if (follow()) pin()
   })
+  const setHeader = (h: number) => {
+    const top = topLine(h)
+    doc.style.setProperty('--header-h', `${h}px`)
+    doc.style.setProperty('--bar-top', `${top}px`)
+    headerH = h
+    if (Math.abs(top - barTop) >= 1) { barTop = top; buildLineObservers() }
+  }
   const roHeader = new ResizeObserver(entries => {
     const e = entries[entries.length - 1]
-    const h = e?.borderBoxSize?.[0]?.blockSize ?? headerEl()?.offsetHeight ?? headerH
-    doc.style.setProperty('--header-h', `${h}px`)
-    if (Math.abs(h - headerH) >= 1) { headerH = h; buildLineObservers() }
+    setHeader(e?.borderBoxSize?.[0]?.blockSize ?? headerEl()?.offsetHeight ?? headerH)
   })
 
   // ---- scroll: user or programmatic?
@@ -386,7 +398,7 @@ export function createListController(session: Session): ListController {
     if (!s) return
     const r = s.el.getBoundingClientRect()
     const y = window.scrollY
-    const top = align === 'end' ? r.bottom + y - window.innerHeight + 24 : r.top + y - headerH - START_GAP
+    const top = align === 'end' ? r.bottom + y - window.innerHeight + 24 : r.top + y - barTop - START_GAP
     markProgrammatic(smooth)
     window.scrollTo({ top: Math.max(0, top), behavior: smooth ? 'smooth' : 'auto' })
     if (!smooth) { lastY = window.scrollY; requestAnimationFrame(captureAnchor) }
@@ -451,7 +463,8 @@ export function createListController(session: Session): ListController {
         roContent.observe(main)
       }
       const h = headerEl()
-      if (h) roHeader.observe(h)
+      // measured now, not at the observer's first report: the first position below depends on it
+      if (h) { setHeader(h.getBoundingClientRect().height); roHeader.observe(h) }
       const m = embedded() ? null : /^#turn-(\d+)$/.exec(location.hash)
       const n = m ? Number(m[1]) : 0
       if (n >= 1 && n <= secs.size) {

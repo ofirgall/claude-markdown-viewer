@@ -49,7 +49,7 @@ const ptop = (page: Page, text: string) =>
   }, text)
 const barBottom = (page: Page) => page.evaluate(() => {
   const hh = document.querySelector('header')!.getBoundingClientRect().height
-  return hh + 8 + 2.9 * parseFloat(getComputedStyle(document.documentElement).fontSize)
+  return hh + 2.9 * parseFloat(getComputedStyle(document.documentElement).fontSize)
 })
 
 test.describe('turn keys', () => {

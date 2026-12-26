@@ -9,7 +9,7 @@ import type { Transport } from '../data/transport'
 import { scrollToTurn, userScroll } from '../nav'
 import { prefs } from '../prefs'
 import { currentTurn, openFile, searchOpen, setSearchOpen, setToolOpen } from '../ui'
-import { barBottom, headerH, sectionEl, stable, START_GAP, waitFor } from '../viewport'
+import { barBottom, barTop, sectionEl, stable, START_GAP, waitFor } from '../viewport'
 import { clearFallbackMarks, clearMarks, findMatches, hasHighlights, paint, rectOf, type Match } from './matches'
 import { setRawOpen, setRowOpen } from '../agents/state'
 
@@ -179,10 +179,10 @@ function reveal(my: number, force: boolean): void {
     const H = window.innerHeight
     if (!force && r.top >= bb + 8 && r.bottom <= H - 8) return false
     // the match a third of the way down the free area; a match near its turn's top lands with the turn's start
-    // under the header instead, so the turn counter and the stuck bar name the turn the match is in
+    // at the top instead, so the turn counter and the stuck bar name the turn the match is in
     let d = r.top - (bb + (H - bb) * 0.3)
     const sec = el?.closest('section.turn')
-    if (sec) d = Math.max(d, sec.getBoundingClientRect().top - headerH() - START_GAP)
+    if (sec) d = Math.max(d, sec.getBoundingClientRect().top - barTop() - START_GAP)
     if (Math.abs(d) < 2) return false
     userScroll()
     window.scrollBy({ top: d, behavior: 'instant' })
