@@ -59,6 +59,20 @@ test('renders the file with its name as title, and the relative image shows', as
   await expect(page.getByTestId('toc').locator('a')).toHaveCount(32)
 })
 
+test('the header is one row above the document, and stays at the top on scroll', async ({ page }) => {
+  await page.goto(pageUrl(await register({ path: file })))
+  await expect(page.getByTestId('doc')).toContainText('The end.')
+  const box = async (id: string) => (await page.getByTestId(id).boundingBox())!
+  const [toc, title, width, theme] = [await box('toc-btn'), await box('title'), await box('width-btn'), await box('theme-btn')]
+  const mid = (b: { y: number; height: number }) => b.y + b.height / 2
+  for (const b of [title, width, theme]) expect(Math.abs(mid(b) - mid(toc))).toBeLessThan(4)
+  expect(theme.x).toBeGreaterThan(page.viewportSize()!.width - 100) // the controls sit at the right
+  const bar = (await page.locator('.header-bar').boundingBox())!
+  expect((await page.locator('.doc-body h1').boundingBox())!.y).toBeGreaterThanOrEqual(bar.y + bar.height)
+  await page.evaluate(() => scrollTo({ top: 2500 }))
+  await expect.poll(async () => (await page.locator('.header-bar').boundingBox())!.y).toBe(0)
+})
+
 test('a live edit shows within 1 s and keeps the scroll position', async ({ page }) => {
   await page.goto(pageUrl(await register({ path: file })))
   await expect(page.getByTestId('doc')).toContainText('The end.')
